@@ -227,7 +227,7 @@ describe("computarReserva() · una vinculada que ya no es elegible se RECHAZA an
 });
 
 describe("computarReserva() · salida MANUAL", () => {
-  test("de un paquete de siempre: sin oferta 63, BNC de siempre (impuesto fijo × pax)", async () => {
+  test("de un paquete de siempre, impuesto_tipo = tiquete: BNC = valor_tiquete de ESTA salida × pax (no el fijo)", async () => {
     const { r } = await cotizar(tablasAdmin({
       salidas: [salidaVinculada({ empaquetado_id: null, valor_tiquete: 400 })],
       paquete: { modo_oferta: "legacy", trm_oferta: null, impuesto_tipo: "tiquete" },
@@ -235,9 +235,18 @@ describe("computarReserva() · salida MANUAL", () => {
     assert.equal(r.ok, true, msg(r));
     if (r.ok) {
       assert.equal(r.data.oferta63 ?? null, null);
-      // Comportamiento histórico: lee el impuesto fijo del paquete con la SESIÓN (100.000) × pax (2) e ignora impuesto_tipo.
-      assert.equal(r.data.impuestoTotal, 200_000);
+      // Fix: antes esta rama ignoraba `impuesto_tipo` y SIEMPRE leía `impuesto_fijo` (100.000 × 2 = 200.000), aun en
+      // modo tiquete. Ahora lee `valor_tiquete` de la MISMA salida que se está cotizando (400 × 2 pax = 800).
+      assert.equal(r.data.impuestoTotal, 800);
     }
+  });
+  test("de un paquete de siempre, impuesto_tipo = fijo: BNC sigue siendo el importe fijo del paquete × pax", async () => {
+    const { r } = await cotizar(tablasAdmin({
+      salidas: [salidaVinculada({ empaquetado_id: null, valor_tiquete: 400 })],
+      paquete: { modo_oferta: "legacy", trm_oferta: null, impuesto_tipo: "fijo", impuesto_fijo: 100_000 },
+    }));
+    assert.equal(r.ok, true, msg(r));
+    if (r.ok) assert.equal(r.data.impuestoTotal, 200_000);
   });
   test("de un paquete en modo 63: oferta con el tiquete y el fee ya en COP (USD × TRM, centavos exactos)", async () => {
     const { r } = await cotizar(tablasAdmin({

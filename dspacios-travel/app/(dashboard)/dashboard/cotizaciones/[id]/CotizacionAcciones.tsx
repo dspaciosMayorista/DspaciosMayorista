@@ -15,6 +15,7 @@ import { formatMoneda } from "@/lib/utils";
 import { validarTrmCosto } from "@/lib/finanzas/costoTrmCarrito";
 import { convertirCotizacion, descartarCotizacion } from "../../reservar/actions";
 import { type PasajeroReserva } from "@/lib/reservar/computo";
+import { type TerminosB2BIndividual } from "@/lib/reservar/terminosB2BIndividual";
 import { OpcionesTipoDoc } from "@/components/personas/OpcionesTipoDoc";
 import { documentoPasajeroDesdeCliente } from "@/lib/personas/tiposDocumento";
 import { BuscarPasajeroDocumento } from "@/components/pasajeros/BuscarPasajeroDocumento";
@@ -48,6 +49,14 @@ export function CotizacionAcciones({
   const router = useRouter();
   const [pending, start] = useTransition();
   const [err, setErr] = useState("");
+  // B2B individual fuera de #63: la cotización es anterior al candado de términos (no se guardaron para
+  // compararlos) — el servidor lo señala con `terminosNoVerificables` y adjunta el bloque RECIÉN recalculado
+  // (`terminosRecalculados`: aliado, modalidad, moneda, PVP, BNC, porcentaje, comisión y total exigible).
+  // Aceptarlo reenvía ESE bloque exacto (`confirmarTerminos`); el servidor lo vuelve a comparar contra lo que
+  // recalcule en ese momento — si algo cambió entre mostrar y aceptar, se rechaza otra vez con el bloque nuevo
+  // (nunca es un "sí" genérico que quede prendido), así que cada rechazo limpia la aceptación anterior.
+  const [terminosRecalculados, setTerminosRecalculados] = useState<TerminosB2BIndividual | null>(null);
+  const [confirmarTerminos, setConfirmarTerminos] = useState<TerminosB2BIndividual | null>(null);
   const [confirmarDescarte, setConfirmarDescarte] = useState(false);
   const [capturando, setCapturando] = useState(false);
   const [trmProv, setTrmProv] = useState("");
@@ -112,6 +121,19 @@ export function CotizacionAcciones({
   const setResponsable = (i: number, responsableIndex: number | null) =>
     setPaxRows((rows) => rows.map((r, n) => (n === i ? { ...r, responsableIndex } : r)));
 
+  // Único punto donde se interpreta el resultado de `convertirCotizacion`: distingue el aviso de términos B2B no
+  // verificables (ofrece confirmar y reintentar) de cualquier otro error (no se ofrece el botón de confirmar para esos).
+  function manejarResultado(r: Awaited<ReturnType<typeof convertirCotizacion>>) {
+    if (r.ok) {
+      if (r.advertencias?.length) window.alert(`Contrato creado, pero con avisos:\n\n${r.advertencias.join("\n")}`);
+      router.push(`/dashboard/contratos/${r.numero}`);
+      return;
+    }
+    setErr(r.error);
+    setTerminosRecalculados(r.terminosNoVerificables ? r.terminosRecalculados ?? null : null);
+    setConfirmarTerminos(null); // cualquier rechazo (incluido uno nuevo tras aceptar) limpia la aceptación anterior
+  }
+
   function convertirDirecto() {
     const t = trmProvisional();
     if (!t.ok) { setErr(t.error); return; }
@@ -121,11 +143,8 @@ export function CotizacionAcciones({
     if (!tc.ok) { setErr(tc.error); return; }
     setErr("");
     start(async () => {
-      const r = await convertirCotizacion(id, undefined, undefined, undefined, t.valor, cb.monedaCobro, cb.trmCobro, tc.valor);
-      if (r.ok) {
-        if (r.advertencias?.length) window.alert(`Contrato creado, pero con avisos:\n\n${r.advertencias.join("\n")}`);
-        router.push(`/dashboard/contratos/${r.numero}`);
-      } else setErr(r.error);
+      const r = await convertirCotizacion(id, undefined, undefined, undefined, t.valor, cb.monedaCobro, cb.trmCobro, tc.valor, confirmarTerminos);
+      manejarResultado(r);
     });
   }
 
@@ -161,11 +180,8 @@ export function CotizacionAcciones({
     if (!tc.ok) { setErr(tc.error); return; }
     setErr("");
     start(async () => {
-      const r = await convertirCotizacion(id, paxRows, false, asesorSel, t.valor, cb.monedaCobro, cb.trmCobro, tc.valor);
-      if (r.ok) {
-        if (r.advertencias?.length) window.alert(`Contrato creado, pero con avisos:\n\n${r.advertencias.join("\n")}`);
-        router.push(`/dashboard/contratos/${r.numero}`);
-      } else setErr(r.error);
+      const r = await convertirCotizacion(id, paxRows, false, asesorSel, t.valor, cb.monedaCobro, cb.trmCobro, tc.valor, confirmarTerminos);
+      manejarResultado(r);
     });
   }
 
@@ -178,9 +194,8 @@ export function CotizacionAcciones({
     if (!tc.ok) { setErr(tc.error); return; }
     setErr("");
     start(async () => {
-      const r = await convertirCotizacion(id, [], true, undefined, t.valor, cb.monedaCobro, cb.trmCobro, tc.valor);
-      if (r.ok) router.push(`/dashboard/contratos/${r.numero}`);
-      else setErr(r.error);
+      const r = await convertirCotizacion(id, [], true, undefined, t.valor, cb.monedaCobro, cb.trmCobro, tc.valor, confirmarTerminos);
+      manejarResultado(r);
     });
   }
 
@@ -365,6 +380,38 @@ export function CotizacionAcciones({
       )}
 
       {err && <p className="rounded-lg bg-red-50 px-3 py-2 text-sm text-red-600">{err}</p>}
+      {terminosRecalculados != null && (
+        <div className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-800" data-testid="terminos-no-verificables">
+          <p className="mb-2">
+            Esta cotización es anterior al control de términos B2B: no se puede verificar que el aliado, la modalidad, el PVP, la BNC, el
+            porcentaje, la comisión y el total exigible sigan siendo los mismos que se mostraron al cotizar. Estos son los términos
+            vigentes, recalculados ahora:
+          </p>
+          <dl className="mb-2 grid grid-cols-2 gap-x-3 gap-y-1 sm:grid-cols-4" data-testid="terminos-recalculados">
+            <div><dt className="text-[10px] uppercase text-amber-600">Aliado</dt><dd>#{terminosRecalculados.aliadoId}</dd></div>
+            <div><dt className="text-[10px] uppercase text-amber-600">Modalidad</dt><dd>{terminosRecalculados.modoCompra === "neta" ? "NETO" : terminosRecalculados.modoCompra === "comisionable" ? "PVP con comisión" : "—"}</dd></div>
+            <div><dt className="text-[10px] uppercase text-amber-600">Moneda</dt><dd>{terminosRecalculados.moneda}</dd></div>
+            <div><dt className="text-[10px] uppercase text-amber-600">PVP</dt><dd>{formatMoneda(terminosRecalculados.pvp, terminosRecalculados.moneda)}</dd></div>
+            <div><dt className="text-[10px] uppercase text-amber-600">BNC</dt><dd>{formatMoneda(terminosRecalculados.impuesto, terminosRecalculados.moneda)}</dd></div>
+            <div><dt className="text-[10px] uppercase text-amber-600">Porcentaje</dt><dd>{(terminosRecalculados.pct * 100).toFixed(2)}%</dd></div>
+            <div><dt className="text-[10px] uppercase text-amber-600">Comisión</dt><dd>{terminosRecalculados.comision == null ? "—" : formatMoneda(terminosRecalculados.comision, terminosRecalculados.moneda)}</dd></div>
+            <div><dt className="text-[10px] uppercase text-amber-600">Total exigible</dt><dd>{formatMoneda(terminosRecalculados.precioFinal, terminosRecalculados.moneda)}</dd></div>
+          </dl>
+          <label className="flex items-start gap-2">
+            <input
+              type="checkbox"
+              className="mt-0.5"
+              checked={JSON.stringify(confirmarTerminos) === JSON.stringify(terminosRecalculados)}
+              onChange={(e) => setConfirmarTerminos(e.target.checked ? terminosRecalculados : null)}
+            />
+            <span>
+              Acepto expresamente estos términos B2B (aliado, modalidad, moneda, PVP, BNC, porcentaje, comisión y total exigible) tal como
+              se muestran. Marca esta casilla y vuelve a pulsar &quot;Confirmar → generar contrato&quot;, o genera una cotización nueva
+              desde el tarifario para recalcularlos.
+            </span>
+          </label>
+        </div>
+      )}
       <p className="text-xs text-gray-400">
         Al confirmar se genera el número de contrato, se descuentan las sillas y se crean las cuentas por pagar.
       </p>

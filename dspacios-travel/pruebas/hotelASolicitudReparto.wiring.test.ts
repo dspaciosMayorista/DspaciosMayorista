@@ -130,8 +130,11 @@ describe("cierre #120: TRM de costos de un contrato en USD (reserva por persona)
     assert.match(cuerpo, /if \(trmCostoUsd != null\) cxp = cxp\.map\(\(c\) => cxpEnUsdConEquivalente\(c, trmCostoUsd as number\)\);/);
   });
   test("convertirCotizacion recibe la TRM como argumento propio y el permiso (interno) lo resuelve el servidor, nunca el navegador", () => {
-    assert.match(a, /trmCosto\?: unknown,\r?\n\): Promise<ReservaResult> \{/);
-    assert.match(a, /\{ trmRecibida: trmCosto, esInterno: ctx\.ok && ctx\.interno !== false \}/);
+    assert.match(a, /trmCosto\?: unknown,/);
+    // Candado de TÉRMINOS B2B (más reciente que la TRM de costos): `confirmarTerminosB2B` se agregó DESPUÉS de `trmCosto`, al final del todo —
+    // ahora el bloque EXACTO aceptado (no un booleano: una confirmación "en blanco" no basta, ver terminosB2BIndividual.ts).
+    assert.match(a, /confirmarTerminosB2B\?: TerminosB2BIndividual \| null,\r?\n\): Promise<ReservaResult> \{/);
+    assert.match(a, /\{ trmRecibida: trmCosto, esInterno: ctx\.ok && ctx\.interno !== false, confirmarTerminosB2B: confirmarTerminosB2B \?\? null \}/);
   });
   test("el helper falla cerrado antes de escribir: sin TRM válida o sin las columnas de la 236, no se numera nada", () => {
     const h = a.slice(a.indexOf("async function trmCostoContratoUsd("), a.indexOf("// NO EXPORTADA a propósito"));
@@ -139,10 +142,10 @@ describe("cierre #120: TRM de costos de un contrato en USD (reserva por persona)
     assert.match(h, /select\("valor_cop_costo, trm_costo"\)\.limit\(1\)/);
     assert.doesNotMatch(h, /trm_referencia|trmReferenciaAproximada/, "no se infiere de una tasa de referencia");
   });
-  test("UI: el campo «TRM de costos» solo aparece si la cotización está en USD sin oferta #63 y viaja como último argumento", () => {
+  test("UI: el campo «TRM de costos» solo aparece si la cotización está en USD sin oferta #63 y viaja antes de la confirmación de BNC (su propio argumento, ahora el último)", () => {
     const p = leer("app/(dashboard)/dashboard/cotizaciones/[id]/page.tsx");
     assert.match(p, /pideTrmCosto=\{c\.moneda === "USD" && oferta63Cot == null\}/);
     const u = leer("app/(dashboard)/dashboard/cotizaciones/[id]/CotizacionAcciones.tsx");
-    assert.equal((u.match(/cb\.monedaCobro, cb\.trmCobro, tc\.valor\)/g) ?? []).length, 3);
+    assert.equal((u.match(/cb\.monedaCobro, cb\.trmCobro, tc\.valor, confirmarTerminos\)/g) ?? []).length, 3);
   });
 });
