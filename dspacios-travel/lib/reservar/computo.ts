@@ -81,6 +81,8 @@ import { impuestoPorPersona63, impuestoTotal63, monedaNormalizada63, aMoneda63 }
 import { ajustarNochesNinoGratis, ventaNinoCondonada } from "@/lib/reservar/ninoGratisPrecio";
 import { resolverOfertaSalida63, type Oferta63 } from "@/lib/reservar/prepararOferta63";
 import type { VigenciaCompra63 } from "@/lib/reservar/aceptacion63";
+import { resolverDatosVuelo } from "@/lib/reservar/empaquetadoOrigen";
+import type { TerminosB2BIndividual } from "@/lib/reservar/terminosB2BIndividual";
 
 export type PasajeroReserva = {
   nombres: string;
@@ -155,6 +157,22 @@ export type ReservaInput = {
   oferta63?: { huella?: string | null; modo?: string | null; trm?: number | null; cotizacionId?: number | null; trmProvisional?: number | null;
     /** 235 (#90 F): moneda de COBRO que elige quien convierte (null = la de la oferta) y su TRM (solo si difiere). Los pone SOLO `convertirCotizacion`. */
     monedaCobro?: string | null; trmCobro?: number | null } | null;
+  // B2B fuera de la oferta #63 (sin TRM): términos COMPLETOS (aliado, modalidad, moneda, PVP, BNC, porcentaje,
+  // comisión y total exigible) congelados al cotizar (`crearCotizacionInterna`, cotización individual del tarifario
+  // — no el carrito, que ya se congela aparte en `cotizacion_asistida_b2b`/`compararLineasConCongeladas`).
+  // `reservarDesdeTarifarioInterno` los compara, como UN SOLO BLOQUE, contra los recalculados en vivo ANTES de
+  // numerar o escribir nada: una diferencia en cualquier campo nunca se cobra en silencio. Ausente = cotización
+  // anterior a este candado (no se puede verificar; exige recotizar o aceptar expresamente los términos
+  // recalculados, ver `costo.confirmarTerminosB2B`). Nunca viene del navegador al cotizar: lo escribe únicamente el
+  // servidor dentro de `inputPersistido`.
+  terminosB2B?: TerminosB2BIndividual | null;
+  // Candado de lectura de BNC (ver `impuesto_tipo`/`impuesto_fijo` más abajo): true cuando el LLAMADOR ya resolvió,
+  // con el contexto del servidor (`getContextoB2B`/`leerPlanB2BDePayload`/el `b2bAsistido` de la cotización asistida),
+  // que esta valoración es B2B — nunca se infiere aquí de `tipoAsesor`, que en el carrito (checkout/actions.ts,
+  // reservar/actions.ts::convertirCotizacionCarrito) siempre viaja "interno" para el motor de precio aunque la venta
+  // completa SÍ sea B2B (la comisión se decide aparte, a nivel de grupo, con `planB2BCot`/`b2bAsistido`). En la
+  // cotización individual basta `tipoAsesor !== "interno"` (ya refleja la realidad ahí) y este flag se puede omitir.
+  exigirBncVerificada?: boolean;
 };
 
 /** #125: niño(s) gratis concedidos. `ninos[].venta` = lo condonado del PVP de ESE niño (alojamiento; el resumen por pasajero y la línea firmada usan exactamente este importe); `posicion` = lugar dentro de su línea de tarifa. */
@@ -1503,12 +1521,57 @@ export async function computarReserva(
     // El BNC es un dato de LIQUIDACIÓN del servidor, no algo que la sesión deba poder leer: un aliado B2B logueado no lee `armado_paquetes` (RLS) y con su sesión el impuesto salía 0 en silencio,
     // lo que inflaba su base comisionable y hacía que la conversión (hecha por el personal, con impuesto real) rechazara el plan congelado. Se lee con la llave de servicio; sin ella, con la sesión.
     const lectorImpuesto = process.env.SUPABASE_SERVICE_ROLE_KEY ? createAdminClient() : sb; // identidad:n/a — lectura de configuración de liquidación; no escribe tablas de contrato
-    const { data: pqImp } = await leerCompartida(lecturas, `srv:armado_paquetes:impuesto_fijo:${input.paqueteId}`, () => lectorImpuesto
+    const { data: pqImp, error: pqImpError } = await leerCompartida(lecturas, `srv:armado_paquetes:impuesto_cfg:${input.paqueteId}`, () => lectorImpuesto
       .from("armado_paquetes")
-      .select("impuesto_fijo")
+      .select("impuesto_tipo, impuesto_fijo")
       .eq("id", input.paqueteId)
       .maybeSingle());
-    impuestoTotal = (Number(pqImp?.impuesto_fijo) || 0) * paxConSilla;
+    // `impuesto_fijo` es `numeric not null default 0`: un valor de $0 configurado a propósito es tan válido como cualquier
+    // otro y NUNCA debe tratarse como si faltara. Lo que SÍ hay que distinguir de un $0 real es: (a) un error de lectura
+    // de la consulta (`pqImpError`), y (b) el paquete no encontrado (`pqImp === null` sin error — configuración ausente).
+    // Para una venta B2B (donde este importe decide la base comisionable/NETO del aliado) ninguno de los dos se tolera
+    // en silencio como $0: se rechaza ANTES de guardar la cotización o generar el contrato. Para una venta interna
+    // (B2C, sin comisión que dependa de la BNC) se conserva el comportamiento de siempre (best-effort a $0).
+    // `exigirBncVerificada` cubre el carrito (tipoAsesor viaja "interno" para el motor de precio aunque la venta sí
+    // sea B2B; el llamador ya resolvió eso con el contexto real del servidor — ver el campo en `ReservaInput`).
+    if ((pqImpError || !pqImp) && (input.exigirBncVerificada || input.tipoAsesor !== "interno")) {
+      return {
+        ok: false,
+        error: pqImpError
+          ? "No se pudo verificar la configuración del impuesto (BNC) de este paquete para una venta B2B. Intenta nuevamente o contacta al equipo técnico."
+          : "No se pudo verificar la configuración del impuesto (BNC) de este paquete para una venta B2B: el paquete no se encontró. Contacta al equipo técnico.",
+      };
+    }
+    const impuestoFijo = Number(pqImp?.impuesto_fijo) || 0;
+    // "Valor neto del tiquete" (modo `tiquete`): la BNC debe salir de la MISMA tarifa con la que ESTE vuelo entra
+    // al PVP (`tarifa_para_empaquetar`/`valor_tiquete` del bloqueo/empaquetado/salida que se está cotizando, ya en
+    // la moneda de la oferta — ver `lib/reservar/empaquetadoOrigen.ts`), NUNCA el costo neto al proveedor (ese solo
+    // alimenta la CxP) ni un valor de otro vuelo. Antes esta rama ignoraba `impuesto_tipo` por completo y SIEMPRE
+    // usaba `impuesto_fijo` — un paquete en modo tiquete (fuera del modo con TRM de arriba) publicaba el BNC
+    // correcto en el tarifario pero la cotización/reserva/conversión lo recalculaba mal (al valor fijo, incluso
+    // $0 si el paquete nunca configuró uno). Sin vuelo (porción terrestre) no hay tiquete que leer: igual que
+    // publica el generador, se usa el valor fijo siempre, sin importar `impuesto_tipo`.
+    let tarifaTiquete = 0;
+    if (pqImp?.impuesto_tipo === "tiquete" && origen.tipo !== "ninguno") {
+      const rv = await leerCompartida(lecturas, `srv:datosVuelo:tarifa_empaquetar:${origen.tipo}:${origen.id}`, () => resolverDatosVuelo(lectorImpuesto, origen));
+      if (!rv.ok) return { ok: false, error: `No se pudo validar la tarifa del vuelo para calcular el impuesto: ${rv.error}` };
+      // `tarifa_para_empaquetar_cruda` distingue un $0 configurado a propósito (válido, sigue en 0) de una
+      // tarifa AUSENTE o INVÁLIDA (columna NULL o no numérica — `null`). Para una venta B2B en modo tiquete
+      // (donde este importe decide la base comisionable/NETO del aliado) lo segundo nunca se tolera como $0 en
+      // silencio: se rechaza ANTES de guardar la cotización o generar el contrato, igual que ya hace el
+      // `impuesto_fijo` del paquete más arriba. Para una venta interna (B2C) se conserva el best-effort a $0.
+      if (rv.data?.tarifa_para_empaquetar_cruda == null && (input.exigirBncVerificada || input.tipoAsesor !== "interno")) {
+        return {
+          ok: false,
+          error: "No se pudo verificar la tarifa del vuelo (BNC) de este paquete para una venta B2B: la tarifa para empaquetar del vuelo no está configurada. Contacta al equipo técnico.",
+        };
+      }
+      tarifaTiquete = rv.data?.tarifa_para_empaquetar ?? 0;
+    }
+    const impuestoPorPersona = origen.tipo === "ninguno"
+      ? impuestoFijo
+      : impuestoPorPersona63({ tipo: pqImp?.impuesto_tipo ?? null, tarifaParaEmpaquetar: tarifaTiquete, fijo: impuestoFijo });
+    impuestoTotal = impuestoTotal63({ impuestoPorPersona, paxConSilla });
   }
 
   // #120: «Distribuir» y «Cargar hotel a los adultos» producen el MISMO total vendido. El de referencia es el de «adultos» (mismo cómputo, misma neta); el residuo de redondeo por persona

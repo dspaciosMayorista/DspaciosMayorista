@@ -916,6 +916,9 @@ async function crearCotizacionCarrito(input: {
       tipoAsesor: "interno", asesorInterno: "", agenciaNombre: "", agenciaAsesor: "", freelanceNombre: "",
       aliadoId: null, plazo: "", pasajeros: [], servicios: [],
       opcionalesInfante: opcionalesDeHotel(posOriginal),
+      // BNC: esta cotización de carrito SÍ es B2B cuando `opts.b2b` viene resuelto (asistida o aliado directo, con el
+      // contexto real del servidor) — `tipoAsesor` arriba se queda "interno" solo para el motor de precio.
+      exigirBncVerificada: !!opts?.b2b,
     };
     const comp = await computarReserva(sb, reserva);
     if (!comp.ok) return { ok: false, error: `No se pudo cotizar ${it.hotelNombre}: ${comp.error}` };

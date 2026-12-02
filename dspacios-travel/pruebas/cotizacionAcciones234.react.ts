@@ -61,7 +61,7 @@ test("oferta USD sin TRM: aparece el campo; la tasa ingresada viaja como 5.º ar
   await escribir(campo(c)!, "4321.5");
   await clic(botonConTexto(c, /Confirmar → generar contrato/), "confirmar");
   await esperar(() => convertir().length > 0);
-  assert.deepEqual(convertir()[0][1], [77, undefined, undefined, undefined, 4321.5, null, null, null]);
+  assert.deepEqual(convertir()[0][1], [77, undefined, undefined, undefined, 4321.5, null, null, null, null]);
 });
 
 test("tasa inválida (0 o negativa): NO llama al servidor y explica por qué (un input numérico no admite texto; el servidor igual lo valida)", async () => {
@@ -100,7 +100,7 @@ test("contrato en USD: aparece «TRM de costos»; vacía o inválida NO llama al
   await escribir(campoCosto(c)!, "4000.5");
   await clic(botonConTexto(c, /Confirmar → generar contrato/), "confirmar válida");
   await esperar(() => convertir().length > 0);
-  assert.deepEqual(convertir()[0][1], [77, undefined, undefined, undefined, null, null, null, 4000.5]);
+  assert.deepEqual(convertir()[0][1], [77, undefined, undefined, undefined, null, null, null, 4000.5, null]);
 });
 
 test("contrato en COP: sin campo de TRM de costos y el 8.º argumento es null (nada cambia)", async () => {
