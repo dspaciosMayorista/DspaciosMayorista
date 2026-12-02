@@ -89,9 +89,11 @@ type Escenario = {
 function montar(esc: Escenario = {}) {
   const tablasConsultadas: string[] = [];
   const bloqueo = !!esc.bloqueo;
+  const temporadaBaseId = 1;
+  const procedenciaTemporadas = [{ temporada: "Base", temporada_id: temporadaBaseId, es_promocion: false, precio_final_autoritativo: false }];
   const infante = (extra: Fila): Fila => ({
     paquete_id: PAQUETE_ID, hotel_id: HOTEL_ID, categoria: CAT, regimen: REGIMEN, acomodacion: "infante", hotel_nombre: "Hotel Dinámico",
-    destino_nombre: "CARTAGENA", fecha_ida: IDA, fecha_regreso: REG, moneda: "COP", ...extra,
+    destino_nombre: "CARTAGENA", fecha_ida: IDA, fecha_regreso: REG, moneda: "COP", procedencia_temporadas: procedenciaTemporadas, ...extra,
   });
   const origenFila = bloqueo ? { salida_id: null, empaquetado_id: null, bloqueo_id: BLOQUEO_ID } : { salida_id: SALIDA_ID, empaquetado_id: null, bloqueo_id: null };
   const semilla: Record<string, Fila[]> = {
@@ -110,13 +112,13 @@ function montar(esc: Escenario = {}) {
     }],
     tarifario_resultado_publicable: [
       { ...origenFila, paquete_id: PAQUETE_ID, hotel_id: HOTEL_ID, categoria: CAT, regimen: REGIMEN, acomodacion: "doble", precio_pvp: 1_680_000, precio_pvp_menor2: null,
-        hotel_nombre: "Hotel Dinámico", destino_nombre: "CARTAGENA", fecha_ida: IDA, fecha_regreso: REG, moneda: "COP" },
+        hotel_nombre: "Hotel Dinámico", destino_nombre: "CARTAGENA", fecha_ida: IDA, fecha_regreso: REG, moneda: "COP", procedencia_temporadas: procedenciaTemporadas },
       infante({ ...origenFila, precio_pvp: 1_230_000, precio_pvp_menor2: 130_500 }),
       ...(esc.servicioOpcional ? [{ paquete_id: PAQUETE_ID, modulo: "servicios", servicio_id: 901, servicio_nombre: "Tour opcional", tipo_tarifa: "persona", pax_desde: null, pax_hasta: null, precio_pvp: 100_000, precio_pvp_menor2: null, recargo_individual: 0 }] : []),
     ],
     hotel_acomodaciones: [{ hotel_id: HOTEL_ID, acomodacion: "doble", pax_tarifa: 2, pax_max: 4, adt_min: 1, adt_max: 2, chd_min: 0, chd_max: 2, inf_min: 0, inf_max: 2 }],
     hotel_temporadas: [{
-      id: 1, hotel_id: HOTEL_ID, nombre: "Base", fecha_inicio: "2000-01-01", fecha_fin: "2099-12-31", prioridad: 1, compra_inicio: null, compra_fin: null,
+      id: temporadaBaseId, hotel_id: HOTEL_ID, nombre: "Base", fecha_inicio: "2000-01-01", fecha_fin: "2099-12-31", prioridad: 1, compra_inicio: null, compra_fin: null,
       tipo: "tarifa", descuento_valor: null, rangos: null, blackouts: null, min_noches: null, regimen_restringido: null, ...(esc.temporadaHotel ?? {}),
     }],
     tarifa_hotel: [{
