@@ -424,7 +424,7 @@ export async function contextoModalidadNeto(
       .map((s) => ({ id: s.id, orden: Number(s.orden), tipo: String(s.tipo_servicio), valor: Number(s.valor) || 0, costoNeto: Number(s.costo_neto) || 0 }));
     const comun = {
       servicios: filas, precioVenta: Number(op.total) || 0, recobro: Number(pay.recobro) || 0, ninos: Number(pay.ninos) || 0,
-      tarifaNino: Number(pay.tarifaNino) || 0, recobroAliado: Number(pay.recobroAliado) || 0, pct,
+      tarifaNino: Number(pay.tarifaNino) || 0, recobroAliado: Number(pay.recobroAliado) || 0, pct, moneda: op.moneda,
     };
     base.vista[`${op.opcion_ref}/${op.acomodacion_ref}`] = {
       moneda: String(op.moneda),

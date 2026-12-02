@@ -404,7 +404,7 @@ async function reservarDesdeTarifarioInterno(input: ReservaInput, tenant: Tenant
       ? await resolverAliadoReserva(lector63, input.tipoAsesor, input.aliadoId)
       : await resolverAliadoReserva(sb, input.tipoAsesor, input.aliadoId);
     if (!al.ok) return { ok: false, error: al.error };
-    const plan = planComisionReserva({ modoCompra: input.modoCompra, precioVenta, impuesto: impuestoTotal, pct: al.pct });
+    const plan = planComisionReserva({ modoCompra: input.modoCompra, precioVenta, impuesto: impuestoTotal, pct: al.pct, moneda: monedaReserva });
     if (!plan.ok) return { ok: false, error: plan.error };
     aliadoB2B = al.aliadoId;
     planB2B = plan.plan;
@@ -1582,7 +1582,7 @@ async function crearCotizacionInterna(input: ReservaInput, opts?: { vigenciaHast
     if (input.tipoAsesor !== "interno") {
       const al63 = await resolverAliadoReserva(admin, input.tipoAsesor, input.aliadoId);
       if (!al63.ok) return { ok: false, error: al63.error };
-      const plan63 = planComisionReserva({ modoCompra: input.modoCompra, precioVenta, impuesto: impuestoTotal, pct: al63.pct });
+      const plan63 = planComisionReserva({ modoCompra: input.modoCompra, precioVenta, impuesto: impuestoTotal, pct: al63.pct, moneda: monedaReserva });
       if (!plan63.ok) return { ok: false, error: plan63.error };
       planB2b63 = construirPlanB2b63({ aliadoId: al63.aliadoId, tipoAsesor: input.tipoAsesor, plan: plan63.plan });
     }
@@ -4423,7 +4423,7 @@ async function reservarProgramaInterno(
     if (al.aliado.tipo !== input.tipoAsesor) {
       return _rechazarValidacionPrograma({ ok: false, error: `El aliado elegido es de tipo "${al.aliado.tipo}", no "${input.tipoAsesor}".` });
     }
-    const plan = planComisionReserva({ modoCompra: input.modoCompra, precioVenta, impuesto: impuestoVenta ?? 0, pct: al.aliado.pct });
+    const plan = planComisionReserva({ modoCompra: input.modoCompra, precioVenta, impuesto: impuestoVenta ?? 0, pct: al.aliado.pct, moneda: prog.moneda });
     if (!plan.ok) return _rechazarValidacionPrograma({ ok: false, error: plan.error });
     aliadoPrograma = al.aliado;
     planB2B = plan.plan;

@@ -502,16 +502,17 @@ test("B2B en USD: el plan (comisión sobre PVP − BNC, compra neta) se congela 
   const cot = await crearCotizacion(pedido({ tipoAsesor: "agencia", agenciaNombre: "Agencia Uno", aliadoId: 900, modoCompra: "neta" }) as never);
   assert.equal(cot.ok, true, JSON.stringify(cot));
   if (!cot.ok) return;
-  // PVP 889 − BNC (2 × 290 = 580) = base 309 → comisión 10 % = 30,9 → 31 (el redondeo al entero es el de siempre del plan B2B).
+  // PVP 889 − BNC (2 × 290 = 580) = base 309 → comisión 10 % = 30,90 (351: la comisión ordinaria B2B se
+  // liquida AL CENTAVO en USD, no al dólar entero — antes de esa migración daba 31/858).
   const snap = bd.filas("p63_oferta")[0]?.snapshot as { b2b: Record<string, unknown> | null; cabecera: Record<string, unknown> };
-  assert.deepEqual(snap.b2b, { aliado_id: 900, tipo_asesor: "agencia", pct: 0.1, base: 309, comision: 31, modo_compra: "neta", comision_estado: "descontada", precio_final: 858 });
+  assert.deepEqual(snap.b2b, { aliado_id: 900, tipo_asesor: "agencia", pct: 0.1, base: 309, comision: 30.9, modo_compra: "neta", comision_estado: "descontada", precio_final: 858.1 });
   assert.equal(snap.cabecera.moneda, "USD");
   const r = await convertirCotizacion(cot.id, PASAJEROS as never);
   assert.equal(r.ok, true, JSON.stringify(r));
   const [venta] = bd.filas("ventas");
   assert.equal(venta?.moneda, "USD");
-  assert.equal(venta?.precio_venta, 858);
-  assert.equal(venta?.comision_b2b, 31);
+  assert.equal(venta?.precio_venta, 858.1);
+  assert.equal(venta?.comision_b2b, 30.9);
   assert.equal(bd.filas("aliados_b2b").length, 1);
 });
 

@@ -13,6 +13,7 @@
 // sesiones, triggers, ACL/RLS, reloj en SQL. Aquí se verifica que el TS NUNCA envíe ni escriba algo distinto de lo aceptado.
 import { isDeepStrictEqual } from "node:util";
 import type { crearBD, Fila, ManejadorRpc } from "./fechaNegocioArnes.ts";
+import { redondearComisionOrdinaria } from "../../lib/reservar/comisionReserva.ts";
 
 type BD = ReturnType<typeof crearBD>;
 const err = (message: string) => ({ __error: { code: "P0001", message } });
@@ -146,7 +147,9 @@ export function crearRpcs63(ref: { bd?: BD }, op: OpcionesRpc63 = {}): Record<st
       const pct = Number(al?.pct_comision ?? 0);
       const neta = v.modo_compra === "neta";
       const bruto = Number(v.precio_venta) + (neta ? Number(v.comision_b2b) : 0);
-      const esperado = Math.round((bruto - Number(v.impuesto)) * pct);
+      // 351: la comisión ordinaria B2B se liquida AL CENTAVO en USD, al peso entero en cualquier otra moneda
+      // (o sin moneda) — mismo redondeo que `registrar_comision_b2b_reserva` real.
+      const esperado = redondearComisionOrdinaria((bruto - Number(v.impuesto)) * pct, v.moneda as string | null | undefined);
       if (v.modo_compra && esperado !== Number(v.comision_b2b)) return err("registrar_comision_b2b_reserva: la comisión recalculada no coincide con la de la venta");
       const fila = { id: 501 + bd().filas("aliados_b2b").length, numero_contrato: v.numero_contrato, tenant: v.tenant, aliado_id: args.p_aliado_id, precio_venta: bruto, pct_comision: pct };
       bd().filas("aliados_b2b").push(fila);

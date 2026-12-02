@@ -31,7 +31,7 @@ export type PlanNetoManual = {
 /** Plan NETO de un contrato manual B2B (mismo cálculo que la reserva, #38). */
 export async function planNetoContratoManual(
   sb: Sb,
-  args: { tipoVenta: string; aliadoId: number | null | undefined; precioVenta: number; impuesto: number },
+  args: { tipoVenta: string; aliadoId: number | null | undefined; precioVenta: number; impuesto: number; moneda?: string | null },
 ): Promise<{ ok: true; plan: PlanNetoManual } | { ok: false; error: string }> {
   if (args.tipoVenta !== "agencia" && args.tipoVenta !== "freelance") {
     return { ok: false, error: "Una venta directa no tiene modalidad NETO: cobra el PVP (con o sin descuento comercial)." };
@@ -39,7 +39,7 @@ export async function planNetoContratoManual(
   if (!(Number(args.precioVenta) > 0)) return { ok: false, error: "El contrato NETO necesita un precio de venta mayor a cero." };
   const al = await resolverAliadoReserva(sb, args.tipoVenta, args.aliadoId);
   if (!al.ok) return al;
-  const r = planComisionReserva({ modoCompra: "neta", precioVenta: args.precioVenta, impuesto: args.impuesto, pct: al.pct });
+  const r = planComisionReserva({ modoCompra: "neta", precioVenta: args.precioVenta, impuesto: args.impuesto, pct: al.pct, moneda: args.moneda });
   if (!r.ok) return r;
   return {
     ok: true,

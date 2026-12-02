@@ -228,11 +228,11 @@ export function CotizacionManualForm({ asesores, aliados, miNombre, miRolVenta, 
       v: vistaNetoManual({
         servicios: filas.map((f) => ({ tipo: f.tipo, valor: valor({ ...f, modo: efModo(f) }), costoNeto: Number(f.costoNeto) || 0 })),
         total: totalCotizacion, recobro: recobroN, ninos: nNinos, tarifaNino: valorNino, recobroAliado: recobroAliadoN, reconoce,
-        pct, reglaParticipacion: neto.reglaParticipacion, rol: neto.rol, autorizarMargen,
+        pct, reglaParticipacion: neto.reglaParticipacion, rol: neto.rol, autorizarMargen, moneda,
       }),
     };
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [usaNeto, aliadoSel, tipoAsesor, filas, totalCotizacion, recobroN, nNinos, valorNino, recobroAliadoN, reconoce, autorizarMargen, neto]);
+  }, [usaNeto, aliadoSel, tipoAsesor, filas, totalCotizacion, recobroN, nNinos, valorNino, recobroAliadoN, reconoce, autorizarMargen, neto, moneda]);
 
   return (
     <div className="space-y-6">
