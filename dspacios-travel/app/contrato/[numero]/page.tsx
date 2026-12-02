@@ -12,7 +12,7 @@ import { resolverCondicionesContrato } from "@/lib/contrato/condicionesContrato"
 import { habitacionesBernaloDeContrato } from "@/lib/reservar/alojamientoBernaloDocumento";
 import { leerResumenContrato } from "@/lib/contrato/resumenPreciosContrato";
 import { condicionesTarifaParaRender } from "@/lib/calc/condicionesTarifa";
-import { netoTotalExigibleDeContrato } from "@/lib/contrato/netoContrato.server";
+import { netoTotalExigibleDeContrato, terminosNetoAjusteDeContrato } from "@/lib/contrato/netoContrato.server";
 import { cargarAcuerdoMinimo } from "@/lib/contrato/acuerdoMinimo";
 import { cobroDeVenta } from "@/lib/finanzas/cobro";
 
@@ -118,9 +118,13 @@ export default async function ContratoImprimiblePage({
   // #30: la modalidad se pregunta DESPUÉS de que la RLS ya autorizó este
   // contrato (la consulta de arriba). Solo vuelve el total exigible de un
   // contrato NETO (o null), nunca la comisión del aliado.
-  const [agencia, netoTotalExigible] = await Promise.all([
+  // (ronda dic-2026, 4ª vuelta): `terminosNetoAjuste` — BNC/%/modalidad/recobro congelados de la MISMA venta —
+  // para trasladar el efecto del ajuste de redondeo (#120) con la liquidación real; `null` cae a la razón
+  // aproximada de siempre dentro de `ContratoDocumento`.
+  const [agencia, netoTotalExigible, terminosNetoAjuste] = await Promise.all([
     agenciaDe((venta.tenant as Tenant | null) ?? undefined),
     netoTotalExigibleDeContrato(numero),
+    terminosNetoAjusteDeContrato(numero),
   ]);
 
   const totalPagado = (abonos ?? []).reduce(
@@ -187,6 +191,7 @@ export default async function ContratoImprimiblePage({
             habitacionesBernalo={habitacionesBernalo}
             resumenPrecios={resumenContrato}
             netoTotalExigible={netoTotalExigible}
+            terminosNetoAjuste={terminosNetoAjuste}
             estancia={estancia}
           />
         </div>

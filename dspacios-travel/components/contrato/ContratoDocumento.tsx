@@ -5,6 +5,8 @@ import { EmisorLinea, LogoAliado } from "@/components/cotizacion/MarcaAliado";
 import { ETIQUETA_AJUSTE_CLIENTE, esLineaAjusteRedondeo } from "@/lib/reservar/solicitudHotel";
 import { esLineaNinoGratis } from "@/lib/reservar/ninoGratisLinea";
 import { ETIQUETA_NINO_GRATIS_CLIENTE, descripcionClienteNinoGratis, esExplicacionNinoGratis, plegarNinoGratisItems } from "@/lib/contrato/plegarNinoGratis";
+import { plegarAjusteRedondeoItems, plegarAjusteRedondeoNetoValores, efectosAjusteRedondeoNeto } from "@/lib/contrato/plegarAjusteRedondeo";
+import type { TerminosLiquidacionNeto } from "@/lib/contrato/efectoAjusteRedondeoNeto";
 import { pagadoEnMonedaOferta, type CobroContrato } from "@/lib/finanzas/cobro";
 import { textoMinimoEnMonedaOferta } from "@/lib/contrato/reglaConfirmacion";
 import { EstanciaContratoBloque, type EstanciaContratoVista } from "@/components/contrato/EstanciaContratoBloque";
@@ -141,6 +143,13 @@ type Props = {
   paqueteSnapshot?: SnapshotPaquete | null;
   /** #94/#52: resumen de precios congelado al cotizar (JSON guardado). Solo se usa si coincide con el acuerdo vigente del documento; si no, el documento sigue como antes. */
   resumenPrecios?: unknown;
+  /**
+   * (ronda dic-2026, 3ª vuelta) — BNC/%/modalidad de la venta B2B para liquidar el efecto NETO real del ajuste
+   * de redondeo (#120) con la MISMA función que el flujo (`planComisionReserva`), en vez de la razón NETO/PVP
+   * aproximada. Ausente/null (venta interna, sin B2B, o datos incompletos) = cae a la razón aproximada de
+   * siempre — ver lib/contrato/efectoAjusteRedondeoNeto.ts.
+   */
+  terminosNetoAjuste?: TerminosLiquidacionNeto | null;
 };
 
 // Marca por tenant: mayorista mantiene los colores/logo de siempre;
@@ -165,6 +174,10 @@ function Pill({ label, value }: { label: string; value: string }) {
 
 // Importe NETO con sus centavos (dos cifras cuando los hay): el total exigible puede tenerlos.
 const formatoNetoDocumento = (valor: number, moneda: string): string => formatoExacto(valor, moneda);
+
+// (ronda dic-2026): tarifa por adulto en NETO — SIEMPRE una sola tarifa (total / cantidad), nunca el reparto por
+// tiers; `cantidad <= 0` (fila sin adultos) da 0 en vez de NaN/Infinity.
+const tarifaUnicaNeta = (total: number, cantidad: number): number => (cantidad > 0 ? total / cantidad : 0);
 
 /**
  * #75 — Tarifa NETO por persona de una línea: la parte NETO de la línea entre sus personas. Si no se divide exacto (p. ej. 1.330.455,25 entre 2) no se
@@ -216,9 +229,14 @@ export function ContratoDocumento({
   tituloPaquete = null,
   paqueteSnapshot = null,
   resumenPrecios = null,
+  terminosNetoAjuste = null,
 }: Props) {
   // #125 (corrección del dueño): el beneficio del niño gratis se pliega en la tarifa del niño al que pertenece; solo presentación, el contrato guardado y su total no cambian.
-  const { items, plegado: ninoGratisPlegado } = plegarNinoGratisItems(itemsEntrada);
+  const { items: itemsNinoGratis, plegado: ninoGratisPlegado } = plegarNinoGratisItems(itemsEntrada);
+  // El ajuste de redondeo de #120 ya NO es una fila aparte: se refleja solo en el TOTAL de la(s) fila(s) de
+  // habitación real (incluso con varias, repartido proporcional a su peso), sin cambiar la tarifa por adulto que
+  // se muestra — solo presentación (lib/contrato/plegarAjusteRedondeo.ts).
+  const { items } = plegarAjusteRedondeoItems(itemsNinoGratis);
   const lineasIncluye = lineasTextoDoc(incluye);
   const lineasNoIncluye = lineasTextoDoc(noIncluye);
   const moneda = (venta as { moneda?: string | null }).moneda ?? "COP";
@@ -244,7 +262,28 @@ export function ContratoDocumento({
   const ocultosVuelo = new Set(lineasVuelo.map((it) => it.id));
   const idsPaquete = new Set(items.filter((it) => !it.descripcion?.startsWith("Servicio · ") && !esLineaVueloManual(it.descripcion)).map((it) => it.id));
   // Sin fila visible que lo absorba, valoresDoc es null: en NETO no se pinta NINGÚN importe por fila (serían PVP), solo el total exigible agregado.
-  const valoresDoc = !esNeto && ocultosVuelo.size === 0 ? null : ocultosVuelo.size > 0 ? valoresNetosDocumento(items, total, ocultosVuelo, idsPaquete) : valoresNetosDocumento(items, total);
+  // (ronda dic-2026, 2ª vuelta): el ajuste (#120) es un monto en PVP — solo se traslada al exigible NETO según
+  // la MISMA razón NETO/PVP que ya prorratea todo lo demás (las condiciones B2B/comisión de la venta), nunca
+  // como un monto crudo (eso mezclaba unidades y distorsionaba la tarifa por adulto en proporción al tamaño
+  // del ajuste). `ratioNeto` = exigible ÷ bruto PVP CON ajuste (el mismo bruto que ya usa `valoresNetosDocumento`
+  // para prorratear) — se aplica al bruto SIN ajuste para obtener el objetivo "limpio" que sí recibe
+  // `valoresNetosDocumento` (así la tarifa por adulto nunca incluye el ajuste). Es la aproximación de respaldo
+  // cuando no hay `terminosNetoAjuste` (venta interna/sin B2B).
+  // (ronda dic-2026, 4ª vuelta): con `terminosNetoAjuste` el efecto TOTAL (todos los ajustes del documento
+  // juntos) se liquida con la MISMA función B2B real del flujo (`efectosAjusteRedondeoNeto` →
+  // `efectoAjusteRedondeoNeto` → `planComisionReserva`/`acuerdoComision`) sobre el PVP agregado, y se reparte
+  // en centavos entre las unidades del carrito que generaron su propio ajuste — ver
+  // lib/contrato/plegarAjusteRedondeo.ts / efectoAjusteRedondeoNeto.ts.
+  const ajusteCrudo = itemsNinoGratis.filter((it) => esLineaAjusteRedondeo(it.descripcion)).reduce((s, it) => s + Number(it.adultos) * Number(it.tarifa_adulto), 0);
+  const itemsSinAjusteParaValores = itemsNinoGratis.filter((it) => !esLineaAjusteRedondeo(it.descripcion));
+  const brutoSinAjuste = totalVisibleContratoItems(itemsSinAjusteParaValores);
+  const brutoConAjuste = brutoSinAjuste + ajusteCrudo;
+  const ratioNeto = brutoConAjuste !== 0 ? total / brutoConAjuste : 1;
+  const efectosAjuste = efectosAjusteRedondeoNeto(itemsNinoGratis, ratioNeto, brutoSinAjuste, terminosNetoAjuste);
+  const efectoAjusteTotal = [...efectosAjuste.values()].reduce((s, x) => s + x, 0);
+  const totalSinAjuste = total - efectoAjusteTotal;
+  const valoresDocCrudo = !esNeto && ocultosVuelo.size === 0 ? null : ocultosVuelo.size > 0 ? valoresNetosDocumento(itemsSinAjusteParaValores, totalSinAjuste, ocultosVuelo, idsPaquete) : valoresNetosDocumento(itemsSinAjusteParaValores, totalSinAjuste);
+  const valoresDoc = valoresDocCrudo ? plegarAjusteRedondeoNetoValores(itemsNinoGratis, valoresDocCrudo, efectosAjuste) : null;
   const mostrarDesglose = mostrarValoresItems || valoresDoc !== null;
   const paxVuelos = lineasVuelo.map((it) => { const m = /· ([0-9]+) pax/.exec(it.descripcion ?? ""); return m ? Number(m[1]) : null; });
   // 235: con conversión de cobro, lo pagado y el saldo van en la moneda de cobro contra el total convertido (nunca se resta una moneda de la otra).
@@ -252,7 +291,12 @@ export function ContratoDocumento({
   // Documento de CLIENTE: pagado y saldo en la moneda de la OFERTA (la TRM de cobro congelada convierte lo cobrado); el total a cobrar en la otra moneda es contabilidad interna y no se imprime.
   const pagadoDocumento = cobroConvertido ? pagadoEnMonedaOferta(totalPagado, cobroConvertido) : totalPagado;
   const saldoDocumento = cobroConvertido ? Math.max(total - pagadoDocumento, 0) : saldo;
-  const importeDocumento = (valor: number) => esNeto ? formatoNetoDocumento(valor, moneda) : formatMoneda(valor, moneda);
+  // (ronda dic-2026): siempre con precisión exacta (`formatoNetoDocumento`/`formatoExacto`), también en PVP —
+  // para un total entero es BYTE-IDÉNTICO a `formatMoneda` (mismos parámetros de `Intl.NumberFormat`), pero si el
+  // ajuste de redondeo (#120) repartido entre varias habitaciones deja el total con un centavo/peso suelto, el
+  // total general sigue mostrando ese residuo en vez de redondearlo — así nunca deja de coincidir con la suma de
+  // las filas del documento.
+  const importeDocumento = (valor: number) => formatoNetoDocumento(valor, moneda);
   const valorItemDocumento = (item: ContratoItem) => valoresDoc ? (valoresDoc.get(item.id)?.total ?? 0) : valorVisibleContratoItem(item);
   // Separa servicios (línea propia: Servicio · Pax · Valor total) del alojamiento.
   const servicioItems = items.filter((it) => it.descripcion?.startsWith("Servicio · "));
@@ -871,9 +915,10 @@ export function ContratoDocumento({
                     {mostrarDesglose && (
                       <>
                         <td className="border border-gray-200 px-2 py-1">
+                          {/* (ronda dic-2026, instrucción MÁS RECIENTE del dueño): la tarifa por adulto en NETO es SIEMPRE una sola tarifa (adultoTotal / adultos) — también en las filas que NO llevan el ajuste de redondeo (#120), nunca el reparto por centavo «N × $X + M × $Y». En PVP, el ajuste (si lo hay) tampoco cambia la tarifa que se muestra (`tarifaAdultoOriginal`); el residuo queda exclusivamente en el total de la fila. */}
                           {esLineaAjusteRedondeo(it.descripcion) || esLineaNinoGratis(it.descripcion) || !tarifaIndividual ? "—" : valoresDoc
-                            ? <TarifaNetaCelda total={valoresDoc.get(it.id)?.adultoTotal ?? 0} cantidad={Number(it.adultos)} moneda={moneda} />
-                            : formatMoneda(it.tarifa_adulto, moneda)}
+                            ? formatoNetoDocumento(tarifaUnicaNeta(valoresDoc.get(it.id)?.adultoTotal ?? 0, Number(it.adultos)), moneda)
+                            : formatMoneda(it.ajusteFusionado ? (it.tarifaAdultoOriginal ?? it.tarifa_adulto) : it.tarifa_adulto, moneda)}
                         </td>
                         <td className="border border-gray-200 px-2 py-1">
                           {esLineaAjusteRedondeo(it.descripcion) || esLineaNinoGratis(it.descripcion) || !tarifaIndividual ? "—" : it.tarifaNinoNoAtribuible ? "—" : (it.descripcion.startsWith(ETIQUETA_NINO_GRATIS_CLIENTE) || it.ninoGratisFusionado) && Number(it.ninos) > 0 && (valoresDoc ? (valoresDoc.get(it.id)?.ninoTotal ?? 0) : Number(it.tarifa_nino)) === 0 ? ETIQUETA_NINO_GRATIS_CLIENTE : valoresDoc
@@ -881,7 +926,8 @@ export function ContratoDocumento({
                             : formatMoneda(it.tarifa_nino, moneda)}
                         </td>
                         <td className="border border-gray-200 px-2 py-1 font-medium">
-                          {importeDocumento(valorItemDocumento(it))}
+                          {/* (ronda dic-2026): con varias habitaciones, el ajuste de redondeo se reparte proporcional y el total de ESTA fila puede llevar centavos aunque el total general sea un número entero — se muestra con la precisión exacta (nunca redondeado al peso/dólar) para que la suma de filas siga coincidiendo con el total del documento. */}
+                          {!esNeto && it.ajusteFusionado ? formatoNetoDocumento(valorItemDocumento(it), moneda) : importeDocumento(valorItemDocumento(it))}
                         </td>
                       </>
                     )}

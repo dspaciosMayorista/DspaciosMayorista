@@ -19,7 +19,7 @@ import { PaginaImprimibleComparativa } from "@/lib/cotizacion/comparativaDocumen
 import { hoyBogota } from "@/lib/cotizacion/vigencia";
 import { netoTotalExigibleDeDetalle } from "@/lib/cotizacion/asistidaB2B";
 import type { SnapshotPaquete } from "@/lib/cotizacion/tarifaPaquete";
-import { snapshotDelDocumento } from "@/lib/cotizacion/paqueteSnapshotDocumento";
+import { snapshotDelDocumento, terminosNetoAjusteDelDocumento } from "@/lib/cotizacion/paqueteSnapshotDocumento";
 import { cargarAgenciaDeCotizacion } from "@/lib/cotizacion/agenciaCotizacion";
 import { logoParaDocumentoPorId, type AdminLogo } from "@/lib/aliados/logoServidor";
 import { createAdminClient } from "@/lib/supabase/admin";
@@ -188,6 +188,10 @@ export default async function CotizacionImprimiblePage({
   // #102: en una venta B2B asistida en NETO el documento del comprador muestra SOLO el total exigible (PVP − comisión) y los valores por ítem
   // prorrateados a NETO; nunca el PVP original ni la comisión (esos viven en la ficha interna). En PVP con comisión el documento es el de siempre.
   const netoTotalExigible = netoTotalExigibleDeDetalle(d.b2bExterno);
+  // (ronda dic-2026, 4ª vuelta): términos congelados del plan B2B (`cot.payload.b2bAsistido`, ya leído arriba
+  // para esta misma página) — para trasladar el efecto del ajuste de redondeo (#120) con la MISMA liquidación
+  // que calculó `netoTotalExigible`, nunca una razón aproximada.
+  const terminosNetoAjuste = terminosNetoAjusteDelDocumento(cot.payload);
 
   return (
     <div className="min-h-screen bg-gray-100 py-6">
@@ -207,6 +211,7 @@ export default async function CotizacionImprimiblePage({
             codigo={cot.codigo}
             vigenciaHasta={cot.vigencia_hasta}
             netoTotalExigible={netoTotalExigible}
+            terminosNetoAjuste={terminosNetoAjuste}
             agencia={agencia}
             logoAliado={logoAliado}
             incluye={d.incluye ?? null}

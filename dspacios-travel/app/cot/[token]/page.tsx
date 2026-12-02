@@ -17,7 +17,7 @@ import { tituloDocumento } from "@/lib/utils/tituloDocumento";
 import { paginaPublicaComparativa } from "@/lib/cotizacion/comparativaDocumento";
 import { netoTotalExigibleDeDetalle } from "@/lib/cotizacion/asistidaB2B";
 import type { SnapshotPaquete } from "@/lib/cotizacion/tarifaPaquete";
-import { snapshotDelDocumentoPublico } from "@/lib/cotizacion/paqueteSnapshotDocumento";
+import { snapshotDelDocumentoPublico, terminosNetoAjusteDelDocumentoPublico } from "@/lib/cotizacion/paqueteSnapshotDocumento";
 import { cargarAgenciaDeCotizacion } from "@/lib/cotizacion/agenciaCotizacion";
 import { logoParaDocumentoPorToken, type AdminLogo } from "@/lib/aliados/logoServidor";
 import { abiertaConSalidaPasada, hoyBogota, MENSAJE_SALIDA_PASADA } from "@/lib/cotizacion/vigencia";
@@ -97,6 +97,11 @@ export default async function CotizacionPublicaPage({ params }: { params: Promis
   const netoTotalExigible = netoTotalExigibleDeDetalle(d.b2bExterno);
   // Reparto por pasajero: el del detalle o, en cotizaciones anteriores, el derivado en el servidor del payload congelado (a la página solo llega el resumen).
   const paqueteSnapshot = await snapshotDelDocumentoPublico(sb, token, d);
+  // (ronda dic-2026, 4ª vuelta): términos congelados del plan B2B, releídos del `payload` SOLO en el servidor
+  // y únicamente por el mismo `share_token` (mismo criterio que `paqueteSnapshot`, arriba) — para trasladar el
+  // efecto del ajuste de redondeo (#120) con la MISMA liquidación que calculó `netoTotalExigible`. El payload
+  // nunca llega al documento; `ContratoDocumento` solo usa esto para calcular importes, nunca los imprime.
+  const terminosNetoAjuste = await terminosNetoAjusteDelDocumentoPublico(sb, token);
   // RNT, NIT y cuenta de pago de la agencia dueña de la cotización (el tenant sale de la fila hallada por el token, no de la URL).
   const agenciaRes = await cargarAgenciaDeCotizacion(sb, cot.tenant);
   // Falla explícita (no se imprime el RNT de otra agencia): error técnico, fila ausente o sin RNT en Minorista.
@@ -146,6 +151,7 @@ export default async function CotizacionPublicaPage({ params }: { params: Promis
             codigo={cot.codigo}
             vigenciaHasta={cot.vigencia_hasta}
             netoTotalExigible={netoTotalExigible}
+            terminosNetoAjuste={terminosNetoAjuste}
             agencia={agencia}
             logoAliado={logoAliado}
             incluye={d.incluye ?? null}

@@ -3752,10 +3752,20 @@ export type Database = {
       // Migración 286 (#97): acuerdo de comisión del aliado (solo inserción). Solo lectura con service_role.
       comision_plan: {
         Row: {
-          cotizacion_id: number; version: number; tenant: string; economico_rev: number; aliado_id: number; tipo_asesor: "agencia" | "freelance"; moneda: "COP" | "USD";
+          id: number; cotizacion_id: number | null; numero_contrato: string | null; contrato_uid: string | null;
+          version: number; tenant: string; economico_rev: number; aliado_id: number; tipo_asesor: "agencia" | "freelance"; moneda: "COP" | "USD";
           pvp_total: number; bnc: number; recobro_total: number; recobro_aliado: number; base_comision: number; pct_comision: number; pct_origen: "aliado" | "general" | "defecto";
           comision_ordinaria: number; total_aliado: number; creado_por_id: string | null; creado_en: string;
+          /** Migración 351: "historica" = siempre al peso/unidad entera (planes de antes de esta migración, backfilleados vía default de columna); "actual" = USD al centavo, el resto al peso. */
+          redondeo_regla: "historica" | "actual";
         };
+        Insert: never;
+        Update: never;
+        Relationships: [];
+      };
+      /** Migración 351: fila única — momento en que se activó el redondeo de comisión ordinaria por moneda. */
+      corte_regla_ordinaria: {
+        Row: { id: boolean; fijado_en: string };
         Insert: never;
         Update: never;
         Relationships: [];

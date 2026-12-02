@@ -16,6 +16,7 @@
 // Todo el dinero interno en CENTAVOS ENTEROS (BigInt), como `netoHija.ts`.
 import { acuerdoComision, participacionAliado, type ParticipacionRecobro } from "./acuerdoComision.ts";
 import { aCentavos, repartir } from "./netoHija.ts";
+import type { ReglaOrdinaria } from "@/lib/reservar/comisionReserva";
 
 const B0 = BigInt(0);
 const aPesos = (c: bigint): number => Number(c) / 100;
@@ -102,8 +103,12 @@ export function acuerdosPorContrato(args: {
   recobroTotal: number;
   participacion: ParticipacionRecobro | null;
   pct: number;
+  /** Moneda del carrito: decide el redondeo de la comisión ORDINARIA (USD al centavo, el resto al peso). Ausente = COP (comportamiento histórico). */
+  moneda?: string | null;
+  /** "historica" solo para RELEER un acuerdo ya sellado antes de esta ronda. Ausente = "actual". */
+  regla?: ReglaOrdinaria;
 }): ResultadoRecobro<AcuerdoContrato[]> {
-  const { contratos, recobroTotal, pct } = args;
+  const { contratos, recobroTotal, pct, moneda, regla } = args;
   if (!(pct >= 0 && pct <= 1) || !Number.isFinite(pct)) return { ok: false, error: "El porcentaje de comisión del aliado no es válido." };
   const recobroCents = contratos.reduce((s, c) => s + c.recobroCent, B0);
   if (recobroCents !== aCentavos(recobroTotal)) return { ok: false, error: "El recobro repartido no suma el recobro total." };
@@ -124,8 +129,8 @@ export function acuerdosPorContrato(args: {
   const out: AcuerdoContrato[] = contratos.map((c, i) => {
     const totalCent = c.pvpCent + c.recobroCent;
     const participacion = aPesos(partPorContrato[i]);
-    const a = acuerdoComision({ total: aPesos(totalCent), bnc: aPesos(c.bncCent), recobroTotal: aPesos(c.recobroCent), participacion, pct });
-    const sin = acuerdoComision({ total: aPesos(c.pvpCent), bnc: aPesos(c.bncCent), recobroTotal: 0, participacion: 0, pct });
+    const a = acuerdoComision({ total: aPesos(totalCent), bnc: aPesos(c.bncCent), recobroTotal: aPesos(c.recobroCent), participacion, pct, moneda, regla });
+    const sin = acuerdoComision({ total: aPesos(c.pvpCent), bnc: aPesos(c.bncCent), recobroTotal: 0, participacion: 0, pct, moneda, regla });
     const ordinariaCent = aCentavos(a.ordinaria), partCent = aCentavos(a.participacion), totalAliadoCent = ordinariaCent + partCent;
     const sinCent = aCentavos(sin.ordinaria);
     return {
