@@ -424,17 +424,23 @@ describe("Hallazgo 1 corregido — lib/calc/paquetes.ts: la identidad de la vent
   test("liquidarHotelNochesConTemporadas expone `procedencia: ProcedenciaNoche[]` agregando TODAS las noches (nunca solo el check-in), SIN perder temporadasTarifa (el set completo, usado por edad/condiciones)", () => {
     assert.match(paquetesTs, /temporadasTarifa: string\[\];/);
     assert.match(paquetesTs, /procedencia: ProcedenciaNoche\[\];/);
-    assert.match(paquetesTs, /export type ProcedenciaNoche = \{\s*\n\s*temporadaGanadora: string;\s*\n\s*esPromocion: boolean;\s*\n\s*precioFinalAutoritativo: boolean;\s*\n\};/);
+    // #1 (identidad de vigencia): `temporadaId?` se agregó entre `temporadaGanadora` y
+    // `esPromocion` (id ESTABLE, ver lib/tarifario/vigencia.ts) — el resto del contrato no cambió.
+    assert.match(paquetesTs, /export type ProcedenciaNoche = \{\s*\n\s*temporadaGanadora: string;\s*\n(?:\s*\/\*\*[\s\S]*?\*\/\s*\n)?\s*temporadaId\?: number \| null;\s*\n\s*esPromocion: boolean;\s*\n\s*precioFinalAutoritativo: boolean;\s*\n\};/);
   });
 
-  test("deduplicarProcedencia deduplica por la TUPLA completa [temporadaGanadora, esPromocion, precioFinalAutoritativo] — un mapa anidado real, nunca concatenación de string ambigua (`\\`\\${a}|\\${b}\\``)", () => {
+  test("deduplicarProcedencia deduplica por la TUPLA completa [identidad, esPromocion, precioFinalAutoritativo] — un mapa anidado real, nunca concatenación de string ambigua (`\\`\\${a}|\\${b}\\``)", () => {
     assert.match(paquetesTs, /function deduplicarProcedencia\(entradas: ProcedenciaNoche\[\]\): ProcedenciaNoche\[\] \{/);
     const posFn = paquetesTs.indexOf("function deduplicarProcedencia(");
     const posFnEnd = paquetesTs.indexOf("\n}", posFn);
     const cuerpoFn = paquetesTs.slice(posFn, posFnEnd);
-    assert.match(cuerpoFn, /vistos = new Map<string, Map<boolean, Set<boolean>>>\(\);/, "clave estructurada anidada (temporada → esPromocion → Set de precioFinalAutoritativo), no un string concatenado");
+    assert.match(cuerpoFn, /vistos = new Map<string \| number, Map<boolean, Set<boolean>>>\(\);/, "clave estructurada anidada (identidad → esPromocion → Set de precioFinalAutoritativo), no un string concatenado");
     assert.doesNotMatch(cuerpoFn, /`\$\{.*\|.*\}`/, "no debe deduplicar concatenando un string tipo `${a}|${b}` — es ambiguo si un nombre de temporada trae '|' literal");
-    assert.match(cuerpoFn, /e\.temporadaGanadora/);
+    // #1 (identidad de vigencia): la clave de identidad es el `temporadaId`
+    // ESTABLE cuando existe — SOLO cae al nombre cuando el cargador no trajo
+    // id (dato legado). Dos vigencias distintas con el MISMO nombre nunca
+    // deben colapsarse en una sola entrada.
+    assert.match(cuerpoFn, /e\.temporadaId \?\? `nombre:\$\{e\.temporadaGanadora\}`/);
     assert.match(cuerpoFn, /e\.esPromocion/);
     assert.match(cuerpoFn, /e\.precioFinalAutoritativo/);
   });
@@ -449,7 +455,7 @@ describe("Hallazgo 1 corregido — lib/calc/paquetes.ts: la identidad de la vent
   });
 
   test("liquidarHotelMasBaratoConTemporada también devuelve `procedencia: ProcedenciaNoche[]` (la noche ganadora, deduplicada con la eventual entrada de noche gratis) — mismo contrato que la variante de fechas fijas", () => {
-    assert.match(paquetesTs, /procedenciaCruda: ProcedenciaNoche\[\] = \[\s*\n\s*\{ temporadaGanadora: mejor\.temporadaGanadora, esPromocion: mejor\.esPromocion, precioFinalAutoritativo: mejor\.precioFinalAutoritativo \},\s*\n\s*\];/);
+    assert.match(paquetesTs, /procedenciaCruda: ProcedenciaNoche\[\] = \[\s*\n\s*\{ temporadaGanadora: mejor\.temporadaGanadora, temporadaId: mejor\.temporadaId, esPromocion: mejor\.esPromocion, precioFinalAutoritativo: mejor\.precioFinalAutoritativo \},\s*\n\s*\];/);
     assert.match(paquetesTs, /if \(estadia\) procedenciaCruda\.push\(estadia\.procedencia\);/);
   });
 });
@@ -458,7 +464,7 @@ describe("promo_noche_gratis forma parte de la procedencia — resolverNocheGrat
   test("resolverNocheGratisDetallado existe, devuelve `{ factor, procedencia }` con esPromocion:true/precioFinalAutoritativo:false ya armados — ningún llamador reconstruye esos booleanos a mano", () => {
     assert.match(paquetesTs, /export function resolverNocheGratisDetallado\(/);
     assert.match(paquetesTs, /\): \{ factor: number; procedencia: ProcedenciaNoche \} \| null \{/);
-    assert.match(paquetesTs, /procedencia: \{ temporadaGanadora: top\.nombre, esPromocion: true, precioFinalAutoritativo: false \},/);
+    assert.match(paquetesTs, /procedencia: \{ temporadaGanadora: top\.nombre, temporadaId: top\.id \?\? null, esPromocion: true, precioFinalAutoritativo: false \},/);
   });
 
   test("promoNocheGratisFactor es un envoltorio DELGADO sobre resolverNocheGratisDetallado — nunca vuelve a implementar la búsqueda/el criterio de selección", () => {

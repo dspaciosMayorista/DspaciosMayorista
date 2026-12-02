@@ -34,6 +34,11 @@ const REGIMEN = "PAE";
 const R = 1_130_000;
 const F = 80_500;
 const TABLAS_DE_CUPOS = ["cupos_por_bloqueo", "sillas", "bloqueos_vuelo"];
+// #1 (identidad de vigencia): el id REAL de la `hotel_temporadas` de prueba de abajo — la procedencia de
+// cada fila publicada debe apuntar a este id para que `computarReserva` la acepte.
+const TEMPORADA_ID = 1;
+const PROCEDENCIA_VIGENTE: { temporada: string; temporada_id: number | null; es_promocion: boolean; precio_final_autoritativo: boolean }[] =
+  [{ temporada: "Base", temporada_id: TEMPORADA_ID, es_promocion: false, precio_final_autoritativo: false }];
 
 function espiar(c: ClienteFalso, log: string[]): ClienteFalso {
   return {
@@ -83,18 +88,33 @@ function tablasSesion(): TablasFalsas {
       nino_nota: null, pet_costo_neto: 0, pet_costo_desc: null, pet_nota: null, adults_only: false, pet_friendly: false,
     }],
     armado_paquetes: [paquete()],
+    // #1 (identidad de vigencia): `procedencia_temporadas` apunta al id (TEMPORADA_ID) de la `hotel_temporadas`
+    // real de abajo — `computarReserva` ya no acepta una fila cuya identidad no se pueda verificar (misma
+    // regla que pruebas/salidaDinamicaFlujos62.test.ts).
     tarifario_resultado_publicable: [
       { paquete_id: PAQUETE_ID, hotel_id: HOTEL_ID, categoria: CAT, regimen: REGIMEN, salida_id: SALIDA_ID, empaquetado_id: null, bloqueo_id: null,
-        acomodacion: "doble", precio_pvp: 1_680_000, precio_pvp_menor2: null, hotel_nombre: "Hotel Dinámico", destino_nombre: "CARTAGENA", fecha_ida: IDA, fecha_regreso: REG, moneda: "COP" },
+        acomodacion: "doble", precio_pvp: 1_680_000, precio_pvp_menor2: null, hotel_nombre: "Hotel Dinámico", destino_nombre: "CARTAGENA", fecha_ida: IDA, fecha_regreso: REG, moneda: "COP",
+        procedencia_temporadas: PROCEDENCIA_VIGENTE },
       { paquete_id: PAQUETE_ID, hotel_id: HOTEL_ID, categoria: CAT, regimen: REGIMEN, salida_id: SALIDA_ID, empaquetado_id: null, bloqueo_id: null,
-        acomodacion: "infante", precio_pvp: 1_230_000, precio_pvp_menor2: 130_500, hotel_nombre: "Hotel Dinámico", destino_nombre: "CARTAGENA", fecha_ida: IDA, fecha_regreso: REG, moneda: "COP" },
+        acomodacion: "infante", precio_pvp: 1_230_000, precio_pvp_menor2: 130_500, hotel_nombre: "Hotel Dinámico", destino_nombre: "CARTAGENA", fecha_ida: IDA, fecha_regreso: REG, moneda: "COP",
+        procedencia_temporadas: PROCEDENCIA_VIGENTE },
     ],
     hotel_acomodaciones: [{ hotel_id: HOTEL_ID, acomodacion: "doble", pax_tarifa: 2, pax_max: 4, adt_min: 1, adt_max: 2, chd_min: 0, chd_max: 2, inf_min: 0, inf_max: 2 }],
   };
 }
-function tablasAdmin(o: { salidas?: FilaFalsa[]; fuentes?: FilaFalsa[]; paquete?: FilaFalsa; servicios?: FilaFalsa[]; evidencia?: FilaFalsa[]; vigencias?: FilaFalsa[] } = {}): TablasFalsas {
+function tablasAdmin(o: { salidas?: FilaFalsa[]; fuentes?: FilaFalsa[]; paquete?: FilaFalsa; servicios?: FilaFalsa[]; evidencia?: FilaFalsa[]; vigencias?: FilaFalsa[]; procedenciaDoble?: FilaFalsa["procedencia_temporadas"] } = {}): TablasFalsas {
+  const sesion = tablasSesion();
+  // #1 (identidad de vigencia): una prueba puede pedir una publicación SIN procedencia verificable (ausente,
+  // vacía, o sin `temporada_id`) para confirmar que se rechaza ANTES de leer precio. `hasOwnProperty` (no
+  // `=== undefined`): el caso "ausente" pasa `procedenciaDoble: undefined` A PROPÓSITO, así que comparar
+  // contra `undefined` lo confundiría con "sin override" y la fila seguiría con su procedencia vigente.
+  const pideOverride = Object.prototype.hasOwnProperty.call(o, "procedenciaDoble");
+  const tarifarioPublicable = !pideOverride
+    ? sesion.tarifario_resultado_publicable
+    : sesion.tarifario_resultado_publicable.map((f) => f.acomodacion === "doble" ? { ...f, procedencia_temporadas: o.procedenciaDoble } : f);
   return {
-    ...tablasSesion(),
+    ...sesion,
+    tarifario_resultado_publicable: tarifarioPublicable,
     armado_paquetes: [paquete(o.paquete)],
     salidas_dinamicas: o.salidas ?? [salidaVinculada()],
     empaquetados: o.fuentes ?? [fuente()],
@@ -141,7 +161,9 @@ function input(over: Record<string, unknown> = {}) {
 async function cotizar(admin: TablasFalsas, over: Record<string, unknown> = {}, conError?: string) {
   const logSb: string[] = [];
   const logAdmin: string[] = [];
-  const sb = espiar(crearClienteFalso(tablasSesion()), logSb);
+  // `tarifario_resultado_publicable` se lee con la sesión (no con el admin) — un override de procedencia
+  // (`tablasAdmin({ procedenciaDoble })`) debe llegar a ESTE cliente, nunca quedarse solo en el admin.
+  const sb = espiar(crearClienteFalso({ ...tablasSesion(), tarifario_resultado_publicable: admin.tarifario_resultado_publicable }), logSb);
   let ad = espiar(crearClienteFalso(admin), logAdmin);
   if (conError) ad = conErrorEn(ad, conError);
   adminActual = ad;
@@ -223,6 +245,26 @@ describe("computarReserva() · una vinculada que ya no es elegible se RECHAZA an
     const { r } = await cotizar(tablasAdmin(), {}, "empaquetados");
     assert.equal(r.ok, false);
     assert.doesNotMatch(msg(r), /permission denied|empaquetados/i);
+  });
+});
+
+describe("computarReserva() · #1 (identidad de vigencia): una publicación SIN procedencia verificable se RECHAZA antes de leer precio", () => {
+  const REGENERA_PROCEDENCIA = /No se pudo verificar la vigencia exacta de esta tarifa.*Regenera el tarifario/i;
+  for (const [nombre, procedenciaDoble] of [
+    ["ausente (publicación anterior a este control)", undefined],
+    ["vacía ([])", []],
+    ["con un elemento sin temporada_id", [{ temporada: "Base", temporada_id: null, es_promocion: false, precio_final_autoritativo: false }]],
+    ["apuntando a una temporada que ya no existe (id 999, ninguna hotel_temporadas real la tiene)", [{ temporada: "Base", temporada_id: 999, es_promocion: false, precio_final_autoritativo: false }]],
+  ] as [string, { temporada: string; temporada_id: number | null; es_promocion: boolean; precio_final_autoritativo: boolean }[] | undefined][]) {
+    test(`procedencia_temporadas ${nombre}: se rechaza, nunca se cotiza con un precio que ya no se puede verificar`, async () => {
+      const { r } = await cotizar(tablasAdmin({ procedenciaDoble }));
+      assert.equal(r.ok, false, "debe rechazar");
+      assert.match(msg(r), REGENERA_PROCEDENCIA);
+    });
+  }
+  test("con la procedencia vigente (caso de control): SÍ cotiza — confirma que el fixture base es válido", async () => {
+    const { r } = await cotizar(tablasAdmin());
+    assert.equal(r.ok, true, msg(r));
   });
 });
 

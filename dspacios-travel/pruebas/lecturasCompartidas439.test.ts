@@ -23,6 +23,11 @@ type Opciones = { errorEn?: string; lanzarUnaVezEn?: string; lecturas?: string[]
 const GENERACION = 3;
 const PAQUETE_ID = 439;
 const HOTEL = 94;
+// #1 (identidad de vigencia): id ESTABLE de la temporada — `generarTarifario`
+// (REAL, sobre `tablasGenerar`) lo lee como `hotel_temporadas.id` y lo
+// persiste en `procedencia_temporadas`; `tablasReserva` debe ofrecer la MISMA
+// `hotel_temporadas.id` para que `computarReserva` pueda verificarla.
+const TEMPORADA_ID = 501;
 const ID_FUENTE = 7;
 
 function cliente(tablas: Tablas, opciones: Opciones = {}) {
@@ -117,7 +122,7 @@ function tablasGenerar(o: Opc): Tablas {
     servicio_tarifa_pax: [],
     servicios_adicionales: sv.map((s) => ({ id: s.id, tipo_receptivo: null, combo_incluye_traslado: null, combo_traslado_alcance: null })),
     armado_hoteles: [{ paquete_id: PAQUETE_ID, hotel_id: HOTEL, categorias: null, regimenes: null, hoteles: { nombre: "Hotel 94", moneda: "COP", modelo_tarifario: "persona", adults_only: false, edad_infante_max: 2, edad_nino_max: 10 } }],
-    hotel_temporadas: [{ hotel_id: HOTEL, nombre: "Base", fecha_inicio: "2000-01-01", fecha_fin: "2099-12-31", prioridad: 1, compra_inicio: null, compra_fin: null, tipo: "tarifa", descuento_valor: null, rangos: null, blackouts: null, regimen_restringido: null }],
+    hotel_temporadas: [{ id: TEMPORADA_ID, hotel_id: HOTEL, nombre: "Base", fecha_inicio: "2000-01-01", fecha_fin: "2099-12-31", prioridad: 1, compra_inicio: null, compra_fin: null, tipo: "tarifa", descuento_valor: null, rangos: null, blackouts: null, regimen_restringido: null }],
     tarifa_hotel: tarifaRows(o),
     salidas_dinamicas: o.origen === "salida" ? [{ id: 9, paquete_id: PAQUETE_ID, activo: true, compra_inicio: null, compra_fin: null, fecha_ida: EN_30, fecha_regreso: EN_31, ruta: "BOG - CTG - BOG", valor_tiquete: 904_000, aplica_mk: true, ta: 0, fee_infante: 80_000, empaquetado_id: null }] : [],
     tarifario_resultado_composicion: [],
@@ -157,7 +162,7 @@ function tablasReserva(o: Opc, r: Resultado, reglas: Fila[] = REGLAS_EBB): Tabla
       { hotel_id: HOTEL, acomodacion: "sencilla", pax_tarifa: 1, pax_max: 2, adt_min: 1, adt_max: 1, chd_min: 0, chd_max: 1, inf_min: 0, inf_max: 1 },
       { hotel_id: HOTEL, acomodacion: "doble", pax_tarifa: 2, pax_max: 4, adt_min: 1, adt_max: 2, chd_min: 0, chd_max: 2, inf_min: 0, inf_max: 2 },
     ],
-    hotel_temporadas: [{ hotel_id: HOTEL, nombre: "Base", fecha_inicio: "2000-01-01", fecha_fin: "2099-12-31", prioridad: 1, compra_inicio: null, compra_fin: null, tipo: "tarifa", descuento_valor: null, rangos: null, blackouts: null, min_noches: null, regimen_restringido: null }],
+    hotel_temporadas: [{ id: TEMPORADA_ID, hotel_id: HOTEL, nombre: "Base", fecha_inicio: "2000-01-01", fecha_fin: "2099-12-31", prioridad: 1, compra_inicio: null, compra_fin: null, tipo: "tarifa", descuento_valor: null, rangos: null, blackouts: null, min_noches: null, regimen_restringido: null }],
     tarifa_hotel: tarifaRows(o),
     armado_servicios: sv.map((s) => ({ paquete_id: PAQUETE_ID, servicio_id: s.id, modo: "persona", incluido: true, servicios_adicionales: { nombre: s.nombre, categoria: "otro", precio_persona: s.neto, precio_infante: s.netoInfante, liquidacion: "paquete", proveedor_id: null } })),
     servicios_adicionales: sv.map((s) => ({ id: s.id, nombre: s.nombre, precio_persona: s.neto, precio_infante: s.netoInfante, categoria: "otro", proveedor_id: null, moneda: "COP" })),

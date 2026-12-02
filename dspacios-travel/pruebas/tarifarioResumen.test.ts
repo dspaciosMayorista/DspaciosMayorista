@@ -130,6 +130,7 @@ describe("Item 1 — el resumen ya NO se re-expande a miles de filas antes del t
     const tablas = tablasBase({
       hotel_temporadas: { data: [temporadaVigente(10), temporadaVigente(20)], error: null },
       tarifa_hotel: { data: [tarifaVigente(10, "Estandar", "PC"), tarifaVigente(20, "Suite", "PAM")], error: null },
+      tarifario_resultado_publicable: { data: publicablesDeResumen(resumen), error: null },
     });
     const sb = clienteFalso(tablas, resumen);
     const r = await cargarResumenTarifario(sb, "test", "flujo1", sb);
@@ -273,6 +274,16 @@ describe("Item 9 — equivalencia: categoría/régimen, servicios/escalas, conju
 
 type Fila = { data: unknown[] | null; error: unknown };
 
+// #1 (identidad de vigencia): `tarifario_resultado` (la tabla BASE, la vista
+// la excluye) — si una prueba no la configura explícito, se AUTO-DERIVA de
+// `tarifario_resultado_publicable` (una fila base por cada combo publicado,
+// `generacion: null` — publicación monolítica real) para que la fila BASE
+// "exista" por defecto, igual que en producción. Simular una fila FANTASMA
+// (borrada entre lecturas) exige configurar `tarifario_resultado` explícito.
+function tarifarioResultadoAutoDerivado(tablas: Record<string, Fila>): Fila {
+  const publicables = (tablas["tarifario_resultado_publicable"]?.data ?? []) as Record<string, unknown>[];
+  return { data: publicables.map((r) => ({ id: r.id, generacion: null })), error: null };
+}
 function clienteFalso(tablas: Record<string, Fila>, datasetResumen: FilaResumen[]) {
   function builder(tabla: string) {
     let rangeArgs: [number, number] | null = null;
@@ -289,7 +300,7 @@ function clienteFalso(tablas: Record<string, Fila>, datasetResumen: FilaResumen[
           const [from, to] = rangeArgs ?? [0, 999];
           resolve({ data: datasetResumen.slice(from, to + 1), error: null });
         } else {
-          const cfg = tablas[tabla] ?? { data: [], error: null };
+          const cfg = tablas[tabla] ?? (tabla === "tarifario_resultado" ? tarifarioResultadoAutoDerivado(tablas) : { data: [], error: null });
           // ⚠️ PostgREST honra `.range()`: el doble también debe hacerlo. Si
           // devuelve SIEMPRE el fixture completo ignorando el rango, un bucle
           // paginado (que solo termina con una página VACÍA) nunca avanza y
@@ -339,11 +350,53 @@ function resumenBase(overrides: Partial<FilaResumen>): FilaResumen {
 // pruebas que no están probando vigencia en sí — necesario desde la ronda 6
 // (ítem 3): `cargarResumenTarifario()` ahora falla cerrado si hay filas de
 // hotel verificables y no hay admin.
+// #1 (identidad de vigencia): `id` estable por defecto (hotelId*100+1) — la
+// misma convención que ya usaban `temporadaConCondicion()` más abajo. Las
+// filas de `tarifario_resultado_publicable` (ver `publicablesDeResumen`)
+// referencian este id para que `depurarPreciosResumen` pueda verificarlo.
 function temporadaVigente(hotelId: number) {
-  return { hotel_id: hotelId, nombre: "ALTA", fecha_inicio: "2020-01-01", fecha_fin: "2030-12-31", prioridad: 1, compra_inicio: null, compra_fin: null, tipo: "tarifa", descuento_valor: null, rangos: null, blackouts: null, min_noches: null, regimen_restringido: null };
+  return { id: hotelId * 100 + 1, hotel_id: hotelId, nombre: "ALTA", fecha_inicio: "2020-01-01", fecha_fin: "2030-12-31", prioridad: 1, compra_inicio: null, compra_fin: null, tipo: "tarifa", descuento_valor: null, rangos: null, blackouts: null, min_noches: null, regimen_restringido: null };
 }
 function tarifaVigente(hotelId: number, categoria: string, regimen: string) {
   return { hotel_id: hotelId, tipo_habitacion: categoria, alimentacion: regimen, temporada: "ALTA", neto_sencilla: 100000, neto_doble: 90000, neto_triple: 80000, neto_multiple: 70000 };
+}
+// #1 (identidad de vigencia): `depurarPreciosResumen` ya NO re-liquida — para
+// cada fila de RESUMEN (combo pivoteado), arma las filas REALES de
+// `tarifario_resultado_publicable` (una por acomodación poblada) con la
+// `procedencia_temporadas` apuntando al `hotel_temporadas.id` de
+// `temporadaVigente`/`temporadaConCondicion` (hotelId*100+1 por defecto) —
+// mismo patrón ya usado en pruebas/salidaDinamicaFlujos62.test.ts
+// (`combosDeResumen`). Sin esta fila, ningún precio del resumen puede
+// verificar su identidad y la fila entera desaparece.
+const CAMPOS_ACOM: { campo: keyof FilaResumen; acom: string }[] = [
+  { campo: "precio_sencilla", acom: "sencilla" }, { campo: "precio_doble", acom: "doble" },
+  { campo: "precio_triple", acom: "triple" }, { campo: "precio_multiple", acom: "multiple" },
+  { campo: "precio_nino", acom: "nino" }, { campo: "precio_nino2", acom: "nino2" }, { campo: "precio_infante", acom: "infante" },
+];
+let publicableIdAuto = 700000;
+function publicablesDeResumen(resumen: readonly FilaResumen[], idTemporadaPorHotel: (hotelId: number) => number = (h) => h * 100 + 1) {
+  const out: Record<string, unknown>[] = [];
+  for (const f of resumen) {
+    if (f.hotel_id == null) continue;
+    for (const { campo, acom } of CAMPOS_ACOM) {
+      if (f[campo] == null) continue;
+      out.push({
+        // #1 (identidad de vigencia): `id` ÚNICO — necesario para que
+        // `tarifarioResultadoAutoDerivado` pueda construir la fila BASE
+        // correspondiente (ver la nota de cabecera de `clienteFalso`).
+        id: ++publicableIdAuto,
+        modulo: f.modulo, paquete_id: f.paquete_id ?? null, bloqueo_id: f.bloqueo_id ?? null, empaquetado_id: f.empaquetado_id ?? null,
+        salida_id: f.salida_id ?? null, hotel_id: f.hotel_id, categoria: f.categoria, regimen: f.regimen,
+        fecha_ida: f.fecha_ida, fecha_regreso: f.fecha_regreso, noches: f.noches, acomodacion: acom,
+        // #1 (identidad de vigencia): `depurarPreciosResumen` publica el `precio_pvp` de ESTA
+        // fila (leído junto con su procedencia), nunca el del resumen — debe coincidir con `f[campo]`
+        // para que esta fixture sea una réplica fiel de una publicación sin republicar entre lecturas.
+        precio_pvp: f[campo],
+        procedencia_temporadas: [{ temporada: "ALTA", temporada_id: idTemporadaPorHotel(f.hotel_id), es_promocion: false, precio_final_autoritativo: false }],
+      });
+    }
+  }
+  return out;
 }
 
 function tablasBase(overrides: Record<string, Fila> = {}): Record<string, Fila> {
@@ -370,6 +423,7 @@ describe("cargarResumenTarifario() — consulta la vista de resumen, entrega Fil
     const tablas = tablasBase({
       hotel_temporadas: { data: [temporadaVigente(10), temporadaVigente(20)], error: null },
       tarifa_hotel: { data: [tarifaVigente(10, "Estandar", "PC"), tarifaVigente(20, "Estandar", "PC")], error: null },
+      tarifario_resultado_publicable: { data: publicablesDeResumen(resumen), error: null },
     });
     const sb = clienteFalso(tablas, resumen);
     const r = await cargarResumenTarifario(sb, "test", "flujo1", sb);
@@ -499,7 +553,15 @@ describe("cargarResumenTarifario() — consulta la vista de resumen, entrega Fil
 
   test("⚠️ ronda 6, ítem 3 — REPRODUCCIÓN del defecto (antes de esta ronda daba ok:true): un error TÉCNICO de vigencia ahora hace fallar TODA la función, no solo oculta la fila afectada", async () => {
     const resumen = [resumenBase({ hotel_id: 12 })];
-    const tablas = tablasBase({ hotel_temporadas: { data: null, error: { message: "timeout" } } });
+    // #1 (identidad de vigencia): la procedencia debe resolver (si no, la
+    // fila se oculta ANTES de llegar a leer `hotel_temporadas` — no
+    // reproduciría el error técnico que esta prueba exige) — así
+    // `leerProcedenciaPorCombo` sí entrega un `temporada_id` real y el error
+    // de `hotel_temporadas` de abajo se alcanza de verdad.
+    const tablas = tablasBase({
+      hotel_temporadas: { data: null, error: { message: "timeout" } },
+      tarifario_resultado_publicable: { data: publicablesDeResumen(resumen), error: null },
+    });
     const sb = clienteFalso(tablas, resumen);
     const admin = sb;
     const r = await cargarResumenTarifario(sb, "test", "flujo1", admin);
@@ -537,6 +599,7 @@ describe("cargarResumenTarifario() — consulta la vista de resumen, entrega Fil
     const tablas = tablasBase({
       hotel_temporadas: { data: [temporadaVigente(15)], error: null },
       tarifa_hotel: { data: [tarifaVigente(15, "Estandar", "PC")], error: null },
+      tarifario_resultado_publicable: { data: publicablesDeResumen(resumen), error: null },
     });
     const sb = clienteFalso(tablas, resumen);
     const r = await cargarResumenTarifario(sb, "test", "flujo1", sb);
@@ -578,6 +641,7 @@ describe("Badge compacto 'Con condiciones' de la tarjeta de exploración — inf
       hoteles: { data: [hotelFixture(10)], error: null },
       hotel_temporadas: { data: [temporadaConCondicion(10, "pago_total")], error: null },
       tarifa_hotel: { data: [tarifaVigente(10, "Estandar", "PC")], error: null },
+      tarifario_resultado_publicable: { data: publicablesDeResumen(resumen), error: null },
     });
     const sb = clienteFalso(tablas, resumen);
     const r = await cargarResumenTarifario(sb, "test", "flujo1", sb);
@@ -592,6 +656,7 @@ describe("Badge compacto 'Con condiciones' de la tarjeta de exploración — inf
       hoteles: { data: [hotelFixture(20)], error: null },
       hotel_temporadas: { data: [temporadaConCondicion(20, "sin_condicion")], error: null },
       tarifa_hotel: { data: [tarifaVigente(20, "Estandar", "PC")], error: null },
+      tarifario_resultado_publicable: { data: publicablesDeResumen(resumen), error: null },
     });
     const sb = clienteFalso(tablas, resumen);
     const r = await cargarResumenTarifario(sb, "test", "flujo1", sb);
@@ -613,6 +678,7 @@ describe("Badge compacto 'Con condiciones' de la tarjeta de exploración — inf
       // inventar una condición) en vez de fallar.
       hotel_temporadas: { data: [temporadaConCondicion(30, "anticipo_saldo", { condicion_pago_pct_inicial: 0.5, condicion_pago_dias_saldo: 30 }), temporadaVigente(31)], error: null },
       tarifa_hotel: { data: [tarifaVigente(30, "Estandar", "PC"), tarifaVigente(31, "Estandar", "PC")], error: null },
+      tarifario_resultado_publicable: { data: publicablesDeResumen(resumen), error: null },
     });
     const sb = clienteFalso(tablas, resumen);
     const r = await cargarResumenTarifario(sb, "test", "flujo1", sb);
@@ -624,7 +690,10 @@ describe("Badge compacto 'Con condiciones' de la tarjeta de exploración — inf
 
   test("error técnico en hotel_temporadas: sigue fallando cerrado — el badge no abre una ruta de error nueva ni distinta a la ya existente (filtro de vigencia)", async () => {
     const resumen = [resumenBase({ hotel_id: 12 })];
-    const tablas = tablasBase({ hotel_temporadas: { data: null, error: { message: "timeout" } } });
+    const tablas = tablasBase({
+      hotel_temporadas: { data: null, error: { message: "timeout" } },
+      tarifario_resultado_publicable: { data: publicablesDeResumen(resumen), error: null },
+    });
     const sb = clienteFalso(tablas, resumen);
     const r = await cargarResumenTarifario(sb, "test", "flujo1", sb);
     assert.equal(r.ok, false, "hotel_temporadas también alimenta el filtro de vigencia real — su error ya fallaba cerrado antes de este cambio, y sigue igual");
@@ -647,17 +716,26 @@ describe("Badge compacto 'Con condiciones' de la tarjeta de exploración — inf
     const temporadas = Array.from({ length: HOTELES }, (_, i) => temporadaConCondicion(10 + i, "pago_total"));
     const tarifas = Array.from({ length: HOTELES }, (_, i) => tarifaVigente(10 + i, "Estandar", "PC"));
 
+    // #1 (identidad de vigencia): las filas publicables (con su `id` ÚNICO)
+    // se arman UNA sola vez, FUERA de `builder` — si se recalcularan por
+    // cada tabla consultada, `leerGeneracionesPorId` (una consulta aparte,
+    // por `id`) nunca encontraría los MISMOS ids que acaba de leer
+    // `leerProcedenciaPorCombo`, y todo quedaría como fila fantasma.
+    const publicables = publicablesDeResumen(resumen);
     // Servidor simulado: para `hotel_temporadas` SIEMPRE recorta a 2 filas por
     // pedido, sin importar cuántas se pidieron por `.range()` — reproduce el
     // límite "Max Rows" real; las demás tablas (incluida `tarifario_resumen`)
     // siguen el comportamiento genérico de `clienteFalso` (honra `.range()`
     // tal cual se pide, sin recorte adicional).
+    const base = clienteFalso(
+      tablasBase({
+        hoteles: { data: hoteles, error: null }, hotel_temporadas: { data: temporadas, error: null }, tarifa_hotel: { data: tarifas, error: null },
+        tarifario_resultado_publicable: { data: publicables, error: null },
+      }),
+      resumen
+    );
     function builder(tabla: string) {
       let rangeArgs: [number, number] | null = null;
-      const base = clienteFalso(
-        tablasBase({ hoteles: { data: hoteles, error: null }, hotel_temporadas: { data: temporadas, error: null }, tarifa_hotel: { data: tarifas, error: null } }),
-        resumen
-      );
       if (tabla !== "hotel_temporadas") return (base.from as (t: string) => unknown)(tabla);
       return {
         select() { return this; },
@@ -720,6 +798,7 @@ describe("condicionPorOferta/politicaPorOferta — combinación ternaria real ho
       // migración 164) -> lado hotel queda DESCONOCIDO, nunca neutro.
       hotel_temporadas: { data: [temporadaVigente(40)], error: null },
       armado_paquetes: { data: [armadoPaqueteFixture(40, "normal", "normal")], error: null },
+      tarifario_resultado_publicable: { data: publicablesDeResumen(resumen), error: null },
     });
     const sb = clienteFalso(tablas, resumen);
     const r = await cargarResumenTarifario(sb, "test", "flujo1", sb);
@@ -737,6 +816,7 @@ describe("condicionPorOferta/politicaPorOferta — combinación ternaria real ho
       tarifa_hotel: { data: [tarifaVigente(41, "Estandar", "PC")], error: null },
       hotel_temporadas: { data: [temporadaVigente(41)], error: null }, // sin columnas de condición -> hotel desconocido
       armado_paquetes: { data: [armadoPaqueteFixture(41, "pago_total", "promocional_no_reembolsable_no_endosable")], error: null },
+      tarifario_resultado_publicable: { data: publicablesDeResumen(resumen), error: null },
     });
     const sb = clienteFalso(tablas, resumen);
     const r = await cargarResumenTarifario(sb, "test", "flujo1", sb);
@@ -754,6 +834,7 @@ describe("condicionPorOferta/politicaPorOferta — combinación ternaria real ho
       tarifa_hotel: { data: [tarifaVigente(42, "Estandar", "PC")], error: null },
       hotel_temporadas: { data: [temporadaConCondicion(42, "pago_total")], error: null },
       armado_paquetes: { data: [armadoPaqueteFixture(42, "normal", "normal")], error: null },
+      tarifario_resultado_publicable: { data: publicablesDeResumen(resumen), error: null },
     });
     const sb = clienteFalso(tablas, resumen);
     const r = await cargarResumenTarifario(sb, "test", "flujo1", sb);
@@ -771,6 +852,7 @@ describe("condicionPorOferta/politicaPorOferta — combinación ternaria real ho
       tarifa_hotel: { data: [tarifaVigente(43, "Estandar", "PC")], error: null },
       hotel_temporadas: { data: [temporadaConCondicion(43, "sin_condicion")], error: null },
       armado_paquetes: { data: [armadoPaqueteFixture(43, "normal", "normal")], error: null },
+      tarifario_resultado_publicable: { data: publicablesDeResumen(resumen), error: null },
     });
     const sb = clienteFalso(tablas, resumen);
     const r = await cargarResumenTarifario(sb, "test", "flujo1", sb);

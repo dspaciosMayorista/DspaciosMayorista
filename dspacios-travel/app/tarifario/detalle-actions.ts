@@ -75,7 +75,7 @@ const MSG_ERROR_DETALLE = "No fue posible cargar el detalle en este momento. Int
 const FLUJO = "tarifario_detalle_bajo_demanda";
 
 const COLUMNAS_DETALLE =
-  "modulo, bloqueo_label, bloqueo_id, empaquetado_id, salida_id, paquete_id, hotel_id, servicio_id, servicio_nombre, tipo_tarifa, pax_desde, pax_hasta, fecha_ida, fecha_regreso, noches, destino_nombre, paquete_nombre, hotel_nombre, categoria, regimen, acomodacion, precio_pvp, precio_pvp_menor2, precio_pvp_sin_fijo, precio_pvp_menor2_sin_fijo, descripcion, recargo_individual, moneda, desde_entrada";
+  "modulo, bloqueo_label, bloqueo_id, empaquetado_id, salida_id, paquete_id, hotel_id, servicio_id, servicio_nombre, tipo_tarifa, pax_desde, pax_hasta, fecha_ida, fecha_regreso, noches, destino_nombre, paquete_nombre, hotel_nombre, categoria, regimen, acomodacion, precio_pvp, precio_pvp_menor2, precio_pvp_sin_fijo, precio_pvp_menor2_sin_fijo, descripcion, recargo_individual, moneda, desde_entrada, procedencia_temporadas";
 
 export type ResultadoDetalle = { ok: true; filas: FilaTarifario[] } | { ok: false; error: string };
 
@@ -290,7 +290,7 @@ export async function obtenerDetalleServicios(): Promise<ResultadoDetalle> {
   const { data, error } = await ejecutarConsultaPaginada<FilaTarifario>((from, hasta) =>
     sb.from("tarifario_resultado_publicable").select(COLUMNAS_DETALLE)
       .eq("paquete_activo", true).eq("modulo", "servicios")
-      .order("id").range(from, hasta)
+      .order("id").range(from, hasta) as unknown as PromiseLike<{ data: FilaTarifario[] | null; error: unknown }>
   );
   if (error) {
     registrarEtapa(FLUJO, flujoId, "detalle_tarifas", Math.round(performance.now() - t0), "error");

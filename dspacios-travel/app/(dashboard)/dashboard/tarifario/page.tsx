@@ -4,7 +4,7 @@ import Link from "next/link";
 import { TarifarioPublic } from "@/app/tarifario/TarifarioPublic";
 import { getProgramasResumen } from "@/lib/programas";
 import { completarDesdeHoteles88 } from "@/lib/programas/estanciaHotelDatos88";
-import { filtrarTarifarioVencidas, esFilaHotelVerificable } from "@/lib/tarifario/vigencia";
+import { depurarPreciosResumen, esFilaHotelVerificable } from "@/lib/tarifario/vigencia";
 import { cargarFilasResumenPaginado } from "@/lib/tarifario/resumen";
 import { orquestarCargaInterna } from "@/lib/tarifario/orquestacion";
 import {
@@ -105,7 +105,11 @@ export default async function TarifarioInternoPage() {
       let filasFiltradas = pag.filas;
       let huboErrorVigencia = false;
       if (process.env.SUPABASE_SERVICE_ROLE_KEY) {
-        const resVig = await filtrarTarifarioVencidas(createAdminClient(), pag.filas);
+        // `pag.filas` son de `tarifario_resumen` (Tier 1, agrupadas por combo —
+        // hasta 7 acomodaciones por fila): `depurarPreciosResumen` depura
+        // COLUMNA por columna (nunca `filtrarTarifarioVencidas`, que espera una
+        // fila = una acomodación con su propia `procedencia_temporadas`).
+        const resVig = await depurarPreciosResumen(createAdminClient(), pag.filas);
         filasFiltradas = resVig.filas;
         huboVigencia = true;
         if (resVig.error) {

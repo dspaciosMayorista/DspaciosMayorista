@@ -539,8 +539,8 @@ describe("liquidarHotelNochesConTemporadas — procedencia agregada de TODAS las
     assert.ok(r);
     assert.equal(r!.total, 100000 + 50000); // noche 1 (BAJA) + noche 2 (PROMO al 50%)
     assert.equal(r!.procedencia.length, 2, "NUNCA solo la identidad del check-in — deben quedar las DOS temporadas reales");
-    assert.deepEqual(r!.procedencia[0], { temporadaGanadora: "BAJA", esPromocion: false, precioFinalAutoritativo: false });
-    assert.deepEqual(r!.procedencia[1], { temporadaGanadora: "PROMO", esPromocion: true, precioFinalAutoritativo: false });
+    assert.deepEqual(r!.procedencia[0], { temporadaGanadora: "BAJA", temporadaId: null, esPromocion: false, precioFinalAutoritativo: false });
+    assert.deepEqual(r!.procedencia[1], { temporadaGanadora: "PROMO", temporadaId: null, esPromocion: true, precioFinalAutoritativo: false });
   });
 
   test("caso INVERSO: PROMOCIÓN → BASE (noche 1 promoción, noche 2 base) — misma agregación, orden cronológico invertido", () => {
@@ -550,8 +550,8 @@ describe("liquidarHotelNochesConTemporadas — procedencia agregada de TODAS las
     assert.ok(r);
     assert.equal(r!.total, 50000 + 100000);
     assert.equal(r!.procedencia.length, 2);
-    assert.deepEqual(r!.procedencia[0], { temporadaGanadora: "PROMO", esPromocion: true, precioFinalAutoritativo: false });
-    assert.deepEqual(r!.procedencia[1], { temporadaGanadora: "BAJA", esPromocion: false, precioFinalAutoritativo: false });
+    assert.deepEqual(r!.procedencia[0], { temporadaGanadora: "PROMO", temporadaId: null, esPromocion: true, precioFinalAutoritativo: false });
+    assert.deepEqual(r!.procedencia[1], { temporadaGanadora: "BAJA", temporadaId: null, esPromocion: false, precioFinalAutoritativo: false });
   });
 
   test("DOS promociones DIFERENTES en la misma estadía — la procedencia distingue ambas, ninguna se pierde ni se confunde con la otra", () => {
@@ -581,7 +581,28 @@ describe("liquidarHotelNochesConTemporadas — procedencia agregada de TODAS las
     });
     assert.ok(r);
     assert.equal(r!.total, 100000 * 3);
-    assert.deepEqual(r!.procedencia, [{ temporadaGanadora: "BAJA", esPromocion: false, precioFinalAutoritativo: false }]);
+    assert.deepEqual(r!.procedencia, [{ temporadaGanadora: "BAJA", temporadaId: null, esPromocion: false, precioFinalAutoritativo: false }]);
+  });
+
+  // #1 (identidad de vigencia): defecto de DEDUPLICACIÓN POR NOMBRE — dos
+  // vigencias DISTINTAS (`hotel_temporadas.id` distinto) con el MISMO nombre
+  // de visualización, cada una aportando noches distintas a la misma
+  // estadía, deben quedar AMBAS en `procedencia` — nunca colapsadas en una
+  // sola por compartir el nombre.
+  test("dos vigencias del MISMO NOMBRE pero ids DISTINTOS, cada una ganando noches distintas — procedencia conserva AMBOS ids, nunca colapsa en uno solo", () => {
+    const mismoNombre: TemporadaRango[] = [
+      { nombre: "ALTA", id: 301, fecha_inicio: "2026-07-01", fecha_fin: "2026-07-01", prioridad: 1, tipo: "tarifa" },
+      { nombre: "ALTA", id: 302, fecha_inicio: "2026-07-02", fecha_fin: "2026-07-02", prioridad: 1, tipo: "tarifa" },
+    ];
+    const r = liquidarHotelNochesConTemporadas({
+      fechaIda: "2026-07-01", numNoches: 2, temporadas: mismoNombre, netoPorTemporada: { ALTA: 100000 }, hoy: "2026-01-01",
+    });
+    assert.ok(r);
+    assert.equal(r!.total, 200000);
+    assert.equal(r!.procedencia.length, 2, "ambas vigencias (mismo nombre, noches distintas) deben quedar en procedencia — nunca colapsar en una sola por compartir el nombre");
+    const ids = r!.procedencia.map((p) => p.temporadaId).sort((a, b) => (a ?? 0) - (b ?? 0));
+    assert.deepEqual(ids, [301, 302]);
+    assert.ok(r!.procedencia.every((p) => p.temporadaGanadora === "ALTA" && p.esPromocion === false));
   });
 
   test("TODAS las noches misma PROMOCIÓN — procedencia con UN solo elemento (caso uniforme)", () => {
@@ -596,7 +617,29 @@ describe("liquidarHotelNochesConTemporadas — procedencia agregada de TODAS las
     });
     assert.ok(r);
     assert.equal(r!.total, 70000 * 3);
-    assert.deepEqual(r!.procedencia, [{ temporadaGanadora: "PROMO", esPromocion: true, precioFinalAutoritativo: false }]);
+    assert.deepEqual(r!.procedencia, [{ temporadaGanadora: "PROMO", temporadaId: null, esPromocion: true, precioFinalAutoritativo: false }]);
+  });
+
+  // #1 (identidad de vigencia): un PRECIO FINAL AUTORITATIVO (fila propia
+  // materializada por una calculadora, ej. Dubai) NUNCA lee `base.neto` en
+  // vivo — su procedencia debe traer ÚNICAMENTE su propia identidad, jamás la
+  // de la base que cubre la misma ventana. Distingue esta ronda de la
+  // promoción CON REGLAS (ver pruebas/promoMultibase125.motor.test.ts), que sí
+  // depende de su base y por eso SÍ debe exponerla.
+  test("precio final autoritativo con fila propia (precioFinalTemporadas) — procedencia trae SOLO su identidad, NUNCA la de la base que cubre la misma ventana", () => {
+    const temporadasFinal: TemporadaRango[] = [
+      { nombre: "BAJA", id: 1, fecha_inicio: "2026-06-01", fecha_fin: "2026-06-10", prioridad: 1, tipo: "tarifa" },
+      // PROMO_FINAL: fila propia materializada (94500, ya con suplemento/edades propios) — sin promo_base_id ni promo_sigue_base.
+      { nombre: "PROMO_FINAL", id: 20, fecha_inicio: "2026-06-01", fecha_fin: "2026-06-10", prioridad: 2, tipo: "descuento_pct", descuento_valor: 10 },
+    ];
+    const netoFinal = { BAJA: 100000, PROMO_FINAL: 94500 };
+    const r = liquidarHotelNochesConTemporadas({
+      fechaIda: "2026-06-01", numNoches: 3, temporadas: temporadasFinal, netoPorTemporada: netoFinal, hoy: "2026-01-01",
+      precioFinalTemporadas: new Set(["PROMO_FINAL"]),
+    });
+    assert.ok(r);
+    assert.equal(r!.total, 94500 * 3);
+    assert.deepEqual(r!.procedencia, [{ temporadaGanadora: "PROMO_FINAL", temporadaId: 20, esPromocion: true, precioFinalAutoritativo: true }], "ni BAJA (id 1) ni ninguna otra base deben aparecer — este precio no depende de ninguna base en tiempo de liquidación");
   });
 });
 
@@ -618,7 +661,7 @@ describe("promo_noche_gratis — forma parte de la procedencia (nunca solo reduc
     const nombres = r!.procedencia.map((p) => p.temporadaGanadora).sort();
     assert.deepEqual(nombres, ["3X2", "BAJA"]);
     const entradaGratis = r!.procedencia.find((p) => p.temporadaGanadora === "3X2");
-    assert.deepEqual(entradaGratis, { temporadaGanadora: "3X2", esPromocion: true, precioFinalAutoritativo: false });
+    assert.deepEqual(entradaGratis, { temporadaGanadora: "3X2", temporadaId: null, esPromocion: true, precioFinalAutoritativo: false });
   });
 
   test("promoción porcentual + noche gratis — la procedencia reporta AMBAS (la promo de la noche puntual y la de noche gratis), nunca solo una", () => {
@@ -651,7 +694,7 @@ describe("promo_noche_gratis — forma parte de la procedencia (nunca solo reduc
     });
     assert.ok(r);
     assert.equal(r!.total, 200000, "sin noche gratis, el total es la suma simple");
-    assert.deepEqual(r!.procedencia, [{ temporadaGanadora: "BAJA", esPromocion: false, precioFinalAutoritativo: false }]);
+    assert.deepEqual(r!.procedencia, [{ temporadaGanadora: "BAJA", temporadaId: null, esPromocion: false, precioFinalAutoritativo: false }]);
     assert.equal(resolverNocheGratisDetallado(temporadas, "2026-06-01", 2, hoyRef), null);
   });
 
@@ -666,7 +709,7 @@ describe("promo_noche_gratis — forma parte de la procedencia (nunca solo reduc
     });
     assert.ok(r);
     assert.equal(r!.total, 300000);
-    assert.deepEqual(r!.procedencia, [{ temporadaGanadora: "BAJA", esPromocion: false, precioFinalAutoritativo: false }]);
+    assert.deepEqual(r!.procedencia, [{ temporadaGanadora: "BAJA", temporadaId: null, esPromocion: false, precioFinalAutoritativo: false }]);
   });
 
   test("Porción terrestre (liquidarHotelMasBaratoConTemporada) también conserva la noche gratis en la procedencia, anclada a `desde`", () => {
@@ -717,18 +760,18 @@ describe("lib/tarifario/procedenciaTarifario.ts — columnasProcedencia: represe
   });
 
   test("1 sola identidad — caso UNIFORME: columnas planas pobladas, procedencia_mixta=false, jsonb con 1 elemento", () => {
-    const entradas: ProcedenciaNoche[] = [{ temporadaGanadora: "BAJA", esPromocion: false, precioFinalAutoritativo: false }];
+    const entradas: ProcedenciaNoche[] = [{ temporadaGanadora: "BAJA", temporadaId: null, esPromocion: false, precioFinalAutoritativo: false }];
     const c = columnasProcedencia(entradas);
     assert.equal(c.temporada_ganadora, "BAJA");
     assert.equal(c.es_promocion, false);
     assert.equal(c.precio_final_autoritativo, false);
     assert.equal(c.procedencia_mixta, false);
-    assert.deepEqual(c.procedencia_temporadas, [{ temporada: "BAJA", es_promocion: false, precio_final_autoritativo: false }]);
+    assert.deepEqual(c.procedencia_temporadas, [{ temporada: "BAJA", temporada_id: null, es_promocion: false, precio_final_autoritativo: false }]);
   });
 
   test("2+ identidades — caso MIXTO: columnas planas NULL (nunca se elige una arbitraria), procedencia_mixta=true, jsonb con TODAS", () => {
     const entradas: ProcedenciaNoche[] = [
-      { temporadaGanadora: "BAJA", esPromocion: false, precioFinalAutoritativo: false },
+      { temporadaGanadora: "BAJA", temporadaId: null, esPromocion: false, precioFinalAutoritativo: false },
       { temporadaGanadora: "PROMO", esPromocion: true, precioFinalAutoritativo: true },
     ];
     const c = columnasProcedencia(entradas);
@@ -737,13 +780,13 @@ describe("lib/tarifario/procedenciaTarifario.ts — columnasProcedencia: represe
     assert.equal(c.precio_final_autoritativo, null);
     assert.equal(c.procedencia_mixta, true);
     assert.deepEqual(c.procedencia_temporadas, [
-      { temporada: "BAJA", es_promocion: false, precio_final_autoritativo: false },
-      { temporada: "PROMO", es_promocion: true, precio_final_autoritativo: true },
+      { temporada: "BAJA", temporada_id: null, es_promocion: false, precio_final_autoritativo: false },
+      { temporada: "PROMO", temporada_id: null, es_promocion: true, precio_final_autoritativo: true },
     ]);
   });
 
   test("el jsonb es SIEMPRE un arreglo de OBJETOS estructurados — nunca una lista serializada como texto/CSV", () => {
-    const c = columnasProcedencia([{ temporadaGanadora: "BAJA", esPromocion: false, precioFinalAutoritativo: false }]);
+    const c = columnasProcedencia([{ temporadaGanadora: "BAJA", temporadaId: null, esPromocion: false, precioFinalAutoritativo: false }]);
     assert.ok(Array.isArray(c.procedencia_temporadas));
     assert.equal(typeof c.procedencia_temporadas[0], "object");
     assert.equal(typeof c.procedencia_temporadas[0].temporada, "string");

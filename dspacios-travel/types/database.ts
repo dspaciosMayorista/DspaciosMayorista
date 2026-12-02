@@ -2870,6 +2870,14 @@ export type Database = {
         Update: Partial<Database["public"]["Tables"]["tarifario_composicion_publicada"]["Insert"]>;
         Relationships: [];
       };
+      // Migración 260 — filas de `tarifario_resultado` ocultadas manualmente (ej. por un cierre general, migración 315). Sin FK a `tarifario_resultado`
+      // a propósito (evita el costo de un cascade en borrados masivos). Sin grants a anon/authenticated: solo RPC SECURITY DEFINER o service-role.
+      tarifario_fila_oculta: {
+        Row: { fila_id: number; paquete_id: number; revision: number; motivo: string | null; creado_en: string };
+        Insert: { fila_id: number; paquete_id: number; revision: number; motivo?: string | null; creado_en?: string };
+        Update: Partial<Database["public"]["Tables"]["tarifario_fila_oculta"]["Insert"]>;
+        Relationships: [];
+      };
       tarifario_resultado: {
         Row: {
           id: number;

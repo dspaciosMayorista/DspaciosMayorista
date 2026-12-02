@@ -31,9 +31,19 @@ import type { ProcedenciaNoche } from "../calc/paquetes.ts";
 
 /** Forma de cada elemento de `tarifario_resultado.procedencia_temporadas`
  * (jsonb) — snake_case porque es exactamente lo que se persiste, nunca se
- * re-transforma entre esta función y el `insert`. */
+ * re-transforma entre esta función y el `insert`.
+ *
+ * #1 (identidad de vigencia): `temporada_id` es el identificador ESTABLE
+ * (`hotel_temporadas.id`) de la vigencia que aportó esa entrada — sobrevive
+ * un renombre, a diferencia de `temporada` (nombre, que se conserva solo
+ * para lectura/depuración humana, nunca para verificar vigencia). `null`
+ * únicamente en filas publicadas ANTES de esta migración de código (el
+ * cargador no traía `id` a `ProcedenciaNoche`): `lib/tarifario/vigencia.ts`
+ * trata cualquier entrada sin `temporada_id` como procedencia NO verificable
+ * — oculta la fila hasta que se regenere el tarifario. */
 export type ProcedenciaTemporadaJSON = {
   temporada: string;
+  temporada_id: number | null;
   es_promocion: boolean;
   precio_final_autoritativo: boolean;
 };
@@ -60,6 +70,7 @@ export function columnasProcedencia(entradas: ProcedenciaNoche[] | undefined | n
     precio_final_autoritativo: unica?.precioFinalAutoritativo ?? null,
     procedencia_temporadas: lista.map((e) => ({
       temporada: e.temporadaGanadora,
+      temporada_id: e.temporadaId ?? null,
       es_promocion: e.esPromocion,
       precio_final_autoritativo: e.precioFinalAutoritativo,
     })),

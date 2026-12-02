@@ -18,6 +18,7 @@ import { BuscadorBooking, type EstadoBusquedaPorcion } from "./BuscadorBooking";
 import { TablaResultadosBusqueda } from "./TablaResultadosBusqueda";
 import type { SugerenciaFecha } from "@/lib/reservar/liquidacionHotel";
 import { destinosPorcionPublica } from "@/lib/tarifario/destinosPorcion";
+import type { ProcedenciaTemporadaJSON } from "@/lib/tarifario/procedenciaTarifario";
 import { ResponsiveTableShell } from "@/components/ui/ResponsiveTableShell";
 
 import { textoEdadesHotel, type AcomConfig } from "@/lib/acomodaciones";
@@ -81,6 +82,8 @@ export type FilaTarifario = {
   moneda?: string | null;
   /** #43/#60 entrega 6 (302): entrada de la estadía que justifica el «desde» de una porción con grupos. */
   desde_entrada?: string | null;
+  /** #1 (identidad de vigencia): procedencia exacta de ESTE precio — ver lib/tarifario/vigencia.ts. Nunca se muestra; solo la lee la verificación de vigencia. */
+  procedencia_temporadas?: ProcedenciaTemporadaJSON[] | null;
 };
 
 const MODULOS: { key: FilaTarifario["modulo"]; label: string }[] = [
