@@ -125,6 +125,9 @@ const STUB_SUPABASE_CLIENT = pathToFileURL(join(AQUI, "stubs", "supabaseClientSt
 const STUB_CONTEXTO_AGENCIA = pathToFileURL(join(AQUI, "stubs", "contextoAgenciaStub.mjs")).href;
 const STUB_CONTEXTO_SESION = pathToFileURL(join(AQUI, "stubs", "contextoSesionStub.mjs")).href;
 const STUB_SUPABASE_ADMIN = pathToFileURL(join(AQUI, "stubs", "supabaseAdminStub.mjs")).href;
+// Resumen B2B (Dashboard → Ventas): `ResumenB2BModal.tsx` importa su Server
+// Action real "./resumenB2BActions" (termina en "next/headers") -> stub configurable.
+const STUB_RESUMEN_B2B_ACTIONS = pathToFileURL(join(AQUI, "stubs", "resumenB2BActionsStub.mjs")).href;
 
 // PG_ACCIONES_REALES=1 (recorridos «formulario real → acciones reales → Postgres», p. ej. cotizacionAsistidaB2B102.pg.ts R20): el checkout y la conversión usan sus Server Actions REALES.
 const ACCIONES_REALES = process.env.PG_ACCIONES_REALES === "1";
@@ -226,6 +229,9 @@ export async function resolve(specifier, context, nextResolve) {
   }
   if (specifier === "./actions" && context.parentURL?.endsWith("ProveedoresClient.tsx")) {
     return { url: STUB_PROVEEDORES_ACTIONS, shortCircuit: true };
+  }
+  if (specifier === "./resumenB2BActions" && context.parentURL?.endsWith("ResumenB2BModal.tsx")) {
+    return { url: STUB_RESUMEN_B2B_ACTIONS, shortCircuit: true };
   }
   if (specifier === "./actions" && context.parentURL?.endsWith("DifusionClient.tsx")) {
     return { url: STUB_DIFUSION_ACTIONS, shortCircuit: true };
