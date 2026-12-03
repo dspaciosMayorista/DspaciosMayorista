@@ -73,8 +73,11 @@ describe("publicación por lotes — cableado en «Generar tarifario»", () => {
       const linea = src.slice(i, src.indexOf("\n", i));
       assert.match(linea, /\.order\("orden"\)\.order\("id"\)/, `${rel}: la carga debe ordenar por (orden, id)`);
     }
-    const vig = leer("lib/tarifario/vigencia.ts");
-    assert.match(vig, /\.from\("hotel_temporadas"\)[\s\S]{0,400}?\.order\("orden"\)\s*\n\s*\.order\("id"\)/);
+    // #1 (identidad de vigencia): `lib/tarifario/vigencia.ts` DEJÓ de elegir
+    // entre vigencias candidatas (nunca liquida) — lee `hotel_temporadas`
+    // POR `id` exacto (`.in("id", temporadaIds)`), la identidad que ya trae
+    // `procedencia_temporadas`. Sin selección entre varias filas de igual
+    // prioridad, el desempate (orden, id) no aplica a este archivo.
   });
 
   test("la composición de la 258 sale de lo que se hornea en cada salida de bloqueo/dinámico y viaja en el manifiesto (ya no es [])", () => {

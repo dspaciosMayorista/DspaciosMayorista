@@ -38,7 +38,8 @@ function tablas(diasAnticipo: number, noches: number, reglas: FilaFalsa[] = REGL
   return {
     hoteles: [hotel],
     armado_paquetes: [paquete],
-    tarifario_resultado_publicable: [{ paquete_id: PAQUETE_ID, hotel_id: HOTEL_ID, categoria: CAT, regimen: REGIMEN, salida_id: SALIDA_ID, empaquetado_id: null, bloqueo_id: null, acomodacion: "doble", precio_pvp: pvpBase, precio_pvp_menor2: null, hotel_nombre: "Hotel USD", destino_nombre: "CARTAGENA", fecha_ida: IDA, fecha_regreso: REG, noches, moneda: "COP" }],
+    // #1 (identidad de vigencia): referencia el id=1 de `hotel_temporadas` ("Base") fijado abajo.
+    tarifario_resultado_publicable: [{ paquete_id: PAQUETE_ID, hotel_id: HOTEL_ID, categoria: CAT, regimen: REGIMEN, salida_id: SALIDA_ID, empaquetado_id: null, bloqueo_id: null, acomodacion: "doble", precio_pvp: pvpBase, precio_pvp_menor2: null, hotel_nombre: "Hotel USD", destino_nombre: "CARTAGENA", fecha_ida: IDA, fecha_regreso: REG, noches, moneda: "COP", procedencia_temporadas: [{ temporada: "Base", temporada_id: 1, es_promocion: false, precio_final_autoritativo: false }] }],
     tarifario_resultado_composicion: [{ paquete_id: PAQUETE_ID, generacion: 3, clave, composicion: {
       pctMk: 0.2, impuesto: 0, vuelo: R, vueloNeto: null, feeInfante: F, servicios: [], netos: { doble: netoCop }, netosOrigen: { doble: { monto: netoUsd, moneda: "USD" } }, trm: TRM,
       pvps: { doble: { pvp: pvpBase, pvpMenor2: null } }, fijo: { mayor2: false, menor2: false },

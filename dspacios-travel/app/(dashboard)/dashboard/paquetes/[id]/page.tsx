@@ -1,4 +1,5 @@
 import { createClient } from "@/lib/supabase/server";
+import { createAdminClient } from "@/lib/supabase/admin";
 import { leerPublicacionPendiente, publicacionPorLotesActiva, type RpcCliente } from "@/lib/tarifario/puertoSupabase";
 import type { ComponentProps } from "react";
 import Link from "next/link";
@@ -8,6 +9,8 @@ import { resolverDestinosAereosPaquete } from "@/lib/paquetes/destinosAereos67";
 import type { PublicacionMontaje } from "@/lib/paquetes/unidadesMontaje";
 import { cargarFuentesMoneda90 } from "@/lib/reservar/fuentesMoneda90";
 import { evaluarPublicacion90, mensajeEvaluacion90, textoEstadoTrm90 } from "@/lib/reservar/monedaPublicacion90";
+import { filtrarTarifarioVencidas } from "@/lib/tarifario/vigencia";
+import { filtrarPublicacionActiva } from "@/lib/paquetes/publicacionActiva";
 
 export const dynamic = "force-dynamic";
 // Duración máxima de las Server Actions de esta pantalla (Next: el `maxDuration` de la página rige las acciones que usa). 60 s es válido en cualquier configuración de Vercel; debe
@@ -186,7 +189,58 @@ export default async function PaqueteDetallePage({
     resultado.push(...page);
     from += page.length;
   }
-  const { count: totalResultado } = await sb.from("tarifario_resultado").select("id", { count: "exact", head: true }).eq("paquete_id", paqueteId);
+  // #1 — el snapshot de arriba es crudo A PROPÓSITO (ver la nota de más
+  // arriba: diagnóstico de un paquete bloqueado), pero el conteo/tabla/
+  // agrupaciones/«Doble desde» que ve el administrador deben mostrar SOLO la
+  // PUBLICACIÓN ACTIVA, vigente por IDENTIDAD HOY — sin esperar una
+  // regeneración. Tres pasos, mismo criterio que ya usa
+  // `tarifario_resultado_publicable` para los lectores públicos (ver la
+  // migración 302) salvo el gate de `tarifario_snapshot_publicable`/`activo`
+  // (ESE sí se omite a propósito: es justo lo que este editor necesita
+  // diagnosticar):
+  //   1. Generación activa: con publicación por lotes apagada (el caso de
+  //      hoy, `armado_paquetes.tarifario_por_generacion = false`) son las
+  //      filas SIN generación (heredadas); con lotes encendida, solo la
+  //      generación publicada (`tarifario_generacion_publicada`) — nunca una
+  //      generación vieja o a medio publicar.
+  //   2. Excluye las filas marcadas manualmente en `tarifario_fila_oculta`
+  //      (p.ej. por un cierre general, migración 315) — nunca influyen en el
+  //      conteo ni en «Doble desde».
+  //   3. Vigencia por IDENTIDAD (#1, `filtrarTarifarioVencidas`,
+  //      lib/tarifario/vigencia.ts): verifica que la(s) vigencia(s) EXACTA(s)
+  //      que generaron cada precio sigan existiendo y con compra vigente —
+  //      nunca "¿hay alguna fuente que calcule algo?". Una oferta cuya fuente
+  //      venció desaparece de la tabla y de las agrupaciones por hotel
+  //      (`agruparPorHotel`/`precioDobleReferencia` en lib/paquetes/
+  //      armadoPestanas.ts ya son puras: solo leen lo que reciben); un hotel
+  //      sin ninguna fila vigente deja de aparecer por sí solo (el agrupador
+  //      nunca crea un grupo vacío). Fallo cerrado explícito ante un error
+  //      técnico de cualquiera de los tres pasos: no se vuelve a mostrar un
+  //      snapshot sin verificar, y el aviso lo distingue de "no hay filas".
+  let resultadoVigente = resultado;
+  if (!resultadoError) {
+    const porGeneracion = !!(pq as { tarifario_por_generacion?: boolean | null }).tarifario_por_generacion;
+    const generacionPublicada = (pq as { tarifario_generacion_publicada?: number | null }).tarifario_generacion_publicada ?? null;
+    const admin = createAdminClient();
+    const { data: ocultasRaw, error: errOcultas } = await admin.from("tarifario_fila_oculta").select("fila_id").eq("paquete_id", paqueteId);
+    if (errOcultas) {
+      resultadoError = "No se pudo verificar qué filas están ocultas manualmente. Intenta de nuevo en unos segundos.";
+    } else {
+      const ocultas = new Set((ocultasRaw ?? []).map((o) => o.fila_id));
+      const activas = filtrarPublicacionActiva(
+        resultado as unknown as { id: number; generacion?: number | null }[],
+        { porGeneracion, generacionPublicada },
+        ocultas
+      );
+      const rVig = await filtrarTarifarioVencidas(admin, activas as unknown as Parameters<typeof filtrarTarifarioVencidas>[1]);
+      if (rVig.error) {
+        resultadoError = "No se pudo verificar la vigencia de las tarifas de hotel. Intenta de nuevo en unos segundos.";
+      } else {
+        resultadoVigente = rVig.filas;
+      }
+    }
+  }
+  const totalResultado = resultadoVigente.length;
 
   const destinoNombre = (pq.destinos as unknown as { nombre: string } | null)?.nombre ?? null;
   // Fuera del JSX: un objeto literal con una flecha adentro como prop no se puede serializar a un Client Component.
@@ -254,7 +308,7 @@ export default async function PaqueteDetallePage({
         selEmpaquetados={selEmpaquetados ?? []}
         selHoteles={selHoteles ?? []}
         selServicios={selServicios ?? []}
-        resultado={resultado as unknown as Parameters<typeof ArmadoClient>[0]["resultado"]}
+        resultado={resultadoVigente as unknown as Parameters<typeof ArmadoClient>[0]["resultado"]}
         salidas={(salidas ?? []) as unknown as Parameters<typeof ArmadoClient>[0]["salidas"]}
         moneda={monedaPaquete}
         publicacionMontaje={publicacionMontaje}

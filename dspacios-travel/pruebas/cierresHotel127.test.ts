@@ -200,7 +200,7 @@ describe("#127 · display filter rule for published rows", () => {
 
 // ── Loader and display filter against a fake admin client (counts requests, can fail) ──────────────────────────────────────────────────────────────────────
 type Llamada = { tabla: string; filtros: Record<string, unknown>; rango: [number, number] | null };
-function adminFalso(opciones: { cierres?: Record<string, unknown>[]; errorCierres?: boolean; pagina?: number }) {
+function adminFalso(opciones: { cierres?: Record<string, unknown>[]; errorCierres?: boolean; pagina?: number; temporadas?: Record<string, unknown>[]; tarifas?: Record<string, unknown>[] }) {
   const llamadas: Llamada[] = [];
   const pagina = opciones.pagina ?? 1000;
   const admin = {
@@ -220,7 +220,14 @@ function adminFalso(opciones: { cierres?: Record<string, unknown>[]; errorCierre
             const [a] = rango ?? [0, 0];
             return Promise.resolve({ data: todas.slice(a, a + pagina), error: null }).then(res);
           }
-          return Promise.resolve({ data: [], error: null }).then(res); // hotel_temporadas / tarifa_hotel: empty
+          // hotel_temporadas / tarifa_hotel: por defecto vacío (irrelevante para la
+          // mayoría de estas pruebas de cierre); `temporadas`/`tarifas` permiten dar
+          // vigencia real cuando una prueba necesita aislar el cierre de la vigencia.
+          // Respeta `.range()` como el resto del fixture — sin esto el paginador
+          // nunca recibe una página vacía y agota su límite de páginas.
+          const propia = tabla === "hotel_temporadas" ? (opciones.temporadas ?? []) : tabla === "tarifa_hotel" ? (opciones.tarifas ?? []) : [];
+          const [a, b] = rango ?? [0, propia.length];
+          return Promise.resolve({ data: propia.slice(a, b + 1), error: null }).then(res);
         },
       };
       return q;
@@ -228,6 +235,28 @@ function adminFalso(opciones: { cierres?: Record<string, unknown>[]; errorCierre
   };
   return { admin: admin as never, llamadas };
 }
+
+// Vigencia AMPLIA y siempre vigente — usada solo para aislar el comportamiento
+// de CIERRE de las pruebas de `filtrarTarifarioVencidas` de abajo (desde que
+// `dinamico` también verifica la tarifa neta del hotel, no solo la fecha de la
+// salida: una fila dinámica sin ninguna temporada/tarifa cargada se oculta por
+// falta de vigencia, no por cierre — habría enmascarado lo que esta suite
+// quiere probar).
+const TEMPORADA_SIEMPRE_VIGENTE_ID = 999;
+const TEMPORADA_SIEMPRE_VIGENTE = (hotelId: number) => ({
+  id: TEMPORADA_SIEMPRE_VIGENTE_ID, hotel_id: hotelId, nombre: "SIEMPRE", fecha_inicio: "2020-01-01", fecha_fin: "2099-12-31",
+  prioridad: 1, compra_inicio: "2020-01-01", compra_fin: "2099-12-31",
+  tipo: "tarifa", descuento_valor: null, rangos: null, blackouts: null, min_noches: null, regimen_restringido: null,
+});
+// #1 (identidad de vigencia): la fila de resumen/resultado debe traer su
+// propia `procedencia_temporadas` apuntando a `TEMPORADA_SIEMPRE_VIGENTE_ID`
+// — `filtrarTarifarioVencidas` ya no re-liquida, verifica por id.
+const PROCEDENCIA_SIEMPRE_VIGENTE = [{ temporada: "SIEMPRE", temporada_id: TEMPORADA_SIEMPRE_VIGENTE_ID, es_promocion: false, precio_final_autoritativo: false }];
+const TARIFA_SIEMPRE_VIGENTE = (hotelId: number) => ({
+  hotel_id: hotelId, tipo_habitacion: "Estandar", alimentacion: "PAM", temporada: "SIEMPRE",
+  neto_sencilla: 100000, neto_doble: 90000, neto_triple: 80000, neto_multiple: 70000,
+  neto_nino: null, neto_nino2: null, neto_infante: null,
+});
 
 describe("#127 · cargarCierresHoteles", () => {
   test("ONE read for many hotels, restricted to closures that have not ended; none when there are no hotels", async () => {
@@ -257,15 +286,18 @@ describe("#127 · cargarCierresHoteles", () => {
 });
 
 describe("#127 · filtrarTarifarioVencidas (display filter) with closures", () => {
-  const fila = (extra: Record<string, unknown>) => ({ modulo: "bloqueo", hotel_id: 62, categoria: "Estandar", regimen: "PAM", acomodacion: "doble", fecha_ida: "2026-12-30", fecha_regreso: "2027-01-02", noches: 3, ...extra });
-  test("only dynamic rows (no season check) still go through the closure read and are hidden when closed", async () => {
-    const f = adminFalso({ cierres: [{ hotel_id: 62, ...TOTAL }] });
+  const fila = (extra: Record<string, unknown>) => ({ modulo: "bloqueo", hotel_id: 62, categoria: "Estandar", regimen: "PAM", acomodacion: "doble", fecha_ida: "2026-12-30", fecha_regreso: "2027-01-02", noches: 3, procedencia_temporadas: PROCEDENCIA_SIEMPRE_VIGENTE, ...extra });
+  test("dynamic rows (also season-checked since the #1 'desde' vigencia fix) still go through the closure read and are hidden when closed", async () => {
+    // Vigencia real cargada (ver `TEMPORADA_SIEMPRE_VIGENTE`) para aislar el
+    // cierre: la fila no cerrada debe sobrevivir POR SU PROPIA vigencia de
+    // hotel, no por casualidad de que el fixture la deje sin verificar.
+    const f = adminFalso({ cierres: [{ hotel_id: 62, ...TOTAL }], temporadas: [TEMPORADA_SIEMPRE_VIGENTE(62)], tarifas: [TARIFA_SIEMPRE_VIGENTE(62)] });
     const r = await filtrarTarifarioVencidas(f.admin, [fila({ modulo: "dinamico" }), fila({ modulo: "dinamico", fecha_ida: "2026-12-26" }), { modulo: "servicios", hotel_id: null }] as never);
     assert.equal(r.error, null);
     assert.deepEqual(r.filas.map((x) => (x as { modulo: string; fecha_ida?: string }).fecha_ida ?? "servicio"), ["2026-12-26", "servicio"]);
   });
   test("a failure reading closures fails CLOSED: hotel rows hidden, error reported, services untouched", async () => {
-    const f = adminFalso({ errorCierres: true });
+    const f = adminFalso({ errorCierres: true, temporadas: [TEMPORADA_SIEMPRE_VIGENTE(62)], tarifas: [TARIFA_SIEMPRE_VIGENTE(62)] });
     const r = await filtrarTarifarioVencidas(f.admin, [fila({ modulo: "dinamico" }), fila({}), { modulo: "servicios", hotel_id: null }] as never);
     assert.ok(r.error);
     assert.equal(r.filas.length, 1);

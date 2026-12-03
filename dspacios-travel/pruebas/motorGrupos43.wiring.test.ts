@@ -6,10 +6,15 @@ import { SELECT_GRUPOS_VIGENCIA } from "../lib/calc/gruposDias.ts";
 // #43/#60 incremento 2 — cableado: grupos dentro de la lectura existente (0 solicitudes nuevas),
 // armado compartido del mapa de netos, y lo que este incremento NO toca.
 const leer = (f: string) => readFileSync(f, "utf8").replace(/\r\n/g, "\n");
+// #1 (identidad de vigencia): `lib/tarifario/vigencia.ts` DEJÓ de liquidar —
+// verifica por `hotel_temporadas.id` (identidad estable) contra la
+// `procedencia_temporadas` que ya trae cada fila, nunca vuelve a leer
+// `hotel_temporadas` con este SELECT ni arma netos. No le aplica este
+// cableado (ni el de la prueba de abajo) — mismo criterio que
+// `promocionesGrupo43.acciones.test.ts`.
 const CARGADORES = {
   "lib/reservar/cotizar.ts": "admin",
   "lib/reservar/computo.ts": "admin",
-  "lib/tarifario/vigencia.ts": "admin",
   "app/(dashboard)/dashboard/paquetes/actions.ts": "sb",
 };
 
@@ -26,7 +31,7 @@ test("los cuatro cargadores del motor piden los grupos DENTRO de su lectura de v
 });
 
 test("los cargadores arman el mapa de netos con el helper compartido", () => {
-  for (const f of ["lib/reservar/liquidacionHotel.ts", "lib/reservar/computo.ts", "lib/tarifario/vigencia.ts", "app/(dashboard)/dashboard/paquetes/actions.ts"]) {
+  for (const f of ["lib/reservar/liquidacionHotel.ts", "lib/reservar/computo.ts", "app/(dashboard)/dashboard/paquetes/actions.ts"]) {
     assert.match(leer(f), /netosDeColumna\(/, f);
   }
 });

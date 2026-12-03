@@ -80,8 +80,10 @@ const VUELO = {
 function montar(e: Escenario) {
   const tablasConsultadas: string[] = [];
   const v = VUELO[e.vuelo];
+  const temporadaBaseId = 1;
+  const procedenciaTemporadas = [{ temporada: "Base", temporada_id: temporadaBaseId, es_promocion: false, precio_final_autoritativo: false }];
   const origenFila = { salida_id: SALIDA_ID, empaquetado_id: null, bloqueo_id: null };
-  const base = { ...origenFila, paquete_id: PAQUETE_ID, hotel_id: HOTEL_ID, categoria: CAT, regimen: REGIMEN, hotel_nombre: "Hotel Dinámico", destino_nombre: "CARTAGENA", fecha_ida: IDA, fecha_regreso: REG, moneda: e.publicacion };
+  const base = { ...origenFila, paquete_id: PAQUETE_ID, hotel_id: HOTEL_ID, categoria: CAT, regimen: REGIMEN, hotel_nombre: "Hotel Dinámico", destino_nombre: "CARTAGENA", fecha_ida: IDA, fecha_regreso: REG, moneda: e.publicacion, procedencia_temporadas: procedenciaTemporadas };
   const semilla: Record<string, Fila[]> = {
     usuarios: [{ id: "u-arnes", rol: "superadmin", activo: true, tenant: "mayorista", nombre: "Asesor" }],
     cotizaciones: [], aliados: [],
@@ -104,7 +106,7 @@ function montar(e: Escenario) {
     tarifario_composicion_publicada: [{ paquete_id: PAQUETE_ID, fecha_ida: IDA, generacion: 3, regla: 1, servicios_incluidos: [900] }],
     hotel_acomodaciones: [{ hotel_id: HOTEL_ID, acomodacion: "doble", pax_tarifa: 2, pax_max: 4, adt_min: 1, adt_max: 2, chd_min: 0, chd_max: 2, inf_min: 0, inf_max: 2 }],
     hotel_temporadas: [{
-      id: 1, hotel_id: HOTEL_ID, nombre: "Base", fecha_inicio: "2000-01-01", fecha_fin: "2099-12-31", prioridad: 1, compra_inicio: null, compra_fin: null,
+      id: temporadaBaseId, hotel_id: HOTEL_ID, nombre: "Base", fecha_inicio: "2000-01-01", fecha_fin: "2099-12-31", prioridad: 1, compra_inicio: null, compra_fin: null,
       tipo: "tarifa", descuento_valor: null, rangos: null, blackouts: null, min_noches: null, regimen_restringido: null,
     }],
     tarifa_hotel: [{

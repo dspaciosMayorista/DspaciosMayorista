@@ -114,7 +114,11 @@ describe("copiar vigencias de otro hotel", () => {
 describe("cableado: los cargadores pasan el vínculo de promociones y la acomodación al motor", () => {
   const leer = (f: string) => readFileSync(f, "utf8").replace(/\r\n/g, "\n");
   test("cada llamada a un liquidador en los cargadores lleva basePromoPorClave y acomodacion", () => {
-    for (const f of ["lib/reservar/liquidacionHotel.ts", "lib/reservar/computo.ts", "lib/tarifario/vigencia.ts", "app/(dashboard)/dashboard/paquetes/actions.ts"]) {
+    // #1 (identidad de vigencia): `lib/tarifario/vigencia.ts` DEJÓ de liquidar
+    // nada — verifica por `hotel_temporadas.id` (identidad estable) contra la
+    // `procedencia_temporadas` que ya trae cada fila, nunca re-liquida con
+    // `tarifa_hotel`. No le aplica este cableado (ni el de la prueba de abajo).
+    for (const f of ["lib/reservar/liquidacionHotel.ts", "lib/reservar/computo.ts", "app/(dashboard)/dashboard/paquetes/actions.ts"]) {
       // Entrega 5: la cotización y el costo de la reserva liquidan con la precedencia (liquidarConPrecedencia / costoConPrecedencia).
       const llamadas = [...leer(f).matchAll(/(?:liquidarHotel(?:Noches|NochesConTemporadas|MasBarato|MasBaratoConTemporada)|liquidarConPrecedencia|costoConPrecedencia)\(\{([^}]*)\}/g)];
       assert.ok(llamadas.length > 0, f);
@@ -123,7 +127,6 @@ describe("cableado: los cargadores pasan el vínculo de promociones y la acomoda
   });
   test("las tarifas que leen los cargadores traen temporada_base (con «*» o explícito)", () => {
     assert.match(leer("lib/reservar/computo.ts"), /notas, precio_final_autoritativo, grupo_id, temporada_base"\)/);
-    assert.match(leer("lib/tarifario/vigencia.ts"), /neto_multiple, grupo_id, temporada_base"\)/);
     assert.match(leer("lib/reservar/cotizar.ts"), /from\("tarifa_hotel"\)\.select\("\*"\)/);
     assert.match(leer("app/(dashboard)/dashboard/paquetes/actions.ts"), /sb\.from\("tarifa_hotel"\)\.select\("\*"\)/);
   });

@@ -188,7 +188,12 @@ function cliente(tablas: Record<string, Cfg>, resumen: unknown[]) {
       range(f: number, t: number) { rango = [f, t]; return this; },
       then(res: (v: Cfg) => void) {
         if (tabla === "tarifario_resumen") { const [f, t] = rango ?? [0, 999]; return res({ data: resumen.slice(f, t + 1), error: null }); }
-        const c = tablas[tabla] ?? { data: [], error: null };
+        // #1 (identidad de vigencia): sin override explícito, `tarifario_resultado`
+        // se deriva de los combos publicados (fila base con `generacion=null`,
+        // publicación monolítica real) — nunca un "id fantasma" sin declarar.
+        const c = tablas[tabla] ?? (tabla === "tarifario_resultado"
+          ? { data: ((tablas["tarifario_resultado_publicable"]?.data ?? []) as Record<string, unknown>[]).map((r) => ({ id: r.id, generacion: null })), error: null }
+          : { data: [], error: null });
         const [f, t] = rango ?? [0, Number.MAX_SAFE_INTEGER];
         return res({ data: Array.isArray(c.data) ? c.data.slice(f, t + 1) : c.data, error: c.error });
       },
@@ -209,6 +214,22 @@ describe("cargarResumenTarifario con un paquete Dinámico", () => {
     salidas_dinamicas: { data: [{ id: 540, activo: true, compra_inicio: null, compra_fin: null, fecha_ida: hoy(30) }], error: null },
     armado_hoteles: { data: [{ paquete_id: 54, hotel_id: 2540, prioridad: 1 }], error: null },
     armado_paquetes: { data: [{ id: 54, programa_incluye: "Desayuno\nPiscina", programa_no_incluye: null, programa_tarifas_especiales: null, programa_condiciones_comerciales: null, condicion_pago_tipo: null, restriccion_comercial: null }], error: null },
+    // #1 (identidad de vigencia): 'dinamico' también exige que la IDENTIDAD de
+    // la `hotel_temporadas` que generó el precio (por `id`, en
+    // `tarifario_resultado_publicable.procedencia_temporadas`) siga vigente —
+    // ajeno a lo que prueba esta suite (Recomendados/descripción/origen). Sin
+    // esto, el propio `filaResumen` (doble) quedaba oculto por no poder
+    // verificar su procedencia, no por lo que cada test realmente verifica.
+    hotel_temporadas: { data: [{ id: 250540, hotel_id: 2540, nombre: "SIEMPRE", fecha_inicio: "2020-01-01", fecha_fin: "2099-12-31", prioridad: 1, compra_inicio: "2020-01-01", compra_fin: "2099-12-31", tipo: "tarifa", descuento_valor: null, rangos: null, blackouts: null, min_noches: null, regimen_restringido: null }], error: null },
+    tarifa_hotel: { data: [{ hotel_id: 2540, tipo_habitacion: "Estándar", alimentacion: "PAE", temporada: "SIEMPRE", neto_sencilla: 800000, neto_doble: 750000, neto_triple: 700000, neto_multiple: 680000, neto_nino: null, neto_nino2: null, neto_infante: null }], error: null },
+    tarifario_resultado_publicable: {
+      data: [{
+        id: 950054, modulo: "dinamico", paquete_id: 54, bloqueo_id: null, empaquetado_id: null, salida_id: 540, hotel_id: 2540,
+        categoria: "Estándar", regimen: "PAE", fecha_ida: hoy(30), fecha_regreso: hoy(33), noches: 3, acomodacion: "doble",
+        procedencia_temporadas: [{ temporada: "SIEMPRE", temporada_id: 250540, es_promocion: false, precio_final_autoritativo: false }],
+      }],
+      error: null,
+    },
   });
 
   test("la prioridad del hotel en el paquete Dinámico llega a Recomendados y su descripción manual (Incluye) al detalle", async () => {

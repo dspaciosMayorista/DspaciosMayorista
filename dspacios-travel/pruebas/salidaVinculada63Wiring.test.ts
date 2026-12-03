@@ -51,7 +51,10 @@ describe("archivos que NO se tocan (decisión del Coordinador)", () => {
     // habitación» y la salida aditiva `ninoGratisNoches`. Sin esos campos el motor da exactamente lo de antes (lo fijan promoMultibase125.baseline/motor.test.ts).
     // Cualquier otro cambio debe volver a actualizar esta huella con su motivo.
     // #126-D (F2 de Codex, ronda 1): `liquidarHotelNochesConTemporadas` agrega la salida ADITIVA `nochesPorGanadora` (noches que ganó cada vigencia, para rotular el alcance de CADA promoción); ninguna fórmula ni importe cambia (6 líneas, solo salida).
-    assert.equal(huella("lib/calc/paquetes.ts"), "61f9c34d32185876");
+    // #1 (identidad de vigencia): `ProcedenciaNoche`/`resolverNetoNocheDetallado` ganan el campo OPCIONAL `temporadaId` (id estable de la `hotel_temporadas` que generó cada noche), poblado en 6 sitios (c.entry.id/v.entry.id/top.id/t.id, y forwardeado en `procedenciaCruda.push`/`liquidarHotelMasBaratoConTemporada`) — es la identidad que persiste `tarifario_resultado.procedencia_temporadas` para la verificación de vigencia por id exacto; ninguna fórmula ni importe cambia.
+    // #1-bis: `resolverNetoNocheDetallado` gana el campo ADITIVO `baseGanadora` — cuando la ganadora es una promoción CON REGLAS (%, monto), su `neto` se calculó leyendo `base.neto` EN VIVO, así que la identidad de la BASE también se expone (y se agrega a `procedencia`, vía `basesCruda`/`mejor.baseGanadora`) — nunca una promoción con fila propia materializada. Ninguna fórmula ni importe cambia; `nochesPorGanadora` se calcula ANTES de mezclar las bases para no perder la correspondencia 1:1 índice↔noche.
+    // #1-ter: `deduplicarProcedencia` cambia su clave de identidad de `temporadaGanadora` (nombre) a `temporadaId ?? \`nombre:${temporadaGanadora}\`` — dos vigencias DISTINTAS con el mismo nombre ya no colapsan en una sola entrada (perdiendo la segunda identidad de `procedencia`); solo cae al nombre sin id (dato legado). Ninguna fórmula ni importe cambia.
+    assert.equal(huella("lib/calc/paquetes.ts"), "4b2275bc9abd31a1");
   });
   test("origen.ts y salidaDinamicaVigente.ts (#62) quedan intactos", () => {
     assert.equal(huella("lib/reservar/origen.ts"), "346a364394e5a31b");

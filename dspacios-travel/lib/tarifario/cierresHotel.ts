@@ -12,7 +12,7 @@
 
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { Database } from "@/types/database"; // solo tipos: se borra con strip-types, igual que en vigencia.ts
-import { ejecutarConsultaPaginada } from "./paginacion.ts";
+import { leerEnLotesPorBytes, LIMITE_BYTES_LOTE_IN } from "./paginacion.ts";
 
 export type CierreHotel = {
   hotel_id?: number | null;
@@ -157,16 +157,23 @@ export type CierresPorHotel = Map<number, CierreHotel[]>;
 /**
  * ONE paginated read for every hotel of a page / generation / search (never one per card). Closures that ended before `hoy` cannot affect
  * a sellable stay and are not read. Returns the raw error so the caller can FAIL CLOSED (a missing read must never mean "no closures").
+ *
+ * `ids` acotado por BYTES codificados (`leerEnLotesPorBytes`, ver
+ * paginacion.ts): un universo grande de hoteles en una misma página/
+ * generación/búsqueda puede acumular miles de ids para `.in("hotel_id", …)`
+ * — PostgREST serializa ese filtro en la query string, así que el límite
+ * real que puede superar el servidor es de BYTES de la URL, no de CANTIDAD
+ * de ids. Mismo criterio que `leerGeneracionesPorId`/`leerProcedenciaPorCombo`
+ * (lib/tarifario/vigencia.ts).
  */
 export async function cargarCierresHoteles(
   admin: SupabaseClient<Database>, hotelIds: readonly number[], hoy: string,
 ): Promise<{ porHotel: CierresPorHotel; error: unknown }> {
   const ids = [...new Set(hotelIds.filter((x) => Number.isFinite(x)))];
   const porHotel: CierresPorHotel = new Map();
-  if (!ids.length) return { porHotel, error: null };
-  const { data, error } = await ejecutarConsultaPaginada<CierreHotel & { hotel_id: number }>((from, hasta) =>
+  const { data, error } = await leerEnLotesPorBytes<CierreHotel & { hotel_id: number }>(ids, LIMITE_BYTES_LOTE_IN, (lote, from, hasta) =>
     admin.from("hotel_blackouts").select("hotel_id, fecha_inicio, fecha_fin, total, acomodaciones, categorias")
-      .in("hotel_id", ids).gte("fecha_fin", hoy).order("id").range(from, hasta),
+      .in("hotel_id", lote).gte("fecha_fin", hoy).order("id").range(from, hasta),
   );
   if (error) return { porHotel, error };
   for (const c of data ?? []) {

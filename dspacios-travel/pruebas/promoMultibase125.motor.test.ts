@@ -85,6 +85,35 @@ describe("#125 modo «seguir la base ganadora» — un solo cálculo para hotel,
   });
 });
 
+describe("#1 (identidad de vigencia): la promoción «sigue la base» expone la identidad de la BASE leída en vivo, no solo la suya", () => {
+  test("estadía entera dentro de la ventana de la promoción (noches 4–5, BASE A): procedencia trae AMBAS identidades — PRE BF (10) y BASE A (1)", () => {
+    const d = detalle([RA, RB, SIGUE()], TAR, "doble", "2026-12-04", 2);
+    assert.ok(d);
+    const ids = d!.procedencia.map((p) => p.temporadaId).sort((a, b) => (a ?? 0) - (b ?? 0));
+    assert.deepEqual(ids, [1, 10], "el precio de cada noche se calculó con netoConRegla(..., base.neto, ...): si BASE A vence, el precio deja de ser verificable aunque PRE BF siga vigente");
+    const base = d!.procedencia.find((p) => p.temporadaId === 1);
+    assert.equal(base?.esPromocion, false, "la base nunca se clasifica como promoción");
+  });
+  test("estadía que cruza A→B (2 noches en A con promo, 3 en B con promo): procedencia trae la promo + AMBAS bases (1 y 2)", () => {
+    const d = detalle([RA, RB, SIGUE()], TAR, "doble", "2026-12-04", 5);
+    assert.ok(d);
+    const ids = d!.procedencia.map((p) => p.temporadaId).sort((a, b) => (a ?? 0) - (b ?? 0));
+    assert.deepEqual(ids, [1, 2, 10], "BASE A (1) y BASE B (2) aportaron netos distintos a la promoción — ambas deben verificarse, nunca solo una");
+  });
+  test("control — promoción vinculada a una base ESPECÍFICA (promo_base_id, no «sigue la base»): mismo comportamiento, expone su base vinculada", () => {
+    const vinculada = SIGUE({ promo_sigue_base: false, promo_base_id: 1, fecha_inicio: "2026-12-01", fecha_fin: "2026-12-03" } as never);
+    const d = detalle([RA, RB, vinculada], TAR, "doble", "2026-12-01", 2);
+    assert.ok(d);
+    const ids = d!.procedencia.map((p) => p.temporadaId).sort((a, b) => (a ?? 0) - (b ?? 0));
+    assert.deepEqual(ids, [1, 10]);
+  });
+  test("control — SIN promoción (solo bases): procedencia trae únicamente la identidad de cada base, nunca una `baseGanadora` fantasma", () => {
+    const d = detalle([RA, RB], TAR, "doble", "2026-12-01", 2);
+    assert.ok(d);
+    assert.deepEqual(d!.procedencia.map((p) => p.temporadaId).sort((a, b) => (a ?? 0) - (b ?? 0)), [1]);
+  });
+});
+
 describe("#125 infantes y menores en el modo nuevo", () => {
   test("INFANTE conserva su tarifa base; adultos, Niño 1 y Niño 2 reciben el %", () => {
     assert.equal(total([RA, RB, SIGUE()], TAR, "infante"), 2 * 20_000 + 3 * 30_000);

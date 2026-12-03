@@ -19,9 +19,11 @@ import {
   temporadaVigenteParaFecha,
   toTemporadaRango,
   marcar,
+  compraVigente,
   type TemporadaRango,
   type NocheNinoGratis,
 } from "@/lib/calc/paquetes";
+import type { ProcedenciaTemporadaJSON } from "@/lib/tarifario/procedenciaTarifario";
 import { calcularBeneficioNinoGratis, asignarMenores } from "@/lib/hoteles/ninoGratis";
 import { basesPromoDeFilas, clavesPrecioFinal, filasPorClave, netosDeColumna } from "@/lib/calc/netosPorTemporada";
 import { SELECT_PROMO_VIGENCIA } from "@/lib/calc/promocionesGrupo";
@@ -505,6 +507,12 @@ export async function computarReserva(
     return { ok: false, error: "La solicitud necesita las fechas del viaje y un paquete de bloqueo, empaquetado o porción terrestre." };
 
   const pvpPorAcom: Record<string, number> = {};
+  // #1 (identidad de vigencia): procedencia EXACTA de cada acomodación, leída
+  // de la MISMA fila publicada que da `pvpPorAcom` — permite rechazar la
+  // reserva si la vigencia que generó ese precio ya no es verificable, en vez
+  // de aceptar en silencio lo que liquide HOY (aunque sea una fuente distinta
+  // con el mismo o distinto importe). Ver la verificación más abajo.
+  const procedenciaPorAcom: Record<string, ProcedenciaTemporadaJSON[] | null | undefined> = {};
   let composicionBase: BaseMotor | null = null;
   const cargosGrupoComposicion: { nombre: string; pvp: number }[] = [];
   const pvpMenor2PorAcom: Record<string, number> = {};
@@ -767,7 +775,7 @@ export async function computarReserva(
   } else if (!esServicios) {
     let q = sb
       .from("tarifario_resultado_publicable")
-      .select("acomodacion, precio_pvp, precio_pvp_menor2, precio_pvp_sin_fijo, precio_pvp_menor2_sin_fijo, hotel_nombre, destino_nombre, fecha_ida, fecha_regreso, moneda, noches")
+      .select("acomodacion, precio_pvp, precio_pvp_menor2, precio_pvp_sin_fijo, precio_pvp_menor2_sin_fijo, hotel_nombre, destino_nombre, fecha_ida, fecha_regreso, moneda, noches, procedencia_temporadas")
       .eq("paquete_id", input.paqueteId)
       .eq("hotel_id", input.hotelId)
       .eq("categoria", input.categoria)
@@ -810,6 +818,7 @@ export async function computarReserva(
     for (const f of filas) {
       if (!f.acomodacion) continue;
       pvpPorAcom[f.acomodacion] = f.precio_pvp;
+      procedenciaPorAcom[f.acomodacion] = (f as { procedencia_temporadas?: ProcedenciaTemporadaJSON[] | null }).procedencia_temporadas;
       if (f.precio_pvp_menor2 != null) pvpMenor2PorAcom[f.acomodacion] = f.precio_pvp_menor2;
       if (f.acomodacion === "infante") {
         pvpInfanteSinFijo.mayor2 = f.precio_pvp_sin_fijo ?? null;
@@ -991,6 +1000,28 @@ export async function computarReserva(
     // (`reglas90` null) es exactamente el cálculo de siempre: la promoción entra y no hay descuento.
     const costoConPrecedencia = (args: Parameters<typeof liquidarConPrecedencia>[0]) => liquidarConPrecedencia(args, { reglas: reglas90, fechaReserva: fechaNegocio() });
     const conServiceRole = !!process.env.SUPABASE_SERVICE_ROLE_KEY && !!meta.fecha_ida && !!meta.fecha_regreso;
+    // #1 (identidad de vigencia): ¿sigue vigente, por IDENTIDAD, la fuente que
+    // generó el precio PUBLICADO de `acom`? Verifica cada `temporada_id` de
+    // `procedenciaPorAcom[acom]` contra las temporadas de ESTE hotel (`temporadaPorId`,
+    // poblado abajo tras leer `hotel_temporadas`) — existe + vigencia de compra
+    // cubre hoy — nunca vuelve a liquidar. Sin procedencia, o con algún
+    // elemento sin `temporada_id` (publicación anterior a esta verificación),
+    // no es resoluble de forma inequívoca: se rechaza hasta regenerar el
+    // tarifario, aunque el cálculo por valor (más abajo) encuentre una fuente
+    // alternativa. Declarada ANTES del `if (conServiceRole)` porque la usan
+    // DOS bloques separados de esa rama (habitaciones y menores) — `let`
+    // porque `temporadaPorId` recién se llena dentro del primero.
+    let temporadaPorId = new Map<number, TemporadaRango>();
+    const hoyIdentidad = hoyISO();
+    const identidadVigenteAcom = (acom: string): boolean => {
+      const procedencia = procedenciaPorAcom[acom];
+      if (!procedencia?.length || procedencia.some((e) => e.temporada_id == null)) return false;
+      return procedencia.every((e) => {
+        const t = temporadaPorId.get(e.temporada_id as number);
+        return !!t && compraVigente(t, hoyIdentidad);
+      });
+    };
+    const TARIFA_PROCEDENCIA_NO_VERIFICABLE = "No se pudo verificar la vigencia exacta de esta tarifa (la publicación es anterior a este control, o su fuente ya no es la misma). Regenera el tarifario del paquete antes de cotizar o reservar.";
     if (conServiceRole) {
       const admin = createAdminClient();
       numNochesVig = noches(meta.fecha_ida!, meta.fecha_regreso!);
@@ -1003,6 +1034,7 @@ export async function computarReserva(
       if (tarRowsErr) return { ok: false, error: `No se pudo validar la tarifa neta del hotel: ${tarRowsErr.message}` };
       temporadasVig = (temps ?? []).map(toTemporadaRango);
       tarRowsVig = (tarRows ?? []) as TarRow[];
+      temporadaPorId = new Map(temporadasVig.filter((t) => t.id != null).map((t) => [t.id as number, t] as const));
 
       // Solo las temporadas de las acomodaciones REALMENTE seleccionadas
       // (`lineasHab`, ya filtrado a `rooms > 0`) — nunca una unión global de
@@ -1023,6 +1055,7 @@ export async function computarReserva(
       const precioFinalTemporadasVig = precioFinalTemporadasDe(tarRowsVig as TarRow[]);
       const basePromoVig = basesPromoDeFilas(filasPorClave(tarRowsVig as TarRow[]));
       for (const l of lineasHab) {
+        if (!identidadVigenteAcom(l.acom)) return { ok: false, error: TARIFA_PROCEDENCIA_NO_VERIFICABLE };
         const netoPorTemporada = netoPorTemporadaDe(tarRowsVig as TarRow[], l.acom);
         const lp = costoConPrecedencia({ fechaIda: meta.fecha_ida!, numNoches: numNochesVig, temporadas: temporadasVig, netoPorTemporada, regimen: input.regimen, precioFinalTemporadas: precioFinalTemporadasVig, basePromoPorClave: basePromoVig, acomodacion: l.acom, ocupantes: paxTarifa(l.acom) });
         if (lp == null) return { ok: false, error: TARIFA_VENCIDA };
@@ -1095,6 +1128,7 @@ export async function computarReserva(
         }
       }
       if (numNinos > 0) {
+        if (!identidadVigenteAcom("nino")) return { ok: false, error: TARIFA_PROCEDENCIA_NO_VERIFICABLE };
         const lp = costoConPrecedencia({ fechaIda: meta.fecha_ida!, numNoches: numNochesVig, temporadas: temporadasVig, netoPorTemporada: netoPorTemporadaDe(tarRowsVig as TarRow[], "nino"), regimen: input.regimen, precioFinalTemporadas: precioFinalTemporadasMenores, basePromoPorClave: basePromoMenores, acomodacion: "nino" });
         if (lp == null) return { ok: false, error: TARIFA_VENCIDA };
         if (!lp.ok) return { ok: false, error: MENSAJE_PRECEDENCIA_90 };
@@ -1102,6 +1136,7 @@ export async function computarReserva(
         nochesNinoGratisSet("nino", ajustarNochesNinoGratis(lp.r.ninoGratisNoches, (suma) => aplicarDescuentoNeta(suma, lp.descuento, monedaHotelOrigen63)));
       }
       if (numNinos2 > 0) {
+        if (!identidadVigenteAcom("nino2")) return { ok: false, error: TARIFA_PROCEDENCIA_NO_VERIFICABLE };
         const lp = costoConPrecedencia({ fechaIda: meta.fecha_ida!, numNoches: numNochesVig, temporadas: temporadasVig, netoPorTemporada: netoPorTemporadaDe(tarRowsVig as TarRow[], "nino2"), regimen: input.regimen, precioFinalTemporadas: precioFinalTemporadasMenores, basePromoPorClave: basePromoMenores, acomodacion: "nino2" });
         if (lp == null) return { ok: false, error: TARIFA_VENCIDA };
         if (!lp.ok) return { ok: false, error: MENSAJE_PRECEDENCIA_90 };
@@ -1112,6 +1147,14 @@ export async function computarReserva(
       // reserva (queda gratis) — evita romper reservas de hoteles que todavía
       // no han cargado su tarifa de infante en tarifa_hotel.
       if (numInfantes > 0) {
+        // #1 (identidad de vigencia): sin silla, el infante no pasa por
+        // `lineasHab`/`identidadVigenteAcom` de arriba — si el hotel SÍ
+        // publicó un precio de infante para este combo (`pvpPorAcom["infante"]
+        // != null`; sin publicación sigue gratis, asimetría preservada), esa
+        // procedencia debe verificarse igual que cualquier otra acomodación
+        // realmente cobrada: una fuente vencida bloquea ANTES de calcular el
+        // costo, nunca se cobra un precio que ya no se puede verificar.
+        if (pvpPorAcom["infante"] != null && !identidadVigenteAcom("infante")) return { ok: false, error: TARIFA_PROCEDENCIA_NO_VERIFICABLE };
         const lp = costoConPrecedencia({ fechaIda: meta.fecha_ida!, numNoches: numNochesVig, temporadas: temporadasVig, netoPorTemporada: netoPorTemporadaDe(tarRowsVig as TarRow[], "infante"), regimen: input.regimen, precioFinalTemporadas: precioFinalTemporadasMenores, basePromoPorClave: basePromoMenores, acomodacion: "infante" });
         if (lp && !lp.ok) return { ok: false, error: MENSAJE_PRECEDENCIA_90 };
         netoPorAcom["infante"] = aplicarDescuentoNeta(lp?.r.total ?? 0, lp ? lp.descuento : descuentoHotel90, monedaHotelOrigen63);

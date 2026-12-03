@@ -323,8 +323,11 @@ export async function cargarResumenTarifario(
     // empaquetados desactivados/vencidos — factorizado en
     // lib/tarifario/filtrosPostCarga.ts, compartido con app/tarifario/
     // detalle-actions.ts (Tier 2) para que ninguno de los dos publique una
-    // tarifa que el otro ya sabría inválida.
-    aplicarFiltrosPostCarga(admin, filas),
+    // tarifa que el otro ya sabría inválida. `resumen: true`: estas filas
+    // agrupan hasta 7 acomodaciones por combo (`precio_sencilla`..
+    // `precio_infante`) — se depuran columna por columna y el "desde" se
+    // recalcula solo con lo verificado (`depurarPreciosResumen`).
+    aplicarFiltrosPostCarga(admin, filas, { resumen: true }),
     // Service-role: `salidas_dinamicas` solo la leen roles internos (RLS, migración 094) y el tarifario es público.
     (async () => {
       if (!salidaIds.length || !admin) return null;

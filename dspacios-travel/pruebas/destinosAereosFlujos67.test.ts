@@ -515,7 +515,10 @@ function tablasPrecio(o: Parameters<typeof tablasBase>[0] = {}, filasTarifa: Fil
 const filaTarifa = (extra: Fila): Fila => ({
   paquete_id: PAQUETE_ID, hotel_id: 217, categoria: "Estándar", regimen: "PAE", salida_id: null, bloqueo_id: null, empaquetado_id: null,
   acomodacion: "doble", precio_pvp: 1_630_000, hotel_nombre: "Hotel JD", destino_nombre: "JUAN DOLIO",
-  fecha_ida: "2026-12-10", fecha_regreso: "2026-12-14", moneda: "COP", impuesto: 100_000, ...extra,
+  fecha_ida: "2026-12-10", fecha_regreso: "2026-12-14", moneda: "COP", impuesto: 100_000,
+  // #1 (identidad de vigencia): referencia el id=1 de `hotel_temporadas` ("Base") fijado arriba.
+  procedencia_temporadas: [{ temporada: "Base", temporada_id: 1, es_promocion: false, precio_final_autoritativo: false }],
+  ...extra,
 });
 function inputBloqueo(over: Record<string, unknown> = {}) {
   return {

@@ -20,6 +20,11 @@ type Rpc = { nombre: string; args: Record<string, unknown> };
 const inserts: { tabla: string; fila: Fila }[] = [];
 
 const GENERACION = 3, PAQUETE_ID = 273, HOTEL = 1, SALIDA = 9;
+// #1 (identidad de vigencia): id ESTABLE de la temporada — `generarTarifario`
+// (REAL, sobre `tablasGenerar`) lo lee como `hotel_temporadas.id` y lo
+// persiste en `procedencia_temporadas`; `tablasReserva` debe ofrecer la MISMA
+// `hotel_temporadas.id` para que `computarReserva` pueda verificarla.
+const TEMPORADA_ID = 501;
 const CATEGORIA = "Estándar", REGIMEN = "PC";
 const FIJO_INFANTE = 150_000;
 
@@ -106,7 +111,7 @@ function tablasGenerar(): Tablas {
     armado_paquetes: [{ id: PAQUETE_ID, nombre: "Dinámico 273", activo: true, destino_id: 1, pct_mk: 0.2, tipo: "dinamico", impuesto_tipo: "fijo", impuesto_fijo: 0, noches: 1, destinos: { nombre: "CARTAGENA" }, moneda_publicacion: "COP", destinos_aereos_alternativos: false, pvp_infante_fijo: FIJO_INFANTE }],
     armado_vuelos: [], armado_empaquetados: [], armado_servicios: [], servicio_temporadas: [], servicio_tarifa_pax: [], servicios_adicionales: [],
     armado_hoteles: [{ paquete_id: PAQUETE_ID, hotel_id: HOTEL, categorias: null, regimenes: null, hoteles: { nombre: "Hotel 273", moneda: "COP", modelo_tarifario: "persona", adults_only: false, edad_infante_max: 2, edad_nino_max: 10 } }],
-    hotel_temporadas: [{ hotel_id: HOTEL, nombre: "Base", fecha_inicio: "2000-01-01", fecha_fin: "2099-12-31", prioridad: 1, compra_inicio: null, compra_fin: null, tipo: "tarifa", descuento_valor: null, rangos: null, blackouts: null, regimen_restringido: null }],
+    hotel_temporadas: [{ id: TEMPORADA_ID, hotel_id: HOTEL, nombre: "Base", fecha_inicio: "2000-01-01", fecha_fin: "2099-12-31", prioridad: 1, compra_inicio: null, compra_fin: null, tipo: "tarifa", descuento_valor: null, rangos: null, blackouts: null, regimen_restringido: null }],
     tarifa_hotel: [{ hotel_id: HOTEL, tipo_habitacion: CATEGORIA, alimentacion: REGIMEN, temporada: "Base", neto_sencilla: NETO_SENCILLA, neto_doble: NETO_DOBLE, neto_triple: null, neto_multiple: null, neto_nino: null, neto_nino2: null, neto_infante: NETO_INFANTE, precio_final_autoritativo: false }],
     salidas_dinamicas: [{ id: SALIDA, paquete_id: PAQUETE_ID, activo: true, compra_inicio: null, compra_fin: null, fecha_ida: IDA, fecha_regreso: REG, ruta: "BOG - CTG - BOG", valor_tiquete: TICKET, aplica_mk: true, ta: 0, fee_infante: 0, empaquetado_id: null }],
     tarifario_resultado_composicion: [], bloqueos_vuelo: [], empaquetados: [],
@@ -141,7 +146,7 @@ function tablasReserva(p: Publicado, reglas: readonly Fila[]): Tablas {
       { hotel_id: HOTEL, acomodacion: "sencilla", pax_tarifa: 1, pax_max: 2, adt_min: 1, adt_max: 1, chd_min: 0, chd_max: 1, inf_min: 0, inf_max: 1 },
       { hotel_id: HOTEL, acomodacion: "doble", pax_tarifa: 2, pax_max: 4, adt_min: 1, adt_max: 2, chd_min: 0, chd_max: 2, inf_min: 0, inf_max: 2 },
     ],
-    hotel_temporadas: [{ hotel_id: HOTEL, nombre: "Base", fecha_inicio: "2000-01-01", fecha_fin: "2099-12-31", prioridad: 1, compra_inicio: null, compra_fin: null, tipo: "tarifa", descuento_valor: null, rangos: null, blackouts: null, min_noches: null, regimen_restringido: null }],
+    hotel_temporadas: [{ id: TEMPORADA_ID, hotel_id: HOTEL, nombre: "Base", fecha_inicio: "2000-01-01", fecha_fin: "2099-12-31", prioridad: 1, compra_inicio: null, compra_fin: null, tipo: "tarifa", descuento_valor: null, rangos: null, blackouts: null, min_noches: null, regimen_restringido: null }],
     tarifa_hotel: [{ hotel_id: HOTEL, tipo_habitacion: CATEGORIA, alimentacion: REGIMEN, temporada: "Base", neto_sencilla: NETO_SENCILLA, neto_doble: NETO_DOBLE, neto_triple: null, neto_multiple: null, neto_nino: null, neto_nino2: null, neto_infante: NETO_INFANTE, edad_infante_min: null, edad_infante_max: null, edad_nino_min: null, edad_nino_max: null, notas: null, precio_final_autoritativo: false }],
   };
 }

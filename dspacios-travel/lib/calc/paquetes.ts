@@ -148,8 +148,12 @@ export function temporadaCubreFecha(t: TemporadaRango, t0: number): boolean {
   return cubreFecha(t, t0);
 }
 
-/** ¿La vigencia de compra cubre HOY? (sin rango = siempre disponible). */
-function compraVigente(t: TemporadaRango, hoy: string): boolean {
+/** ¿La vigencia de compra cubre HOY? (sin rango = siempre disponible).
+ * Exportada: la verificación de vigencia EXACTA por identidad
+ * (lib/tarifario/vigencia.ts) la reusa para comprobar, por `id`, si una
+ * vigencia que YA generó un precio publicado sigue siendo comprable hoy —
+ * sin volver a liquidar nada, solo esta misma regla de fechas. */
+export function compraVigente(t: { compra_inicio?: string | null; compra_fin?: string | null }, hoy: string): boolean {
   if (t.compra_inicio && hoy < t.compra_inicio) return false;
   if (t.compra_fin && hoy > t.compra_fin) return false;
   return true;
@@ -408,6 +412,14 @@ export function resolverNetoNocheDetallado(
    * `temporadaTarifa` (se conservan ambos campos por compatibilidad con los
    * llamadores existentes). */
   temporadaGanadora: string;
+  /** Id de `hotel_temporadas` de la vigencia ganadora — identificador ESTABLE
+   * (sobrevive un renombre, a diferencia de `temporadaGanadora`/`nombre`).
+   * `null` solo si el cargador no trajo `id` (no debería pasar en producción:
+   * todas las lecturas reales de `hotel_temporadas` lo incluyen). Fuente de
+   * `tarifario_resultado.procedencia_temporadas[].temporada_id` — la
+   * verificación de vigencia EXACTA (lib/tarifario/vigencia.ts) depende de
+   * este campo, no del nombre. */
+  temporadaId?: number | null;
   /** `true` si la vigencia ganadora es de tipo distinto a 'tarifa' (cualquier
    * descuento_pct/descuento_monto/promo_noche_gratis, generado por Dubai o
    * creado a mano) — clasificación GENERAL, independiente de
@@ -425,6 +437,15 @@ export function resolverNetoNocheDetallado(
   habitacion?: { neto: number; descuento: number };
   /** #125: la promoción por noche que ganó esta noche incluye «un niño gratis por habitación» (con su edad propia, si la tiene). */
   ninoGratis?: { promocion: string; edadMin: number | null; edadMax: number | null };
+  /** #1 (identidad de vigencia): identidad de la BASE cuyo `neto` se leyó en
+   * vivo (`netoConRegla(..., base.neto, ...)`) para calcular el neto de esta
+   * noche — SOLO cuando la ganadora es una promoción CON REGLAS (%, monto;
+   * nunca una promoción con fila propia materializada por una calculadora,
+   * que no lee `base.neto` en tiempo de liquidación). El precio de esta
+   * noche depende de AMBAS vigencias: si la base vence, el precio deja de
+   * ser verificable aunque la promoción (su ventana de compra propia) siga
+   * vigente. `undefined` cuando la ganadora no tiene esta dependencia. */
+  baseGanadora?: { temporadaGanadora: string; temporadaId?: number | null; esPromocion: boolean; precioFinalAutoritativo: boolean } | null;
 } | null {
   // 'promo_noche_gratis' y el monto por persona/estadía no son un precio por noche (se resuelven
   // sobre la estadía); las promociones con reglas no tienen fila propia: ninguna «gana» un slot aquí.
@@ -504,6 +525,7 @@ export function resolverNetoNocheDetallado(
     // Con reglas el precio sale de la fila de la BASE (edad y condiciones se leen de ella).
     temporadaTarifa: c.reglas ? base.entry.nombre : c.entry.nombre,
     temporadaGanadora: c.entry.nombre,
+    temporadaId: c.entry.id ?? null,
     esPromocion: true,
     precioFinalAutoritativo: !c.reglas && !!precioFinalTemporadas?.has(c.clave),
     grupoGanador: c.reglas ? base.grupo : null,
@@ -511,6 +533,10 @@ export function resolverNetoNocheDetallado(
     ...(c.reglas && c.entry.nino_gratis === true
       ? { ninoGratis: { promocion: c.entry.nombre, edadMin: c.entry.nino_gratis_edad_min ?? null, edadMax: c.entry.nino_gratis_edad_max ?? null } }
       : {}),
+    // #1 (identidad de vigencia): con reglas, `c.neto` se calculó con
+    // `netoConRegla(..., base.neto, ...)` — la BASE también aportó al
+    // precio de esta noche, aunque no sea la "ganadora" que se muestra.
+    ...(c.reglas ? { baseGanadora: { temporadaGanadora: base.entry.nombre, temporadaId: base.entry.id ?? null, esPromocion: false, precioFinalAutoritativo: false } } : {}),
   };
 
   function armar(v: { entry: TemporadaRango; clave: string; neto: number; grupo: string | null }) {
@@ -519,6 +545,7 @@ export function resolverNetoNocheDetallado(
       neto: v.neto,
       temporadaTarifa: v.entry.nombre,
       temporadaGanadora: v.entry.nombre,
+      temporadaId: v.entry.id ?? null,
       esPromocion,
       precioFinalAutoritativo: esPromocion && !!precioFinalTemporadas?.has(v.clave),
       grupoGanador: v.grupo,
@@ -653,7 +680,7 @@ export function resolverNocheGratisDetallado(
   if (!top) return null;
   return {
     factor: (numNoches - 1) / numNoches,
-    procedencia: { temporadaGanadora: top.nombre, esPromocion: true, precioFinalAutoritativo: false },
+    procedencia: { temporadaGanadora: top.nombre, temporadaId: top.id ?? null, esPromocion: true, precioFinalAutoritativo: false },
   };
 }
 
@@ -717,7 +744,7 @@ export function resolverPromoEstadia(
       nuevo = total - d;
       ajuste = { tipo: "monto_persona", monto: d };
     }
-    return { total: nuevo, procedencia: { temporadaGanadora: t.nombre, esPromocion: true, precioFinalAutoritativo: false }, ajuste };
+    return { total: nuevo, procedencia: { temporadaGanadora: t.nombre, temporadaId: t.id ?? null, esPromocion: true, precioFinalAutoritativo: false }, ajuste };
   }
   return null;
 }
@@ -770,6 +797,9 @@ export function liquidarHotelNoches(args: ArgsLiquidar): number | null {
  * (ver `liquidarHotelNochesConTemporadas`/`liquidarHotelMasBaratoConTemporada`). */
 export type ProcedenciaNoche = {
   temporadaGanadora: string;
+  /** Id de `hotel_temporadas` — identificador estable (ver la nota en
+   * `resolverNetoNocheDetallado`). `null` solo si el cargador no trajo `id`. */
+  temporadaId?: number | null;
   esPromocion: boolean;
   precioFinalAutoritativo: boolean;
 };
@@ -780,24 +810,37 @@ export type ProcedenciaNoche = {
 export type NocheNinoGratis = { indice: number; neto: number; promocion: string; edadMin: number | null; edadMax: number | null };
 
 /** Deduplica una lista de identidades de noche por la TUPLA completa
- * `[temporadaGanadora, esPromocion, precioFinalAutoritativo]` — nunca solo
- * por nombre (dos entradas con el mismo nombre pero booleanos distintos, ej.
+ * `[identidad, esPromocion, precioFinalAutoritativo]` — nunca solo por
+ * nombre (dos entradas con el mismo nombre pero booleanos distintos, ej.
  * por un dato mal cargado, no deben colapsar en una sola silenciosamente) ni
  * por concatenación de string (`"${a}|${b}"` es ambigua: un nombre de
- * temporada con "|" literal podría colisionar con otro). La clave es un mapa
- * anidado real (temporada → esPromocion → Set de precioFinalAutoritativo) —
- * comparación estructural determinista, sin construir ningún string.
- * Conserva el orden de PRIMERA aparición (cronológico: noche 1 antes que
- * noche 2), para que el resultado sea determinista y legible sin depender
- * del orden de iteración de un Map/Set. */
+ * temporada con "|" literal podría colisionar con otro).
+ *
+ * #1 (identidad de vigencia): la `identidad` es el `temporadaId` ESTABLE
+ * cuando el cargador lo trajo — NUNCA el nombre. Dos vigencias DISTINTAS
+ * (`hotel_temporadas.id` distinto) pueden compartir el mismo nombre a
+ * propósito o por accidente (ej. una temporada recreada, o dos rangos de
+ * fecha con la misma etiqueta) y cada una puede aportar noches distintas a
+ * la misma estadía; deduplicar por nombre las colapsaría en una sola entrada
+ * y la SEGUNDA identidad desaparecería de `procedencia` sin verificarse
+ * nunca más — exactamente el hueco que esta identidad por id debía cerrar.
+ * Solo cae al nombre cuando el cargador no trajo `id` (dato legado, donde el
+ * nombre es la única identidad disponible — mismo comportamiento de siempre).
+ *
+ * La clave es un mapa anidado real (identidad → esPromocion → Set de
+ * precioFinalAutoritativo) — comparación estructural determinista, sin
+ * construir ningún string compuesto. Conserva el orden de PRIMERA aparición
+ * (cronológico: noche 1 antes que noche 2), para que el resultado sea
+ * determinista y legible sin depender del orden de iteración de un Map/Set. */
 function deduplicarProcedencia(entradas: ProcedenciaNoche[]): ProcedenciaNoche[] {
-  const vistos = new Map<string, Map<boolean, Set<boolean>>>();
+  const vistos = new Map<string | number, Map<boolean, Set<boolean>>>();
   const out: ProcedenciaNoche[] = [];
   for (const e of entradas) {
-    let porPromocion = vistos.get(e.temporadaGanadora);
+    const identidad: string | number = e.temporadaId ?? `nombre:${e.temporadaGanadora}`;
+    let porPromocion = vistos.get(identidad);
     if (!porPromocion) {
       porPromocion = new Map<boolean, Set<boolean>>();
-      vistos.set(e.temporadaGanadora, porPromocion);
+      vistos.set(identidad, porPromocion);
     }
     let porAutoritativo = porPromocion.get(e.esPromocion);
     if (!porAutoritativo) {
@@ -851,7 +894,14 @@ export function liquidarHotelNochesConTemporadas(args: ArgsLiquidar): {
   const preciosHab: number[] = [];
   let descuentoHab = 0;
   const vistas = new Set<string>();
+  // Una entrada por NOCHE (índice i = noche i) — `nochesPorGanadora` depende
+  // de esta correspondencia 1:1, así que las bases (abajo) NUNCA se
+  // intercalan aquí; viajan aparte hasta el merge final.
   const procedenciaCruda: ProcedenciaNoche[] = [];
+  // #1 (identidad de vigencia): bases que aportaron `base.neto` EN VIVO a
+  // alguna noche ganada por una promoción con reglas — procedencia real
+  // adicional, nunca indexada por noche (una misma base puede repetirse).
+  const basesCruda: ProcedenciaNoche[] = [];
   const ninoGratisNoches: NocheNinoGratis[] = [];
   for (let n = 0; n < args.numNoches; n++) {
     const r = resolverNetoNocheDetallado(base + n * MS_DIA, args.temporadas, args.netoPorTemporada, hoy, args.regimen, args.precioFinalTemporadas, ctx);
@@ -861,14 +911,14 @@ export function liquidarHotelNochesConTemporadas(args: ArgsLiquidar): {
     preciosHab.push(r.habitacion ? r.habitacion.neto : r.neto * occ);
     if (r.habitacion) descuentoHab += r.habitacion.descuento;
     vistas.add(r.temporadaTarifa);
-    procedenciaCruda.push({ temporadaGanadora: r.temporadaGanadora, esPromocion: r.esPromocion, precioFinalAutoritativo: r.precioFinalAutoritativo });
+    procedenciaCruda.push({ temporadaGanadora: r.temporadaGanadora, temporadaId: r.temporadaId, esPromocion: r.esPromocion, precioFinalAutoritativo: r.precioFinalAutoritativo });
+    if (r.baseGanadora) basesCruda.push(r.baseGanadora);
     if (r.ninoGratis) ninoGratisNoches.push({ indice: n, neto: r.neto, ...r.ninoGratis });
   }
   // La promoción de estadía no aporta neto propio (descuenta el total ya liquidado noche por
   // noche), pero SÍ es procedencia real de la estadía — sin esto, una estadía toda en tarifa base
   // con noche gratis se mostraría como "Tarifa base" ocultando que una noche salió gratis.
   const estadia = resolverPromoEstadia(args.temporadas, args.fechaIda, precios, total, hoy, args.regimen);
-  if (estadia) procedenciaCruda.push(estadia.procedencia);
   // F1: el niño gratis se calcula sobre lo realmente pagadero. La promoción de estadía no pertenece a ninguna noche: se reparte para que Σ noches = total pagadero.
   //   · noche gratis «promedio» (factor): cada noche × factor · noche gratis elegida: esa noche queda en 0 · monto fijo por persona: proporcional al neto de cada noche.
   if (estadia && ninoGratisNoches.length) {
@@ -877,10 +927,12 @@ export function liquidarHotelNochesConTemporadas(args: ArgsLiquidar): {
     for (const g of ninoGratisNoches) g.neto = aj.tipo === "noche" ? (g.indice === aj.indice ? 0 : g.neto) : g.neto * k;
   }
   // #126-D (F2 de Codex): noches que ganó CADA vigencia (solo las noches; la promoción de estadía no gana noches). Aditivo: ningún importe depende de esto.
+  // Se calcula ANTES de mezclar las bases (que no tienen índice de noche propio).
   const nochesPorGanadora: Record<string, number> = {};
   for (let i = 0; i < args.numNoches; i++) nochesPorGanadora[procedenciaCruda[i].temporadaGanadora] = (nochesPorGanadora[procedenciaCruda[i].temporadaGanadora] ?? 0) + 1;
+  if (estadia) procedenciaCruda.push(estadia.procedencia);
   const comun = {
-    temporadasTarifa: Array.from(vistas), procedencia: deduplicarProcedencia(procedenciaCruda), nochesPorGanadora,
+    temporadasTarifa: Array.from(vistas), procedencia: deduplicarProcedencia([...procedenciaCruda, ...basesCruda]), nochesPorGanadora,
     ...(ninoGratisNoches.length ? { ninoGratisNoches } : {}),
   };
   // Sin descuento por habitación: exactamente el cálculo de siempre (mismo número, sin reordenar sumas).
@@ -988,8 +1040,10 @@ export function liquidarHotelMasBaratoConTemporada(args: ArgsMasBarato): {
   const total = mejor.neto * args.numNoches;
   const estadia = resolverPromoEstadia(args.temporadas, args.desde, Array(args.numNoches).fill(mejor.neto), total, hoy, args.regimen);
   const procedenciaCruda: ProcedenciaNoche[] = [
-    { temporadaGanadora: mejor.temporadaGanadora, esPromocion: mejor.esPromocion, precioFinalAutoritativo: mejor.precioFinalAutoritativo },
+    { temporadaGanadora: mejor.temporadaGanadora, temporadaId: mejor.temporadaId, esPromocion: mejor.esPromocion, precioFinalAutoritativo: mejor.precioFinalAutoritativo },
   ];
+  // #1 (identidad de vigencia): la BASE que aportó `base.neto` a la noche más barata (promoción con reglas) también es procedencia real.
+  if (mejor.baseGanadora) procedenciaCruda.push(mejor.baseGanadora);
   if (estadia) procedenciaCruda.push(estadia.procedencia);
   return {
     total: estadia ? estadia.total : total,

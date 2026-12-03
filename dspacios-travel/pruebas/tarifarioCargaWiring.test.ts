@@ -92,7 +92,11 @@ describe("/dashboard/tarifario — usa orquestarCargaInterna(); NO usa cargarDat
     const idxCierre = src.indexOf("});", idxOrq);
     const bloque = src.slice(idxOrq, idxCierre);
     assert.match(bloque, /cargarFilasResumenPaginado/);
-    assert.match(bloque, /filtrarTarifarioVencidas/);
+    // #1 (identidad de vigencia): el camino de RESUMEN (filas agrupadas por
+    // combo, hasta 7 acomodaciones) depura COLUMNA por columna con
+    // `depurarPreciosResumen` — `filtrarTarifarioVencidas` espera una fila =
+    // una acomodación, no aplica aquí.
+    assert.match(bloque, /depurarPreciosResumen/);
     assert.match(bloque, /cargarProgramas:\s*\(\)\s*=>\s*getProgramasResumen\(sb, false\)/, "interno: activos aunque no publicados");
   });
 
@@ -102,8 +106,8 @@ describe("/dashboard/tarifario — usa orquestarCargaInterna(); NO usa cargarDat
     assert.doesNotMatch(bloqueJsx, /puedeReservar/);
   });
 
-  test("reutiliza filtrarTarifarioVencidas de lib/tarifario/vigencia (compartido, no reimplementado) — aplicado sobre las filas de RESUMEN (mismo grano hotel+categoría+régimen que antes)", () => {
-    assert.match(src, /import\s*\{\s*filtrarTarifarioVencidas,\s*esFilaHotelVerificable\s*\}\s*from\s*"@\/lib\/tarifario\/vigencia"/);
+  test("reutiliza depurarPreciosResumen de lib/tarifario/vigencia (compartido, no reimplementado) — aplicado COLUMNA por columna sobre las filas de RESUMEN (mismo grano hotel+categoría+régimen que antes)", () => {
+    assert.match(src, /import\s*\{\s*depurarPreciosResumen,\s*esFilaHotelVerificable\s*\}\s*from\s*"@\/lib\/tarifario\/vigencia"/);
   });
 
   test("un fallo del resumen (`!pag.ok`) aborta con mensaje público fijo — nunca dice 'aún no hay tarifas'", () => {
@@ -119,7 +123,7 @@ describe("/dashboard/tarifario — usa orquestarCargaInterna(); NO usa cargarDat
   // hotel verificables — ahí cierra igual que el público. Ver el comentario
   // largo en el propio page.tsx para la justificación completa.
   test("importa esFilaHotelVerificable de lib/tarifario/vigencia (misma condición que usa el camino público)", () => {
-    assert.match(src, /import\s*\{\s*filtrarTarifarioVencidas,\s*esFilaHotelVerificable\s*\}\s*from\s*"@\/lib\/tarifario\/vigencia"/);
+    assert.match(src, /import\s*\{\s*depurarPreciosResumen,\s*esFilaHotelVerificable\s*\}\s*from\s*"@\/lib\/tarifario\/vigencia"/);
   });
 
   test("falta de SUPABASE_SERVICE_ROLE_KEY CON filas de hotel verificables: falla TODA la carga (ok:false) — misma política que el camino público, NO es best-effort aquí", () => {
@@ -132,13 +136,13 @@ describe("/dashboard/tarifario — usa orquestarCargaInterna(); NO usa cargarDat
     assert.match(bloque, /registrarErrorTecnico\(\s*FLUJO, flujoId, "filtro_vigencia", "error_falta_service_role_con_filas_hotel_verificables"/);
   });
 
-  test("el chequeo de falta de service-role va ANTES del bloque best-effort (no después) — no puede ejecutarse `filtrarTarifarioVencidas` bajo la premisa falsa de tenerlo disponible", () => {
+  test("el chequeo de falta de service-role va ANTES del bloque best-effort (no después) — no puede ejecutarse `depurarPreciosResumen` bajo la premisa falsa de tenerlo disponible", () => {
     const idxChequeo = src.indexOf("!process.env.SUPABASE_SERVICE_ROLE_KEY && pag.filas.some(esFilaHotelVerificable)");
     const idxBestEffort = src.indexOf("if (process.env.SUPABASE_SERVICE_ROLE_KEY) {", idxChequeo);
     assert.ok(idxChequeo > -1 && idxBestEffort > idxChequeo, "el chequeo de falta de service-role debe preceder al bloque best-effort");
   });
 
-  test("un error TÉCNICO transitorio de filtrarTarifarioVencidas (con service-role presente) NO aborta la página — sigue devolviendo ok:true (divergencia deliberada, documentada)", () => {
+  test("un error TÉCNICO transitorio de depurarPreciosResumen (con service-role presente) NO aborta la página — sigue devolviendo ok:true (divergencia deliberada, documentada)", () => {
     const idxBestEffort = src.indexOf("if (process.env.SUPABASE_SERVICE_ROLE_KEY) {");
     const idxRetorno = src.indexOf("return { ok: true as const, filas: filasFiltradas };", idxBestEffort);
     assert.ok(idxRetorno > -1, "debe seguir retornando ok:true con filasFiltradas después del bloque de vigencia");
