@@ -50,11 +50,19 @@ export function ResumenB2BModal() {
 
   // "inicial" dispara la carga (al abrir, o al reintentar tras un error); el
   // spinner se muestra mientras `pending` esté activo y aún no haya resultado.
+  // La Server Action puede RECHAZAR la promesa (red, sesión caída, error no
+  // controlado) y no solo devolver `{ok:false}` — sin este try/catch esa
+  // excepción quedaría sin manejar dentro de la transición y el modal se
+  // quedaría cargando para siempre, sin ofrecer "Reintentar".
   useEffect(() => {
     if (!open || datos.estado !== "inicial") return;
     start(async () => {
-      const r = await obtenerResumenB2B();
-      setDatos(r.ok ? { estado: "listo", facturacion: r.facturacion, comision: r.comision } : { estado: "error", error: r.error });
+      try {
+        const r = await obtenerResumenB2B();
+        setDatos(r.ok ? { estado: "listo", facturacion: r.facturacion, comision: r.comision } : { estado: "error", error: r.error });
+      } catch {
+        setDatos({ estado: "error", error: "No se pudo cargar el resumen B2B. Intenta de nuevo." });
+      }
     });
   }, [open, datos.estado]);
 
@@ -106,7 +114,10 @@ function ResumenB2BContenido({ facturacion, comision }: Datos) {
   const [paginaFact, setPaginaFact] = useState(1);
   const [paginaCom, setPaginaCom] = useState(1);
 
-  const anios = useMemo(() => aniosDisponibles(facturacion), [facturacion]);
+  // Años de AMBOS rankings: un contrato sin aliado en la cabecera no entra a
+  // Facturación, pero su comisión PVP sí puede vivir solo en Comisión — su
+  // año debe poder elegirse igual, o ese filtro nunca lo deja ver.
+  const anios = useMemo(() => aniosDisponibles([...facturacion, ...comision]), [facturacion, comision]);
 
   // Cualquier cambio de filtro vuelve las dos pestañas a la página 1 — en el
   // mismo evento que lo cambia, nunca en un efecto aparte.

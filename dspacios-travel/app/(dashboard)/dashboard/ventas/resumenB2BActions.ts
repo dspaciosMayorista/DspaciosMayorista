@@ -48,12 +48,19 @@ export async function obtenerResumenB2B(): Promise<Resultado> {
 
   const tenant = await getTenant();
 
+  // Sin filtrar por `aliado_id` acá: un contrato asistido/legado puede no
+  // tener aliado en la cabecera (`ventas.aliado_id` nulo) y aun así tener una
+  // comisión PVP registrada a mano con su propio aliado en `aliados_b2b`
+  // (construirComisionB2B la atribuye a ESE aliado_id). Facturación y NETO
+  // siguen exigiendo `ventas.aliado_id` — ese filtro vive en las funciones
+  // puras, no aquí, para no descartar antes de tiempo lo que Comisión sí
+  // necesita. Mismo criterio que ya usa `/dashboard/ventas` (trae todas las
+  // ventas del tenant sin acotar a B2B).
   const { data: ventas, error: eVentas } = await ejecutarConsultaPaginada<VentaB2BRaw>((from, hasta) =>
     sb
       .from("ventas")
       .select("numero_contrato, aliado_id, moneda, precio_venta, estado, fecha_venta, comision_estado, comision_b2b")
       .eq("tenant", tenant)
-      .not("aliado_id", "is", null)
       .order("numero_contrato", { ascending: true })
       .range(from, hasta)
   );

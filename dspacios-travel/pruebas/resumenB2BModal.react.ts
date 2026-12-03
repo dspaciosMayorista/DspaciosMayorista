@@ -67,8 +67,9 @@ agregar(13, "Agencia Dolar", "agencia", "USD", "2026-03-15", 2_500.75); // únic
 
 const FACTURACION = construirFacturacionB2B(ventas, catalogo);
 const COMISION = construirComisionB2B(ventas, b2b, catalogo);
+const impidoExitoso = async () => ({ ok: true as const, facturacion: FACTURACION, comision: COMISION });
 
-__setImpls({ obtenerResumenB2B: async () => ({ ok: true, facturacion: FACTURACION, comision: COMISION }) });
+__setImpls({ obtenerResumenB2B: impidoExitoso });
 
 let root: ReturnType<typeof createRoot> | undefined;
 let container: HTMLDivElement;
@@ -129,6 +130,7 @@ afterEach(async () => {
   root = undefined;
   container?.remove();
   document.body.innerHTML = "";
+  __setImpls({ obtenerResumenB2B: impidoExitoso }); // ninguna prueba deja un stub de rechazo activo para la siguiente
 });
 after(() => dom.window.close());
 
@@ -243,5 +245,30 @@ describe("Resumen B2B — paginación", () => {
     const buscador = dialogo().querySelector<HTMLInputElement>('input[placeholder="Buscar aliado…"]')!;
     await escribir(buscador, "agencia");
     assert.match(dialogo().textContent ?? "", /Página 1 de 2/, "el filtro reinicia la paginación");
+  });
+});
+
+describe("Resumen B2B — manejo del rechazo de la petición", () => {
+  test("si la primera carga RECHAZA la promesa (no solo {ok:false}), aparece 'Reintentar'; el segundo intento muestra el ranking", async () => {
+    let llamadas = 0;
+    __setImpls({
+      obtenerResumenB2B: async () => {
+        llamadas++;
+        if (llamadas === 1) throw new Error("Fallo de red simulado");
+        return impidoExitoso();
+      },
+    });
+    await abrir();
+    const d = dialogo();
+    assert.equal(llamadas, 1);
+    assert.match(d.textContent ?? "", /No se pudo cargar el resumen B2B/i, "el rechazo se convierte en el estado de error del modal");
+    const reintentar = botonEn(d, "Reintentar");
+    assert.ok(reintentar, "debe ofrecer 'Reintentar' tras el rechazo, no quedarse cargando para siempre");
+    assert.equal(filas().length, 0, "sin tabla mientras está en estado de error");
+
+    await clic(reintentar);
+    assert.equal(llamadas, 2, "Reintentar vuelve a llamar la Server Action");
+    assert.doesNotMatch(dialogo().textContent ?? "", /No se pudo cargar el resumen B2B/i);
+    assert.deepEqual(nombresVisibles(), ["Agencia 01", "Agencia 02", "Agencia 03", "Agencia 04", "Agencia 05", "Agencia 06", "Agencia 07", "Agencia 08", "Agencia 09", "Agencia 10"], "el segundo intento sí muestra el ranking");
   });
 });

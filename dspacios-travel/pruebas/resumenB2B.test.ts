@@ -114,6 +114,49 @@ test("Comisión PVP: una fila sin aliado_id propio (dato legado) cae al aliado d
   assert.equal(a.comision, 50_000);
 });
 
+test("Comisión PVP: una venta SIN aliado en la cabecera (ventas.aliado_id null) aun así se atribuye si su fila trae un aliado_id propio válido — y queda fuera de Facturación", () => {
+  const cat = catalogo([{ id: 201, nombre: "Agencia Sol", tipo: "agencia" }]);
+  const ventaSinCabecera = venta({ numero_contrato: "00-0001", aliado_id: null, estado: "confirmado", precio_venta: 5_000_000, fecha_venta: "2024-07-15" });
+  const b2b = porContrato([filaB2B({ id: 10, numero_contrato: "00-0001", aliado_id: 201, base_comision: 1_200_000, base_explicita: true, pct_comision: 0.1 })]);
+
+  const comision = construirComisionB2B([ventaSinCabecera], b2b, cat);
+  assert.equal(comision.length, 1, "aparece UNA vez en Comisión");
+  assert.equal(comision[0].aliadoId, 201);
+  assert.equal(comision[0].aliadoNombre, "Agencia Sol");
+  assert.equal(comision[0].comision, 120_000);
+  assert.equal(comision[0].modalidad, "pvp");
+
+  const facturacion = construirFacturacionB2B([ventaSinCabecera], cat);
+  assert.deepEqual(facturacion, [], "sin aliado en la cabecera, Facturación no tiene a quién atribuirle el contrato");
+});
+
+test("Comisión NETO: una venta SIN aliado en la cabecera NO se atribuye (a diferencia de PVP, NETO necesita el aliado de la venta)", () => {
+  const cat = catalogo([{ id: 201, nombre: "Agencia Sol", tipo: "agencia" }]);
+  const ventaNetaSinCabecera = venta({ aliado_id: null, comision_estado: "descontada", comision_b2b: 90_000 });
+  const comision = construirComisionB2B([ventaNetaSinCabecera], new Map(), cat);
+  assert.deepEqual(comision, [], "NETO nunca se adivina sin ventas.aliado_id");
+});
+
+test("aniosDisponibles: el año de un contrato sin aliado en la cabecera existe solo en Comisión — la unión de los dos rankings lo conserva", () => {
+  const cat = catalogo([
+    { id: 201, nombre: "Agencia Sol", tipo: "agencia" },
+    { id: 101, nombre: "Beneficiario A", tipo: "agencia" },
+  ]);
+  const ventas = [
+    venta({ numero_contrato: "00-0001", aliado_id: null, fecha_venta: "2024-07-15" }), // sin cabecera, año exclusivo de Comisión
+    venta({ numero_contrato: "00-0002", aliado_id: 101, fecha_venta: "2026-01-10" }),
+  ];
+  const b2b = porContrato([
+    filaB2B({ id: 1, numero_contrato: "00-0001", aliado_id: 201, base_comision: 1_200_000, base_explicita: true, pct_comision: 0.1 }),
+    filaB2B({ id: 2, numero_contrato: "00-0002", aliado_id: 101, base_comision: 100_000, base_explicita: true, pct_comision: 0.1 }),
+  ]);
+  const facturacion = construirFacturacionB2B(ventas, cat);
+  const comision = construirComisionB2B(ventas, b2b, cat);
+  assert.deepEqual(aniosDisponibles(facturacion), [2026], "2024 no existe en Facturación (el contrato sin cabecera no entra ahí)");
+  assert.deepEqual(aniosDisponibles(comision), [2026, 2024], "2024 SÍ existe en Comisión");
+  assert.deepEqual(aniosDisponibles([...facturacion, ...comision]), [2026, 2024], "el filtro de año del modal debe usar la unión de los dos — 2024 no se puede perder");
+});
+
 test("Comisión PVP sin fila aliados_b2b todavía ('por definir'): no produce ninguna atribución, no se inventa", () => {
   const cat = catalogo([{ id: 1, nombre: "Viajes ACME", tipo: "agencia" }]);
   const atribuciones = construirComisionB2B([venta({})], new Map(), cat);

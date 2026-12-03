@@ -116,12 +116,17 @@ export type AtribucionComision = {
 };
 
 /**
- * Comisión B2B atribuida por beneficiario. NETO: una atribución por contrato
- * (aliado de la venta, `comision_b2b` tal cual). PVP: una atribución por
- * CADA fila `aliados_b2b` registrada, al `aliado_id` de esa fila (o al de la
- * venta si la fila no tiene el suyo — dato legado). Un contrato PVP sin
- * ninguna fila registrada todavía ("por definir") no produce ninguna
- * atribución — la comisión no se inventa.
+ * Comisión B2B atribuida por beneficiario. NETO: una atribución por contrato,
+ * atribuida al aliado de LA VENTA (`ventas.aliado_id`) — si la venta no
+ * tiene aliado en la cabecera no hay a quién atribuirla, nunca se adivina.
+ * PVP: una atribución por CADA fila `aliados_b2b` registrada, al
+ * `aliado_id` de esa fila (o al de la venta si la fila no tiene el suyo —
+ * dato legado); a diferencia de NETO, un contrato PVP SÍ puede atribuirse
+ * aunque `ventas.aliado_id` sea nulo, siempre que la fila de comisión traiga
+ * su propio `aliado_id` válido (contrato asistido/legado sin vínculo en
+ * `ventas`, pero la comisión se registró a mano eligiendo el aliado del
+ * catálogo). Un contrato PVP sin ninguna fila registrada todavía ("por
+ * definir") no produce ninguna atribución — la comisión no se inventa.
  */
 export function construirComisionB2B(
   ventas: VentaB2BRaw[],
@@ -130,10 +135,10 @@ export function construirComisionB2B(
 ): AtribucionComision[] {
   const out: AtribucionComision[] = [];
   for (const v of ventas) {
-    if (v.aliado_id == null) continue;
     if (esContratoAnuladoOCancelado(v.estado)) continue;
     const moneda = monedaDe(v.moneda);
     if (v.comision_estado === "descontada") {
+      if (v.aliado_id == null) continue;
       const aliado = catalogoAliados.get(v.aliado_id);
       if (!aliado) continue;
       out.push({
@@ -146,6 +151,7 @@ export function construirComisionB2B(
     const filas = aliadosB2BPorContrato.get(v.numero_contrato) ?? [];
     for (const f of filas) {
       const idAtribuido = f.aliado_id ?? v.aliado_id;
+      if (idAtribuido == null) continue;
       const aliado = catalogoAliados.get(idAtribuido);
       if (!aliado) continue;
       out.push({
