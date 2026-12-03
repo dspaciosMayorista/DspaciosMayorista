@@ -198,7 +198,8 @@ test("redondeo de la comisión ordinaria: a la unidad de moneda, mitad hacia arr
 
 test("Q-9a: bordes de .5 en COP y USD — la comisión se calcula en enteros, igual que SQL (manda SQL)", () => {
   // Vectores compartidos con SQL: base × pct cae EXACTAMENTE en .5 (sube) o justo debajo (baja).
-  const esperados: Record<string, bigint> = { B5a: c(125_001), B5b: c(117_524), B5c: c(201), B5d: c(125_000) };
+  // (351) B5c es USD: ya no sube a la unidad entera (201) — redondea al CENTAVO, y 200,50 es exacto.
+  const esperados: Record<string, bigint> = { B5a: c(125_001), B5b: c(117_524), B5c: c(200.5), B5d: c(125_000) };
   for (const [id, ordinaria] of Object.entries(esperados)) {
     const v = VECTORES_NETO_50.find((x) => x.id === id);
     assert.ok(v, id);

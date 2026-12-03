@@ -114,6 +114,7 @@ import type { ComponenteSnapshot } from "@/lib/cotizacion/snapshotCondiciones";
 import { abiertaConSalidaPasada, cotizacionVencida, hoyBogota, MENSAJE_COTIZACION_VENCIDA, MENSAJE_SALIDA_PASADA, resolverVigenciaCotizacion } from "@/lib/cotizacion/vigencia";
 import { fechaNegocio } from "@/lib/fechaNegocio";
 import { resolverAliadoReserva, planComisionReserva, registrarComisionReserva, type ModoCompra, type PlanComisionReserva } from "@/lib/reservar/comisionReserva";
+import { aplicaCandadoTerminosB2B, compararTerminosB2BIndividual, type TerminosB2BIndividual } from "@/lib/reservar/terminosB2BIndividual";
 import { asignarRefsPasajeros, AVISO_PERSONAS_PENDIENTES } from "@/lib/personas/cotizacion";
 import { MODO_OFERTA_63, MENSAJE_OFERTA_CAMBIO_63, huellaOferta63 } from "@/lib/reservar/ofertaDinamica63";
 import { camposCxP63, sumaEquivalentesOferta63 } from "@/lib/reservar/payloadFinanciero63";
@@ -267,7 +268,13 @@ export async function buscarReceptivos(input: unknown): Promise<{ ok: true; resu
 // lo muestre — nunca se asume éxito sin comprobar `{ error }`.
 export type ReservaResult =
   | { ok: true; numero: string; advertencias?: string[]; /** #75: identidad del contrato recién creado (la del INSERT). */ contratoUid?: string }
-  | { ok: false; error: string };
+  | {
+      ok: false; error: string;
+      /** B2B individual fuera de la oferta #63: la cotización es anterior al candado de términos (aliado, modalidad, moneda, PVP, BNC, porcentaje, comisión, total exigible) y no se puede verificar contra lo congelado — no hay nada congelado que mostrar aparte. */
+      terminosNoVerificables?: boolean;
+      /** El bloque completo RECIÉN recalculado (acompaña a `terminosNoVerificables`): la UI lo muestra y, si el operador acepta, lo reenvía tal cual en `confirmarTerminosB2B` de `convertirCotizacion`. El servidor lo vuelve a comparar contra lo que recalcule en ESE momento — no es un interruptor que quede prendido. */
+      terminosRecalculados?: TerminosB2BIndividual;
+    };
 
 // #120 · TRM de COSTOS de un contrato en USD de una reserva POR PERSONA (hotel a solicitud o tarifado). Las obligaciones con los proveedores de ese contrato están en dólares: la CxP conserva su moneda y su importe
 // en USD y lleva su equivalente en COP congelado a la TRM de costos — el mismo modelo del carrito y de los programas (migración 236) y la misma regla: la TRM la ingresa el personal interno (no se infiere de ninguna tasa de
@@ -294,7 +301,11 @@ async function trmCostoContratoUsd(p: {
 // (mismo archivo), que ya validó `cot.tenant` en el servidor antes de llamar
 // — el tenant llega aquí siempre ya autorizado, nunca desde el navegador.
 // `costo`: TRM de COSTOS (solo contratos en USD): la recibida de quien convierte, ya con su permiso resuelto en el servidor (nunca del navegador).
-async function reservarDesdeTarifarioInterno(input: ReservaInput, tenant: Tenant, solicitud?: { neta: NetaSolicitud; precioCongelado: number }, costo?: { trmRecibida: unknown; esInterno: boolean }): Promise<ReservaResult> {
+// B2B individual fuera de #63 en `costo.confirmarTerminosB2B`: el bloque COMPLETO de términos (aliado, modalidad,
+// moneda, PVP, BNC, porcentaje, comisión, total exigible) que la UI mostró y el operador aceptó para una
+// cotización sin términos congelados, anterior a ese candado — solo `convertirCotizacion` lo pasa. Se compara
+// contra lo recalculado AHORA, nunca se toma como un "sí" genérico.
+async function reservarDesdeTarifarioInterno(input: ReservaInput, tenant: Tenant, solicitud?: { neta: NetaSolicitud; precioCongelado: number }, costo?: { trmRecibida: unknown; esInterno: boolean; confirmarTerminosB2B?: TerminosB2BIndividual | null }): Promise<ReservaResult> {
   let sb = await createClient(); // identidad:n/a — lecturas y sesión previas al INSERT: el contrato aún no existe (tras el INSERT se reasigna con la identidad)
 
   // Fallas NO bloqueantes que SÍ se reportan (ver el comentario de
@@ -333,6 +344,11 @@ async function reservarDesdeTarifarioInterno(input: ReservaInput, tenant: Tenant
   // 234: una oferta en USD SIN TRM de publicación se contrata solo con la TRM provisional INGRESADA (sin respaldo en trm_referencia): sin ella
   // no se llama a la aceptación ni se reserva número. La base lo vuelve a exigir (aceptar_oferta_63).
   if (oferta63 && oferta63.moneda === "USD" && oferta63.trm == null && trmProv63.trm == null) return { ok: false, error: MENSAJE_TRM_PROVISIONAL_REQUERIDA_63 };
+
+  // B2B individual del tarifario FUERA de la oferta #63 (esa ya se protege arriba con su propia huella): los
+  // términos completos (aliado, modalidad, moneda, PVP, BNC, porcentaje, comisión y total exigible) se comparan
+  // más abajo, UNA VEZ resuelto el aliado y el plan de comisión — ver `lib/reservar/terminosB2BIndividual.ts`
+  // (puro, probado aparte).
 
   // 2c) Resolver y VALIDAR el origen completo del vuelo (bloqueo negociado,
   // empaquetado o salida dinámica) ANTES de crear nada — ni sillas, ni venta,
@@ -404,11 +420,22 @@ async function reservarDesdeTarifarioInterno(input: ReservaInput, tenant: Tenant
       ? await resolverAliadoReserva(lector63, input.tipoAsesor, input.aliadoId)
       : await resolverAliadoReserva(sb, input.tipoAsesor, input.aliadoId);
     if (!al.ok) return { ok: false, error: al.error };
-    const plan = planComisionReserva({ modoCompra: input.modoCompra, precioVenta, impuesto: impuestoTotal, pct: al.pct });
+    const plan = planComisionReserva({ modoCompra: input.modoCompra, precioVenta, impuesto: impuestoTotal, pct: al.pct, moneda: monedaReserva });
     if (!plan.ok) return { ok: false, error: plan.error };
     aliadoB2B = al.aliadoId;
     planB2B = plan.plan;
-    if (oferta63) planVivo63 = construirPlanB2b63({ aliadoId: al.aliadoId, tipoAsesor: input.tipoAsesor, plan: plan.plan });
+    if (oferta63) {
+      planVivo63 = construirPlanB2b63({ aliadoId: al.aliadoId, tipoAsesor: input.tipoAsesor, plan: plan.plan });
+    } else if (aplicaCandadoTerminosB2B({ tipoAsesor: input.tipoAsesor, enOferta63: false })) {
+      // Términos COMPLETOS en vivo, con el aliado/plan que se acaban de resolver — se comparan como UN SOLO
+      // BLOQUE contra lo congelado al cotizar (o lo aceptado expresamente, si la cotización es anterior al candado).
+      const vivos: TerminosB2BIndividual = {
+        aliadoId: al.aliadoId, modoCompra: plan.plan.modoCompra, moneda: monedaReserva,
+        pvp: precioVenta, impuesto: impuestoTotal, pct: al.pct, comision: plan.plan.comision, precioFinal: plan.plan.precioFinal,
+      };
+      const cmp = compararTerminosB2BIndividual({ guardados: input.terminosB2B, vivos, confirmados: costo?.confirmarTerminosB2B ?? null });
+      if (!cmp.ok) return { ok: false, error: cmp.error, ...(cmp.noVerificable ? { terminosNoVerificables: true, terminosRecalculados: cmp.vivos } : {}) };
+    }
   }
 
   // 2e) TRM de COSTOS de un contrato en USD (hotel a solicitud o tarifado: es el MISMO camino; ver `trmCostoContratoUsd`). Antes de numerar o escribir nada. En COP este bloque no se ejecuta.
@@ -1400,10 +1427,29 @@ async function crearCotizacionInterna(input: ReservaInput, opts?: { vigenciaHast
   // #63: la cotización de una oferta en COP con TRM guarda la HUELLA de lo mostrado (no el costo N). Al convertirla se
   // recalcula; si el precio, el vuelo, la TRM o el tarifario publicado cambiaron, se exige reconfirmar con una nueva.
   const huella63 = huellaDeOferta63(input, comp.data);
+  // B2B individual del tarifario fuera de la oferta #63 (esa se congela aparte, arriba, con su propia huella): se
+  // resuelve el aliado y el plan de comisión AHORA MISMO (antes esto solo se calculaba al convertir — el aliado no
+  // veía, desde la cotización, los mismos números con los que se convertiría) y se guarda el bloque COMPLETO de
+  // términos — aliado, modalidad, moneda, PVP, BNC, porcentaje, comisión y total exigible — para compararlo como
+  // UN SOLO BLOQUE contra el recalculado al convertir (`reservarDesdeTarifarioInterno`). Una cotización sin este
+  // campo (anterior a este candado) se trata como "no verificable" al convertir, nunca como "sin cambios".
+  let terminosB2B: TerminosB2BIndividual | null = null;
+  if (aplicaCandadoTerminosB2B({ tipoAsesor: input.tipoAsesor, enOferta63: !!comp.data.oferta63 })) {
+    const lectorAliado = process.env.SUPABASE_SERVICE_ROLE_KEY ? createAdminClient() : sb; // identidad:n/a — lectura de catálogo/parámetros; no escribe tablas de contrato
+    const al = await resolverAliadoReserva(lectorAliado, input.tipoAsesor, input.aliadoId);
+    if (!al.ok) return { ok: false, error: al.error };
+    const plan = planComisionReserva({ modoCompra: input.modoCompra, precioVenta, impuesto: impuestoTotal, pct: al.pct, moneda: monedaReserva });
+    if (!plan.ok) return { ok: false, error: plan.error };
+    terminosB2B = {
+      aliadoId: al.aliadoId, modoCompra: plan.plan.modoCompra, moneda: monedaReserva,
+      pvp: precioVenta, impuesto: impuestoTotal, pct: al.pct, comision: plan.plan.comision, precioFinal: plan.plan.precioFinal,
+    };
+  }
   const inputPersistido = {
     ...input,
     pasajeros: pasajerosConRef,
     ...(huella63 ? { oferta63: { huella: huella63, modo: MODO_OFERTA_63, trm: comp.data.oferta63?.trm ?? null } } : {}),
+    ...(terminosB2B ? { terminosB2B } : {}),
   } as ReservaInput;
 
   const pasajerosSnap: Record<string, unknown>[] = pasajerosConRef.map((p, i) => ({
@@ -1530,6 +1576,10 @@ async function crearCotizacionInterna(input: ReservaInput, opts?: { vigenciaHast
       // Elección de reparto CONGELADA (privada): modo, conteos e importes por tipo; el infante siempre $0.
       p_modo: solicitud.neta.reparto.modo, p_adultos: solicitud.neta.reparto.adultos, p_ninos: solicitud.neta.reparto.ninos, p_infantes: solicitud.neta.reparto.infantes,
       p_neta_adulto: solicitud.neta.reparto.netaAdulto, p_neta_nino: solicitud.neta.reparto.netaNino, p_neta_infante: 0,
+      // 350: el bloque de términos B2B (null si esta solicitud no es B2B) se escribe en `payload.terminosB2B`
+      // DENTRO de esta misma RPC — nunca con un update aparte, que reabriría la ventana «abierta pero sin
+      // términos» que este candado cierra.
+      p_terminos_b2b: terminosB2B as unknown as Json | null,
     });
     if (eNeta) return { ok: false, error: eNeta.message.replace(/^[A-Z_]+:\s*/, "") };
     // Composición privada de la valoración (no altera precio, neta ni venta). Mejor esfuerzo; un reintento idéntico no duplica.
@@ -1582,7 +1632,7 @@ async function crearCotizacionInterna(input: ReservaInput, opts?: { vigenciaHast
     if (input.tipoAsesor !== "interno") {
       const al63 = await resolverAliadoReserva(admin, input.tipoAsesor, input.aliadoId);
       if (!al63.ok) return { ok: false, error: al63.error };
-      const plan63 = planComisionReserva({ modoCompra: input.modoCompra, precioVenta, impuesto: impuestoTotal, pct: al63.pct });
+      const plan63 = planComisionReserva({ modoCompra: input.modoCompra, precioVenta, impuesto: impuestoTotal, pct: al63.pct, moneda: monedaReserva });
       if (!plan63.ok) return { ok: false, error: plan63.error };
       planB2b63 = construirPlanB2b63({ aliadoId: al63.aliadoId, tipoAsesor: input.tipoAsesor, plan: plan63.plan });
     }
@@ -1732,6 +1782,8 @@ export async function convertirCotizacion(
   monedaCobro?: string | null, trmCobro?: number | null,
   /** TRM de COSTOS (pesos por dólar) de un contrato en USD con proveedores en dólares: la ingresa el personal interno; en COP se ignora. */
   trmCosto?: unknown,
+  /** B2B individual del tarifario fuera de #63: el bloque COMPLETO de `terminosRecalculados` que una conversión previa (rechazada con `terminosNoVerificables: true`) mostró — aliado, modalidad, moneda, PVP, BNC, porcentaje, comisión y total exigible —, cuando la cotización es anterior al candado de términos (no trae `terminosB2B`). El servidor lo vuelve a comparar contra lo que recalcule AHORA — si algo cambió entre mostrar y aceptar, se rechaza otra vez con el bloque nuevo. Sin esto, esa cotización se detiene con `terminosNoVerificables: true` y el bloque vigente en `terminosRecalculados`. */
+  confirmarTerminosB2B?: TerminosB2BIndividual | null,
 ): Promise<ReservaResult> {
   const sb = await createClient(); // identidad:n/a — lecturas previas a crear el contrato; lo que se escribe después usa clientes con la identidad del INSERT
   const { data: cot, error } = await sb
@@ -1789,7 +1841,7 @@ export async function convertirCotizacion(
     if (!nc.ok) return { ok: false, error: nc.error };
     if (nc.neta) solicitudNeta = { neta: nc.neta, precioCongelado: nc.precioVenta };
   }
-  const res = await reservarDesdeTarifarioInterno({ ...payload, pasajeros: pax, asesorInterno: asesor, oferta63: payload.oferta63 ? { ...payload.oferta63, cotizacionId: id, trmProvisional: trmProvisional ?? null, monedaCobro: monedaCobro ?? null, trmCobro: trmCobro ?? null } : payload.oferta63 }, cot.tenant as Tenant, solicitudNeta, { trmRecibida: trmCosto, esInterno: ctx.ok && ctx.interno !== false });
+  const res = await reservarDesdeTarifarioInterno({ ...payload, pasajeros: pax, asesorInterno: asesor, oferta63: payload.oferta63 ? { ...payload.oferta63, cotizacionId: id, trmProvisional: trmProvisional ?? null, monedaCobro: monedaCobro ?? null, trmCobro: trmCobro ?? null } : payload.oferta63 }, cot.tenant as Tenant, solicitudNeta, { trmRecibida: trmCosto, esInterno: ctx.ok && ctx.interno !== false, confirmarTerminosB2B: confirmarTerminosB2B ?? null });
   if (!res.ok) return res;
 
   // #75: ligar la cotización al número exige la identidad del contrato que ESTE flujo acaba de crear.
@@ -2521,6 +2573,10 @@ export async function convertirCotizacionCarrito(
         aliadoId: null, plazo: "", pasajeros: it.__posiciones.map((pos) => opts.pasajeros[pos - 1]), servicios: [],
         // PVP fijo del infante (254): los tours cotizados para ESTE hotel (mismo `hotelRef` congelado) entran a la decisión igual que al cotizar.
         opcionalesInfante: tours.filter((t) => t.hotelRef != null && t.hotelRef === it.ref).map((t) => opcionalDeTourCarrito({ categoria: t.categoria, precio: Number(t.precio) || 0 })),
+        // BNC: esta conversión de carrito es B2B cuando `planB2BCot` viene resuelto del payload de la cotización
+        // (el mismo contexto que ya usa `compararLineasConCongeladas`) — `tipoAsesor` arriba se queda "interno" solo
+        // para el motor de precio.
+        exigirBncVerificada: planB2BCot != null,
       };
       const comp = await computarReserva(sb, reserva);
       if (!comp.ok) return { ok: false, error: `${it.hotelNombre}: ${comp.error}` };
@@ -4423,7 +4479,7 @@ async function reservarProgramaInterno(
     if (al.aliado.tipo !== input.tipoAsesor) {
       return _rechazarValidacionPrograma({ ok: false, error: `El aliado elegido es de tipo "${al.aliado.tipo}", no "${input.tipoAsesor}".` });
     }
-    const plan = planComisionReserva({ modoCompra: input.modoCompra, precioVenta, impuesto: impuestoVenta ?? 0, pct: al.aliado.pct });
+    const plan = planComisionReserva({ modoCompra: input.modoCompra, precioVenta, impuesto: impuestoVenta ?? 0, pct: al.aliado.pct, moneda: prog.moneda });
     if (!plan.ok) return _rechazarValidacionPrograma({ ok: false, error: plan.error });
     aliadoPrograma = al.aliado;
     planB2B = plan.plan;

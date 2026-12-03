@@ -658,16 +658,17 @@
    "tarifaNino": 0,
    "recobroAliado": 40,
    "reconoceRecobro": true,
-   "pct": 0.12
+   "pct": 0.12,
+   "moneda": "USD"
   },
   "esperado": {
-   "neto": 1956.5,
-   "descuento": 244,
+   "neto": 1956.44,
+   "descuento": 244.06,
    "costos": 1730.25,
    "descuentosFila": [
     0,
-    179.95,
-    24.05
+    180,
+    24.06
    ],
    "cumple": true,
    "bajoCosto": false,
@@ -745,7 +746,7 @@
  },
  {
   "id": "B5c",
-  "nota": "borde .5 USD con centavos: base 1.604 x 0,125 = 200,5 -> 201 (unidad entera); aereo 400,50 fuera de la base",
+  "nota": "(351) USD al centavo: base 1.604 x 0,125 = 200,50 EXACTO (ya no sube a 201, la unidad entera era la regla de antes de 351); aereo 400,50 fuera de la base",
   "entrada": {
    "servicios": [
     {
@@ -773,12 +774,12 @@
    "moneda": "USD"
   },
   "esperado": {
-   "neto": 1803.5,
-   "descuento": 201,
+   "neto": 1804,
+   "descuento": 200.5,
    "costos": 1680,
    "descuentosFila": [
     0,
-    201
+    200.5
    ],
    "cumple": true,
    "bajoCosto": false,

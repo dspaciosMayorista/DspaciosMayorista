@@ -535,7 +535,7 @@ async function crearContratoInterno(
         return _rechazarValidacion({ ok: false, error: "Solo puedes registrar en NETO tus propios contratos." });
       }
     }
-    const plan = await planNetoContratoManual(sb, { tipoVenta, aliadoId: input.aliadoId, precioVenta, impuesto: bnc });
+    const plan = await planNetoContratoManual(sb, { tipoVenta, aliadoId: input.aliadoId, precioVenta, impuesto: bnc, moneda: monedaContrato });
     if (!plan.ok) return _rechazarValidacion({ ok: false, error: plan.error });
     if (!comisionCoincide(input.comisionNetoEsperada, plan.plan.comision)) {
       return _rechazarValidacion({
@@ -577,7 +577,7 @@ async function crearContratoInterno(
   if (registraComisionPvp) {
     const al = await resolverAliadoReserva(sb, tipoVenta, input.aliadoId);
     if (!al.ok) return _rechazarValidacion({ ok: false, error: al.error });
-    const pl = planComisionReserva({ modoCompra: "comisionable", precioVenta, impuesto: bnc, pct: al.pct });
+    const pl = planComisionReserva({ modoCompra: "comisionable", precioVenta, impuesto: bnc, pct: al.pct, moneda: monedaContrato });
     if (!pl.ok) return _rechazarValidacion({ ok: false, error: pl.error });
     planPvp = pl.plan;
   }
@@ -1743,6 +1743,7 @@ export async function previsualizarNetoContrato(input: {
   aliadoId: number | null;
   precioVenta: number;
   impuesto: number;
+  moneda?: string | null;
 }): Promise<{ ok: true; plan: PlanNetoManual } | { ok: false; error: string }> {
   const ctx = await contextoCrearContrato("previsualizar_neto", generarFlujoId());
   if (!ctx.ok) return { ok: false, error: ctx.error };
@@ -1751,5 +1752,6 @@ export async function previsualizarNetoContrato(input: {
     aliadoId: input.aliadoId,
     precioVenta: Number(input.precioVenta) || 0,
     impuesto: Number(input.impuesto) || 0,
+    moneda: input.moneda,
   });
 }

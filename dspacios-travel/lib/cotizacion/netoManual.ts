@@ -28,6 +28,8 @@ export type EntradaVistaNeto = {
   reglaParticipacion: boolean;
   rol: string | null | undefined;
   autorizarMargen: boolean;
+  /** (351) USD al centavo, el resto al peso — ver `comisionOrdinaria`. */
+  moneda?: string | null;
 };
 
 export type VistaNeto = {
@@ -48,6 +50,7 @@ export function vistaNetoManual(e: EntradaVistaNeto): VistaNeto {
   const resultado = calcularNetoHija({
     servicios, precioVenta: e.total, recobro: e.recobro, ninos: e.ninos, tarifaNino: e.tarifaNino,
     recobroAliado: e.recobroAliado, reconoceRecobro: e.reconoce && e.recobroAliado > 0, pct: e.pct, reglaParticipacion: e.reglaParticipacion,
+    moneda: e.moneda,
   });
   const evaluacion = evaluarMargenNeto(resultado.neto, resultado.costos, resultado.soloTiquetes);
   const puedeFijar = puedeFijarNeto(e.rol);

@@ -11,6 +11,7 @@ import { habitacionesBernaloDeContrato } from "@/lib/reservar/alojamientoBernalo
 import { leerResumenContrato } from "@/lib/contrato/resumenPreciosContrato";
 import { condicionesTarifaParaRender } from "@/lib/calc/condicionesTarifa";
 import { desgloseNetoB2B } from "@/lib/finanzas/netoB2B";
+import { terminosNetoAjusteDeContrato } from "@/lib/contrato/netoContrato.server";
 import { cobroDeVenta } from "@/lib/finanzas/cobro";
 import { cargarAcuerdoMinimo } from "@/lib/contrato/acuerdoMinimo";
 
@@ -67,6 +68,7 @@ export default async function ContratoPublicoPage({
     { data: overridesCondiciones },
     habitacionesBernalo,
     resumenContrato,
+    terminosNetoAjuste,
   ] = await Promise.all([
     sb.from("contrato_pasajeros").select("*").eq("numero_contrato", numero).order("orden"),
     sb.from("contrato_hoteles").select("*").eq("numero_contrato", numero).order("orden"),
@@ -81,6 +83,9 @@ export default async function ContratoPublicoPage({
     habitacionesBernaloDeContrato(numero),
     // #94: resumen de precios por pasajero congelado al convertir (solo importes de cara al cliente). Sin fila = contrato histórico (presentación de siempre); un error de lectura se LANZA, no se disfraza de histórico.
     leerResumenContrato(sb, numero),
+    // (ronda dic-2026, 4ª vuelta): `venta` ya es la fila completa (service-role, por `share_token`) — se
+    // reutiliza como `ventaConocida` para no repetir la consulta a `ventas`.
+    terminosNetoAjusteDeContrato(numero, venta),
   ]);
 
   const totalPagado = (abonos ?? []).reduce(
@@ -118,6 +123,7 @@ export default async function ContratoPublicoPage({
             habitacionesBernalo={habitacionesBernalo}
             resumenPrecios={resumenContrato}
             netoTotalExigible={desgloseNetoB2B(venta)?.totalExigible ?? null}
+            terminosNetoAjuste={terminosNetoAjuste}
           />
         </div>
       </div>

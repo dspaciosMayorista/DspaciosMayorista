@@ -6,6 +6,7 @@
 // ─────────────────────────────────────────────────────────────────────────
 
 import { TRIBUTARIO } from "@/lib/constants";
+import { redondearDecimalExacto } from "@/lib/calc/redondeoDecimalExacto";
 
 /** Parámetros fiscales (con posibilidad de override desde la BD). */
 export type ParamsFiscales = {
@@ -73,7 +74,12 @@ export type ComisionB2B = {
 // Para que esa base 0 se LEA como 0, la fila nace con base_explicita = true
 // (migración 205); las filas antiguas (NULL) conservan la lectura legado.
 export function baseComisionableB2B(precioVenta: number, impuesto: number | null | undefined): number {
-  return Math.max(0, (Number(precioVenta) || 0) - (Number(impuesto) || 0));
+  // (ronda dic-2026) Aritmética DECIMAL desde los importes de entrada: la resta en doble precisión binaria
+  // puede quedar lejos del valor decimal exacto incluso con dos importes "limpios" a 2 decimales — ej.
+  // 1.000,00 − 997,95 da 2,0499999999999545 en JS, no 2,05 — y ese ruido se arrastra a la comisión calculada
+  // después (2,05 × 30 % = 0,615 exacto → 0,62; con el ruido sin limpiar, 0,61). Se limpia aquí, UNA sola vez,
+  // para que tanto la base que se muestra/guarda como la que alimenta la comisión sean la misma, exacta.
+  return redondearDecimalExacto(Math.max(0, (Number(precioVenta) || 0) - (Number(impuesto) || 0)), 2);
 }
 
 export function calcComisionB2B(i: ComisionB2BInput): ComisionB2B {

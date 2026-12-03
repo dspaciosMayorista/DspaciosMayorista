@@ -7,6 +7,7 @@ import assert from "node:assert/strict";
 import {
   ROLES_ASISTENCIA_B2B, autorizarActorAsistenciaB2B, leerAsistenciaB2BEntrada, evaluarAliadoAsistencia, resolverPctB2B, construirPlanB2B,
   leerPlanB2BDePayload, compararAliadoConCongelado, compararLineasConCongeladas, verificarCoberturaLineasB2B, planDeGrupoB2B, netoTotalExigibleParaDocumento,
+  terminosNetoAjusteDePlanB2B,
   MENSAJE_TERMINOS_CAMBIARON, MENSAJE_COTIZACION_B2B_INVALIDA, MENSAJE_SIN_PERMISO_B2B,
   type AliadoAsistencia, type LineaB2B, type PlanB2BCotizacion,
 } from "../lib/cotizacion/asistidaB2B.ts";
@@ -183,14 +184,15 @@ describe("plan congelado", () => {
     assert.equal(mayor.total_exigible, 500_000);
   });
 
-  test("USD con centavos: sumas a 2 decimales, comisión redondeada como la base (round(base × %))", () => {
+  test("USD con centavos: sumas a 2 decimales, comisión ORDINARIA redondeada AL CENTAVO (ronda dic-2026, regla 'actual' — antes era al dólar entero)", () => {
     const p = plan({ moneda: "USD", lineas: [{ clave: "item-0", pvp: 1234.56, impuesto: 100.1 }, { clave: "tour-0", pvp: 99.99, impuesto: 0 }], modo: "neta" });
     assert.equal(p.moneda, "USD");
+    assert.equal(p.regla_ordinaria, "actual");
     assert.equal(p.pvp, 1334.55);
     assert.equal(p.impuesto, 100.1);
     assert.equal(p.base, 1234.45);
-    assert.equal(p.comision, Math.round(1234.45 * 0.1));
-    assert.equal(p.total_exigible, 1334.55 - 123);
+    assert.equal(p.comision, 123.45, "1.234,45 × 10 % = 123,445 → al centavo, 123,45 (antes, al dólar entero, 123)");
+    assert.equal(Math.round(p.total_exigible * 100) / 100, 1211.1);
   });
 
   test("rechaza datos imposibles: sin líneas, claves repetidas, importes negativos o no finitos, total 0, porcentaje fuera de 0–100 %", () => {
@@ -256,6 +258,67 @@ describe("releer el plan guardado (la cotización viaja como JSON)", () => {
     }
     assert.equal(leerPlanB2BDePayload({ b2bAsistido: "texto" }).ok, false);
     assert.equal(leerPlanB2BDePayload({ b2bAsistido: [] }).ok, false);
+  });
+});
+
+// (ronda dic-2026) — distinción EXPLÍCITA entre la regla de redondeo histórica (siempre al peso/unidad entera)
+// y la nueva (USD al centavo). Un plan guardado ANTES de que `regla_ordinaria` existiera (ausente ⇒
+// "historica") debe releerse y convertirse CONSERVANDO exactamente su comisión/NETO ya sellados, nunca
+// recalculados con la regla nueva.
+describe("regla de redondeo histórica vs. actual al releer un plan USD", () => {
+  const planHistoricoUSD = {
+    version: 1, aliado_id: 7, aliado_nombre: "Viajes Aurora",
+    tipo_asesor: "agencia", modo_compra: "neta", moneda: "USD",
+    // SIN `regla_ordinaria`: simula una cotización sellada ANTES de que este campo existiera.
+    pvp: 152.49, impuesto: 0, base: 152.49, pct: 0.2, pct_origen: "aliado",
+    comision: 30, comision_estado: "descontada", total_exigible: 122.49,
+    lineas: [{ clave: "item-0", pvp: 152.49, impuesto: 0 }],
+    asistido_por: ACTOR,
+    congelado_en: "2026-01-01T00:00:00.000Z",
+  };
+
+  test("cotización USD anterior (PVP 152,49, comisión 30,00, NETO 122,49): se relee y convierte conservando esos importes, nunca recalculados al centavo", () => {
+    const r = leerPlanB2BDePayload({ b2bAsistido: planHistoricoUSD });
+    assert.ok(r.ok, r.ok ? "" : r.error);
+    assert.equal(r.plan!.comision, 30, "la comisión ya sellada NO se recalcula a 30,50");
+    assert.equal(Math.round(r.plan!.total_exigible * 100) / 100, 122.49, "el NETO ya sellado se conserva exacto");
+    assert.equal(r.plan!.regla_ordinaria, "historica", "ausente en el payload ⇒ se marca EXPLÍCITAMENTE como histórica al releerla, nunca se infiere 'actual'");
+  });
+
+  test("un plan USD NUEVO (regla_ordinaria: 'actual') sí se valida al centavo: 30,50 cuadra, 30,00 (la regla vieja) se rechaza como manipulado", () => {
+    const planNuevoUSD = { ...planHistoricoUSD, regla_ordinaria: "actual" as const, comision: 30.5, total_exigible: 121.99 };
+    const rOk = leerPlanB2BDePayload({ b2bAsistido: planNuevoUSD });
+    assert.ok(rOk.ok, rOk.ok ? "" : rOk.error);
+    assert.equal(rOk.plan!.comision, 30.5);
+    assert.equal(rOk.plan!.regla_ordinaria, "actual");
+
+    // El MISMO plan, pero con la comisión de la regla VIEJA (30,00) y marcado como "actual": no cuadra —
+    // un plan nuevo SIEMPRE se valida con la precisión nueva, nunca acepta un importe que no le corresponde.
+    const rMal = leerPlanB2BDePayload({ b2bAsistido: { ...planNuevoUSD, comision: 30, total_exigible: 122.49 } });
+    assert.deepEqual(rMal, { ok: false, error: MENSAJE_COTIZACION_B2B_INVALIDA });
+  });
+
+  test("construirPlanB2B SIEMPRE sella un plan nuevo con regla_ordinaria: 'actual' — nunca ambiguo", () => {
+    const p = plan({ moneda: "USD" });
+    assert.equal(p.regla_ordinaria, "actual");
+  });
+
+  // Las 4 páginas de cotización/contrato (cotización/[id], cot/[token], contrato/[numero], c/[token]) leen el
+  // efecto del ajuste de redondeo (#120) a través de `terminosNetoAjusteDePlanB2B`/`terminosNetoAjusteDeContrato`
+  // — esta prueba cubre la propagación de moneda y regla hasta ESE punto, el que de verdad llega al documento.
+  test("terminosNetoAjusteDePlanB2B propaga la moneda y la regla del PLAN CONGELADO (nunca la de hoy) al documento", () => {
+    const pActualUSD = plan({ moneda: "USD", modo: "neta" });
+    const tActual = terminosNetoAjusteDePlanB2B(pActualUSD);
+    assert.equal(tActual?.moneda, "USD");
+    assert.equal(tActual?.regla, "actual");
+
+    const pHistoricoUSD: PlanB2BCotizacion = { ...pActualUSD, regla_ordinaria: undefined as unknown as "actual" };
+    const tHistorico = terminosNetoAjusteDePlanB2B(pHistoricoUSD);
+    assert.equal(tHistorico?.moneda, "USD");
+    assert.equal(tHistorico?.regla, "historica", "ausente en el plan congelado ⇒ histórica, nunca 'actual' por defecto");
+
+    assert.equal(terminosNetoAjusteDePlanB2B(null), null);
+    assert.equal(terminosNetoAjusteDePlanB2B({ ...pActualUSD, modo_compra: "comisionable" }), null, "PVP con comisión no tiene ajuste NETO que trasladar");
   });
 });
 

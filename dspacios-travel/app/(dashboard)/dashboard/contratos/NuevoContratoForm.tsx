@@ -209,7 +209,7 @@ export function NuevoContratoForm({
     let vigente = true;
     const t = setTimeout(async () => {
       try {
-        const r = await previsualizarNetoContrato({ tipoVenta, aliadoId: Number(aliadoId), precioVenta: total, impuesto: bnc });
+        const r = await previsualizarNetoContrato({ tipoVenta, aliadoId: Number(aliadoId), precioVenta: total, impuesto: bnc, moneda: monedaEfectiva });
         if (vigente) setVistaNeto(r.ok ? { clave: claveNeto, plan: r.plan, error: "" } : { clave: claveNeto, plan: null, error: r.error });
       } catch (e) {
         if (vigente) setVistaNeto({ clave: claveNeto, plan: null, error: e instanceof Error ? e.message : "No se pudo calcular el total NETO." });
