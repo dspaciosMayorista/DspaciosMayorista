@@ -1,7 +1,9 @@
 import { createClient } from "@/lib/supabase/server";
 import { getTenant } from "@/lib/tenant.server";
 import { formatCOP } from "@/lib/utils";
+import { ROLES_GESTION_COMISION } from "@/lib/finanzas/comisionB2B";
 import { VentasTable, AnioSelect, type VentaRow } from "./VentasTable";
+import { ResumenB2BModal } from "./ResumenB2BModal";
 
 export const dynamic = "force-dynamic";
 
@@ -195,7 +197,10 @@ export default async function VentasPage({
 
       {/* Top asesores */}
       <div className="mt-4 rounded-2xl border border-gray-200 bg-white p-5">
-        <h2 className="mb-3 text-sm font-semibold text-gray-700">Top asesores · {anio}</h2>
+        <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+          <h2 className="text-sm font-semibold text-gray-700">Top asesores · {anio}</h2>
+          {(ROLES_GESTION_COMISION as readonly string[]).includes(perfil?.rol ?? "") && <ResumenB2BModal />}
+        </div>
         {topAsesores.length === 0 ? (
           <p className="py-6 text-center text-sm text-gray-400">Sin datos.</p>
         ) : (
