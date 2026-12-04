@@ -2759,6 +2759,9 @@ export type Database = {
           tarifario_generacion_publicada: number | null;
           tarifario_estado: string;
           tarifario_error: string | null;
+          // Migración 352: true solo cuando tarifario_estado='fallido' vino de una regeneración EN SEGUNDO PLANO (hotel/bloqueo/
+          // servicio/vuelo editado), nunca de un click manual de «Generar tarifario». Se apaga sola al volver a 'listo'.
+          tarifario_fallo_automatico: boolean;
           // Migración 256: qué se dejó de publicar por falta de vigencia (incluidos por salida, opcionales ocultos/parciales). null = nada omitido.
           tarifario_diagnostico: string | null;
           tarifario_actualizado_en: string | null;
@@ -2813,6 +2816,7 @@ export type Database = {
           tarifario_generacion_publicada?: number | null;
           tarifario_estado?: string;
           tarifario_error?: string | null;
+          tarifario_fallo_automatico?: boolean;
           tarifario_diagnostico?: string | null;
           tarifario_actualizado_en?: string | null;
           tarifario_snapshot_publicable?: boolean;
@@ -4749,7 +4753,22 @@ export type Database = {
         Returns: boolean;
       };
       marcar_generacion_fallida: {
-        Args: { p_paquete_id: number; p_generacion: number; p_revision_capturada: number; p_error: string };
+        // #352: `p_automatico` opcional (default false en la base) — true solo cuando el llamador es una regeneración EN SEGUNDO
+        // PLANO (ver `enSegundoPlano()` en paquetes/actions.ts); sube (con OR, nunca lo baja un fallo manual)
+        // armado_paquetes.tarifario_fallo_automatico, que alimenta el aviso persistente del listado. Nunca oculta nada por su
+        // cuenta — el ocultamiento preciso ya lo decide tarifario_evaluar_ocultar/tarifario_invalidar al momento del cambio.
+        Args: { p_paquete_id: number; p_generacion: number; p_revision_capturada: number; p_error: string; p_automatico?: boolean };
+        Returns: undefined;
+      };
+      // #352: cubre el fallo DEFINITIVO de iniciar_generacion_tarifario MISMO, que no llega a producir ningún token de
+      // generación/revisión de un intento EXITOSO que marcar_generacion_fallida pueda exigir. Solo la llama
+      // generarTarifario cuando opciones.segundoPlano es true Y el fallo no es transitorio (timeout/bloqueo temporal/
+      // deadlock). p_generacion_observada/p_revision_observada vienen de lo que iniciar_generacion_tarifario observó
+      // DENTRO de su propia operación SQL (nunca una lectura aparte) — el UPDATE solo actúa si la generación Y la
+      // revisión VIGENTES siguen siendo exactamente esas, así nunca pisa una generación posterior (en curso, ya
+      // publicada, o simplemente invalidada por un cambio de fuente distinto que dejó el paquete en 'pendiente').
+      marcar_fallo_inicio_automatico: {
+        Args: { p_paquete_id: number; p_error: string; p_generacion_observada: number; p_revision_observada: number };
         Returns: undefined;
       };
       // Migración 164. RPC de dinero de los pagos previos de una cotización.

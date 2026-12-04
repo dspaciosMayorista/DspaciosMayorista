@@ -42,7 +42,8 @@ describe("publicación por lotes — cableado en «Generar tarifario»", () => {
   test("un descarte (generación vieja, fuente cambiada, cálculo distinto) se mide como descartado; un rechazo de integridad o un error de la base es un fallo técnico, nunca «obsoleta»", () => {
     assert.match(cuerpo, /rp\.estado === "descartada" \|\| rp\.estado === "conflicto"\) \{\s*\n\s*medir\("descartado"\);/);
     assert.match(cuerpo, /rp\.estado === "rechazada"\) \{\s*\n\s*return await fallarTecnico\(/);
-    assert.match(cuerpo, /\} catch \(e\) \{\s*\n\s*return await fallarTecnico\(e instanceof Error \? e\.message : String\(e\)\);/);
+    // #352: fallarTecnico() recibe el error COMPLETO (`e`, sin extraer .message) para poder clasificarlo por SQLSTATE real.
+    assert.match(cuerpo, /\} catch \(e\) \{\s*\n\s*return await fallarTecnico\(e\);/);
   });
 
   test("las filas exactas llevan neto_hotel del MOTOR; «desde» (porción) y la fila de infante sintética no (no verificables)", () => {

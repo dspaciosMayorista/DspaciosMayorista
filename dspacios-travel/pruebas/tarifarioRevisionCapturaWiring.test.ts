@@ -159,22 +159,32 @@ describe("generarTarifario — mensajes técnicos NUNCA se persisten crudos en t
     assert.doesNotMatch(cuerpo, /const MENSAJE_ERROR_TECNICO_TARIFARIO =/);
   });
 
-  test("fallarTecnico() usa el mensaje de módulo tanto para persistir como para devolver — nunca el .message crudo", () => {
-    const idxFallarTecnico = cuerpo.indexOf("const fallarTecnico = async (detalleCrudo: string)");
-    assert.notEqual(idxFallarTecnico, -1, "no se encontró fallarTecnico()");
+  test("fallarTecnico() usa el mensaje de módulo tanto para persistir como para devolver — nunca el detalle crudo", () => {
+    const idxFallarTecnico = cuerpo.indexOf("const fallarTecnico = async (error: unknown, contexto?: string)");
+    assert.notEqual(idxFallarTecnico, -1, "no se encontró fallarTecnico() — ¿sigue recibiendo solo un string en vez del error completo?");
     const cuerpoFallarTecnico = cuerpo.slice(idxFallarTecnico, cuerpo.indexOf("};", idxFallarTecnico) + 2);
     assert.match(cuerpoFallarTecnico, /console\.error\(/, "el detalle crudo debe registrarse server-side");
-    assert.match(cuerpoFallarTecnico, /marcarFallo\(MENSAJE_ERROR_TECNICO_TARIFARIO\)/, "debe persistir el mensaje FIJO, nunca el detalle crudo");
+    assert.match(cuerpoFallarTecnico, /marcarFallo\(MENSAJE_ERROR_TECNICO_TARIFARIO,/, "debe persistir el mensaje FIJO, nunca el detalle crudo");
     assert.match(cuerpoFallarTecnico, /return \{ ok: false, error: MENSAJE_ERROR_TECNICO_TARIFARIO \}/, "debe devolver el mensaje FIJO, nunca el detalle crudo");
-    assert.doesNotMatch(cuerpoFallarTecnico, /marcarFallo\(detalleCrudo\)/, "fallarTecnico NUNCA debe pasar el detalle crudo a marcarFallo");
+    assert.doesNotMatch(cuerpoFallarTecnico, /marcarFallo\(detalleCrudo/, "fallarTecnico NUNCA debe pasar el detalle crudo a marcarFallo");
   });
 
-  test("los .message crudos de errores de Supabase/Postgres (ePq, eTarifasBernalo, ePublicar, y los 5 de la lectura/cálculo autoritativo) pasan por fallarTecnico(), nunca por fallar() directo", () => {
+  test("#352: fallarTecnico() recibe el error COMPLETO (unknown) — nunca solo .message — para poder clasificarlo por SQLSTATE real, y calcula esTransitorio ANTES de marcarFallo", () => {
+    const idxFallarTecnico = cuerpo.indexOf("const fallarTecnico = async (error: unknown, contexto?: string)");
+    assert.notEqual(idxFallarTecnico, -1);
+    const cuerpoFallarTecnico = cuerpo.slice(idxFallarTecnico, cuerpo.indexOf("};", idxFallarTecnico) + 2);
+    assert.match(cuerpoFallarTecnico, /const esTransitorio = esTimeoutPostgres\(error\);/, "debe clasificar con esTimeoutPostgres(error) — el error COMPLETO, no un string ya extraído");
+    assert.match(cuerpoFallarTecnico, /debeMarcarAutomatico\(\s*\{\s*segundoPlano:\s*!!opciones\.segundoPlano,\s*esTransitorio\s*\}\s*\)/, "el candado automático de esta fase debe usar la función PURA debeMarcarAutomatico, con la MISMA esTransitorio recién calculada");
+  });
+
+  test("ningún .message crudo de los errores de Supabase/Postgres (ePq, eTarifasBernalo, ePublicar, y los 4 de la lectura autoritativa) se pasa a fallar() ni a fallarTecnico() — el error COMPLETO va a fallarTecnico(), nunca solo su .message (perdería el SQLSTATE)", () => {
     for (const variable of ["ePq", "eTarifasBernalo", "ePublicar", "eVuelosSel", "eEmpaquetadosSel", "eHotelesSel", "eServiciosSel"]) {
       const patronCrudo = new RegExp(`return await fallar\\(${variable}\\.message\\)`);
       assert.doesNotMatch(cuerpo, patronCrudo, `${variable}.message no debe pasarse a fallar() directo — debe ir por fallarTecnico()`);
-      const patronTecnico = new RegExp(`return await fallarTecnico\\(${variable}\\.message\\)`);
-      assert.match(cuerpo, patronTecnico, `${variable}.message debe pasarse a fallarTecnico()`);
+      const patronMensajeAFallarTecnico = new RegExp(`return await fallarTecnico\\(${variable}\\.message\\)`);
+      assert.doesNotMatch(cuerpo, patronMensajeAFallarTecnico, `${variable}.message NUNCA debe pasarse a fallarTecnico() — perdería el .code; debe pasarse el error completo`);
+      const patronCompleto = new RegExp(`return await fallarTecnico\\(${variable}\\)`);
+      assert.match(cuerpo, patronCompleto, `${variable} (el error COMPLETO, sin .message) debe pasarse a fallarTecnico()`);
     }
   });
 
@@ -187,5 +197,59 @@ describe("generarTarifario — mensajes técnicos NUNCA se persisten crudos en t
     assert.doesNotMatch(bloqueFalloInicio, /marcarFallo\(/, "no puede llamarse marcarFallo() antes de que exista generacion/revisionCapturada");
     assert.match(bloqueFalloInicio, /return \{ ok: false, error: MENSAJE_ERROR_TECNICO_TARIFARIO \};/, "debe devolver el mensaje fijo de módulo");
     assert.match(bloqueFalloInicio, /console\.error\(/, "el detalle de eGen debe registrarse server-side");
+  });
+});
+
+describe("#352 — clasificación transitorio/definitivo de un error FORZADO en una lectura POSTERIOR al token (fase autoritativa)", () => {
+  // No es viable invocar generarTarifario() de verdad en este entorno de pruebas (mismo motivo documentado en
+  // regenerarTarifariosDeHotel.test.ts: next/cache no resuelve bajo node --test). Se fuerza el error construyendo
+  // exactamente la forma que Supabase-js entrega (PostgrestError: {code, message}) y corriéndolo por la MISMA cadena
+  // de clasificación que usa fallarTecnico() de verdad (esTimeoutPostgres → debeMarcarAutomatico) — no una simulación
+  // aparte. El cableado de que fallarTecnico() llama exactamente esa cadena ya quedó probado arriba por inspección de
+  // fuente; esto prueba el RESULTADO de esa cadena para los casos concretos que pide el requisito.
+  test("timeout FORZADO (57014) en una lectura posterior al token: transitorio → NUNCA activa un aviso nuevo, aunque sea automático", async () => {
+    const { esTimeoutPostgres } = await import("../lib/tarifario/cronometroGeneracion.ts");
+    const { debeMarcarAutomatico } = await import("../lib/tarifario/regeneracionHotel.ts");
+    const timeoutForzado = { code: "57014", message: "canceling statement due to statement timeout" };
+    const esTransitorio = esTimeoutPostgres(timeoutForzado);
+    assert.equal(esTransitorio, true, "57014 debe clasificar como transitorio");
+    assert.equal(debeMarcarAutomatico({ segundoPlano: true, esTransitorio }), false, "un timeout en la fase autoritativa NUNCA debe activar el aviso, ni siendo automático");
+  });
+
+  test("bloqueo temporal FORZADO (55P03) y deadlock FORZADO (40P01) en una lectura posterior al token: ambos transitorios → NUNCA activan un aviso nuevo", async () => {
+    const { esTimeoutPostgres } = await import("../lib/tarifario/cronometroGeneracion.ts");
+    const { debeMarcarAutomatico } = await import("../lib/tarifario/regeneracionHotel.ts");
+    for (const forzado of [{ code: "55P03", message: "could not obtain lock on row" }, { code: "40P01", message: "deadlock detected" }]) {
+      const esTransitorio = esTimeoutPostgres(forzado);
+      assert.equal(esTransitorio, true, `${forzado.code} debe clasificar como transitorio`);
+      assert.equal(debeMarcarAutomatico({ segundoPlano: true, esTransitorio }), false, `${forzado.code} en la fase autoritativa NUNCA debe activar el aviso`);
+    }
+  });
+
+  test("fallo DEFINITIVO forzado (otro SQLSTATE, p. ej. 23503 FK o 42501 permiso) en una lectura posterior al token: SÍ activa el aviso cuando es en segundo plano", async () => {
+    const { esTimeoutPostgres } = await import("../lib/tarifario/cronometroGeneracion.ts");
+    const { debeMarcarAutomatico } = await import("../lib/tarifario/regeneracionHotel.ts");
+    for (const forzado of [{ code: "23503", message: "violates foreign key constraint" }, { code: "42501", message: "permission denied for table armado_paquetes" }]) {
+      const esTransitorio = esTimeoutPostgres(forzado);
+      assert.equal(esTransitorio, false, `${forzado.code} NO debe clasificar como transitorio`);
+      assert.equal(debeMarcarAutomatico({ segundoPlano: true, esTransitorio }), true, `${forzado.code} en segundo plano SÍ debe activar el aviso — es un fallo DEFINITIVO del intento vigente`);
+    }
+  });
+
+  test("el mismo fallo DEFINITIVO, pero del camino MANUAL (segundoPlano=false): nunca activa el aviso", async () => {
+    const { esTimeoutPostgres } = await import("../lib/tarifario/cronometroGeneracion.ts");
+    const { debeMarcarAutomatico } = await import("../lib/tarifario/regeneracionHotel.ts");
+    const definitivo = { code: "23503", message: "violates foreign key constraint" };
+    assert.equal(debeMarcarAutomatico({ segundoPlano: false, esTransitorio: esTimeoutPostgres(definitivo) }), false);
+  });
+
+  test("el comportamiento OPERATIVO del intento no depende de esta clasificación: fallarTecnico() siempre marca 'fallido' y devuelve el mismo mensaje fijo, sea transitorio o definitivo", () => {
+    const cuerpo = cuerpoFuncion(paqueteActions, "export async function generarTarifario(paqueteId: number, opciones: OpcionesGenerar = {}): Promise<Result> {");
+    const idxFallarTecnico = cuerpo.indexOf("const fallarTecnico = async (error: unknown, contexto?: string)");
+    const cuerpoFallarTecnico = cuerpo.slice(idxFallarTecnico, cuerpo.indexOf("};", idxFallarTecnico) + 2);
+    // marcarFallo() se llama SIEMPRE (una sola vez, sin ramas condicionadas por esTransitorio) — lo único que varía con
+    // esTransitorio es el segundo argumento (automatico), nunca si se llama o qué mensaje/estado persiste.
+    assert.equal([...cuerpoFallarTecnico.matchAll(/marcarFallo\(/g)].length, 1, "marcarFallo debe llamarse exactamente una vez, sin bifurcar por esTransitorio");
+    assert.doesNotMatch(cuerpoFallarTecnico, /if\s*\(\s*esTransitorio\s*\)[\s\S]*return/, "no debe existir un 'return' condicionado por esTransitorio — el comportamiento operativo (marcar fallido, devolver el mensaje fijo) es el MISMO en los dos casos");
   });
 });

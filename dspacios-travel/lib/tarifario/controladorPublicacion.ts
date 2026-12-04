@@ -34,6 +34,9 @@ export type EstadoPublicacionServidor = {
 export type ArgsManifiesto = {
   paqueteId: number; generacion: number; revision: number; moneda: "COP" | "USD";
   lotes: EntradaManifiesto[]; composicion: readonly unknown[]; regla: number; modo: string | null; trm: number | null; diagnostico: string | null;
+  /** #352: true si este cálculo lo disparó una regeneración EN SEGUNDO PLANO (hotel/bloqueo/servicio/vuelo/salida editados), nunca un click manual de «Generar tarifario». Solo se fija al
+   * CREAR el manifiesto (tarifario_manifiesto_crear) — una reanudación (manifiesto ya existente) nunca lo cambia. Alimenta `tarifario_fallo_automatico` si la cola (§6) termina fallando. */
+  automatico: boolean;
 };
 
 export interface PuertoPublicacion {
@@ -50,6 +53,8 @@ export type EntradaPublicacion = {
   paqueteId: number; generacion: number; revision: number; moneda: "COP" | "USD";
   filas: readonly unknown[];
   composicion?: readonly unknown[]; regla?: number; modo?: string | null; trm?: number | null; diagnostico?: string | null;
+  /** #352: ver `ArgsManifiesto.automatico`. Default false (manual) — solo las regeneraciones en segundo plano lo pasan en true. */
+  automatico?: boolean;
   tamLote?: number; reloj?: () => number;
   /** Instante (según `reloj`) en que EMPEZÓ la acción: la ventana se cuenta desde ahí, no desde esta llamada (antes ya se leyeron y calcularon las fuentes). */
   inicioMs?: number; ventanaMs?: number; holguraMs?: number;
@@ -83,6 +88,7 @@ export async function publicarPorLotes(puerto: PuertoPublicacion, e: EntradaPubl
   const m = await puerto.manifiesto({
     paqueteId: e.paqueteId, generacion: e.generacion, revision: e.revision, moneda: e.moneda, lotes: manifiestoDe(lotes),
     composicion: e.composicion ?? [], regla: e.regla ?? 1, modo: e.modo ?? null, trm: e.trm ?? null, diagnostico: e.diagnostico ?? null,
+    automatico: e.automatico ?? false,
   });
   if (m === "conflicto") return { estado: "conflicto" };
   const dm = descarte(m);

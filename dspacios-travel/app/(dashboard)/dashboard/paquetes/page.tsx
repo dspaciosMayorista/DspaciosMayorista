@@ -5,8 +5,8 @@ import { PaquetesListado, type PaqueteItem } from "./PaquetesListado";
 import { resolverTabInicial } from "./tipo-paquetes";
 import { cargarFilasResumenPaginado } from "@/lib/tarifario/resumen";
 import { desdeListadoPorPaquete } from "@/lib/tarifario/desdeDoble";
-import { Info } from "lucide-react";
-import { paquetesConTarifarioAnteriorAInfante } from "./actions";
+import { Info, AlertTriangle } from "lucide-react";
+import { paquetesConTarifarioAnteriorAInfante, paquetesConRegeneracionAutomaticaFallida } from "./actions";
 import { ListadoTotales, type FilaTotal } from "./total/ListadoTotales";
 
 export const dynamic = "force-dynamic";
@@ -105,6 +105,11 @@ export default async function PaquetesPage({
   // Es un aviso: si la consulta falla no se muestra nada (la reserva con infantes ya pide regenerar por su cuenta).
   const pendientesInfante = await paquetesConTarifarioAnteriorAInfante();
 
+  // #352: regeneración EN SEGUNDO PLANO (hotel/bloqueo/servicio/vuelo/salida editados) que falló de forma DEFINITIVA — nunca una
+  // tarea en curso, un vencimiento normal de vigencia o un fallo manual (ver la cabecera de la función). Igual criterio que el
+  // aviso de infante: si la consulta falla, no se muestra nada (nunca se afirma "no hay fallos" sin poder comprobarlo).
+  const regeneracionFallida = await paquetesConRegeneracionAutomaticaFallida();
+
   // Todo el cómputo por-item vive aquí (server, una sola vez); el listado
   // cliente solo filtra/ordena localmente (ver tipo-paquetes.ts) — no repite
   // consultas a Supabase al cambiar de pestaña.
@@ -144,6 +149,30 @@ export default async function PaquetesPage({
           </Link>
         </div>
       </div>
+
+      {regeneracionFallida.ok && regeneracionFallida.paquetes.length > 0 && (
+        <div role="alert" className="mb-4 flex items-start gap-2 rounded-xl border border-red-200 bg-red-50 p-3 text-sm text-red-800">
+          <AlertTriangle size={16} className="mt-0.5 shrink-0" aria-hidden="true" />
+          <div>
+            <p>
+              <b>Regeneración automática fallida</b> en {regeneracionFallida.paquetes.length}{" "}
+              {regeneracionFallida.paquetes.length === 1 ? "paquete" : "paquetes"}. Revisa el motivo y vuelve a pulsar{" "}
+              <b>Generar tarifario</b>. Las tarifas afectadas se retiran y las que siguen vigentes permanecen disponibles.
+            </p>
+            <ul className="mt-1 space-y-0.5 text-xs">
+              {regeneracionFallida.paquetes.map((p) => (
+                <li key={p.id}>
+                  <Link href={`/dashboard/paquetes/${p.id}`} className="underline">
+                    #{p.id} · {p.nombre}
+                  </Link>
+                  {" — "}
+                  {p.motivo}
+                </li>
+              ))}
+            </ul>
+          </div>
+        </div>
+      )}
 
       {pendientesInfante.ok && pendientesInfante.paquetes.length > 0 && (
         <div role="status" className="mb-4 flex items-start gap-2 rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm text-amber-800">

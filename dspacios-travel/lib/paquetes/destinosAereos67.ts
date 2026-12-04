@@ -217,8 +217,17 @@ export function motivoRechazoFuente(efectivos: number[], info: InfoFuente | null
 
 const SELECT_FUENTE = "id, destino_id, ruta, record";
 
-type ErrorTecnico = { ok: false; tecnico: true; error: string };
-const errorTecnico = (): ErrorTecnico => ({ ok: false, tecnico: true, error: MENSAJES.tecnico });
+// #352: `error` sigue siendo SIEMPRE el mensaje público fijo (MENSAJES.tecnico) — nunca cambia. `code` es el SQLSTATE
+// crudo de la lectura que falló (57014/55P03/40P01/…), SOLO para que `fallarTecnico()` (paquetes/actions.ts) clasifique
+// transitorio vs. definitivo; nunca se muestra ni se compara contra nada más.
+type ErrorTecnico = { ok: false; tecnico: true; error: string; code?: string };
+function sqlstateDe(causa: unknown): string | undefined {
+  if (typeof causa === "object" && causa !== null && "code" in causa && typeof (causa as { code?: unknown }).code === "string") {
+    return (causa as { code: string }).code;
+  }
+  return undefined;
+}
+const errorTecnico = (causa?: unknown): ErrorTecnico => ({ ok: false, tecnico: true, error: MENSAJES.tecnico, code: sqlstateDe(causa) });
 
 type PaqueteDestinos = { id: number; destino_id: number | null; destinos_aereos_alternativos: boolean | null };
 
@@ -239,7 +248,7 @@ export async function resolverEfectivosPorPaquetes(
     .from("armado_paquetes")
     .select("id, destino_id, destinos_aereos_alternativos")
     .in("id", ids);
-  if (ePq) return errorTecnico();
+  if (ePq) return errorTecnico(ePq);
   const paquetes = new Map<number, PaqueteDestinos>(((pqs ?? []) as PaqueteDestinos[]).map((p) => [p.id, p]));
 
   const encendidos = [...paquetes.values()].filter((p) => p.destinos_aereos_alternativos === true && p.destino_id != null);
@@ -250,7 +259,7 @@ export async function resolverEfectivosPorPaquetes(
       .from("armado_paquete_destinos_aereos")
       .select("paquete_id, destino_id")
       .in("paquete_id", encendidos.map((p) => p.id));
-    if (eAlt) return errorTecnico();
+    if (eAlt) return errorTecnico(eAlt);
     for (const a of (alts ?? []) as { paquete_id: number; destino_id: number }[]) {
       altsPor.set(a.paquete_id, [...(altsPor.get(a.paquete_id) ?? []), a.destino_id]);
     }
@@ -260,7 +269,7 @@ export async function resolverEfectivosPorPaquetes(
       .from("destinos")
       .select("id, nombre, codigo_iata, pais, activo")
       .in("id", [...idsDestino]);
-    if (eDest) return errorTecnico();
+    if (eDest) return errorTecnico(eDest);
     catalogo = new Map(((dests ?? []) as DestinoCatalogo[]).map((d) => [d.id, d]));
   }
 
@@ -295,7 +304,7 @@ export async function leerInfoFuentes(
     bloqueos.length ? sb.from("bloqueos_vuelo").select(SELECT_FUENTE).in("id", bloqueos) : Promise.resolve({ data: [], error: null }),
     empaquetados.length ? sb.from("empaquetados").select(SELECT_FUENTE).in("id", empaquetados) : Promise.resolve({ data: [], error: null }),
   ]);
-  if (rb.error || re.error) return errorTecnico();
+  if (rb.error || re.error) return errorTecnico(rb.error ?? re.error);
   const info = new Map<string, InfoFuente>();
   for (const f of (rb.data ?? []) as InfoFuente[]) info.set(claveFuente({ tipo: "bloqueo", id: f.id }), f);
   for (const f of (re.data ?? []) as InfoFuente[]) info.set(claveFuente({ tipo: "empaquetado", id: f.id }), f);
@@ -505,7 +514,7 @@ export async function vinculosIncompatibles(
     // #63: las salidas de Dinámico vinculadas a un vuelo de Empaquetados cuentan igual que un vínculo de Sistema.
     sb.from("salidas_dinamicas").select("empaquetado_id, empaquetados(id, record, ruta, destino_id)").eq("paquete_id", paqueteId).not("empaquetado_id", "is", null),
   ]);
-  if (rv.error || re.error || rs.error) return errorTecnico();
+  if (rv.error || re.error || rs.error) return errorTecnico(rv.error ?? re.error ?? rs.error);
   const afectados: VinculoAfectado[] = [];
   for (const v of (rv.data ?? []) as unknown as { bloqueo_id: number; bloqueos_vuelo: EnlaceConFuente | null }[]) {
     const f = v.bloqueos_vuelo;
@@ -535,7 +544,7 @@ export async function leerCatalogoDestinos(
   const unicos = [...new Set(ids)];
   if (!unicos.length) return { ok: true, catalogo: new Map() };
   const { data, error } = await sb.from("destinos").select("id, nombre, codigo_iata, pais, activo").in("id", unicos);
-  if (error) return errorTecnico();
+  if (error) return errorTecnico(error);
   return { ok: true, catalogo: new Map(((data ?? []) as DestinoCatalogo[]).map((d) => [d.id, d])) };
 }
 

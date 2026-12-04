@@ -72,7 +72,7 @@ import { construirSetParesPublicados, todosLosParesConfiguradosPublicados, prime
 
 import type { ResultadoLote } from "@/lib/paquetes/seleccionMasiva";
 import { aplicaPvpInfanteFijo, pvpInfanteFijoValido } from "@/lib/paquetes/pvpInfanteFijo";
-import { clasificarRegeneracion, ejecutarAcotado, CONCURRENCIA_REGENERACION, type ResultadoRegeneracionHotel } from "@/lib/tarifario/regeneracionHotel";
+import { clasificarRegeneracion, debeMarcarAutomatico, debeMarcarFalloInicioAutomatico, ejecutarAcotado, parseAntesIniciarGeneracion, CONCURRENCIA_REGENERACION, type ResultadoRegeneracionHotel } from "@/lib/tarifario/regeneracionHotel";
 import { incluidoPorUnidades, netoTotalPersona, tramosDeUnidades, incluidoSeOmite, referenciaPublicacion, serviciosSinPrecioInfanteVigencias, type VigenciasServicio } from "@/lib/calc/servicioVigencias";
 import { presentarIncluye } from "@/lib/tarifario/incluyePorSalida";
 import { REGLA_COMPOSICION_PUBLICADA } from "@/lib/reservar/composicionPublicada";
@@ -786,6 +786,19 @@ export async function setServicios(paqueteId: number, items: ServicioLoteItem[],
 const MENSAJE_ERROR_TECNICO_TARIFARIO =
   "No se pudo generar el tarifario por un error técnico. Se registró el detalle en los registros del servidor para revisión.";
 
+// #352: deriva un texto legible de un error DESCONOCIDO (string, Error, PostgrestError, o cualquier otra cosa) — SOLO
+// para el log server-side de `fallarTecnico`; nunca se persiste ni se devuelve al caller (eso siempre es
+// MENSAJE_ERROR_TECNICO_TARIFARIO). Aceptar `unknown` en vez de forzar `.message` en cada call site es lo que permite
+// que `fallarTecnico` reciba el error COMPLETO (con su `.code`) para clasificarlo por SQLSTATE real.
+function mensajeDeError(error: unknown): string {
+  if (typeof error === "string") return error;
+  if (error instanceof Error) return error.message;
+  if (typeof error === "object" && error !== null && "message" in error && typeof (error as { message?: unknown }).message === "string") {
+    return (error as { message: string }).message;
+  }
+  return String(error);
+}
+
 export async function generarTarifario(paqueteId: number, opciones: OpcionesGenerar = {}): Promise<Result> {
   const inicioAccion = opciones.inicioMs ?? Date.now();   // la ventana de la petición (maxDuration) se cuenta desde aquí
   const sb = await createClient();
@@ -849,12 +862,46 @@ export async function generarTarifario(paqueteId: number, opciones: OpcionesGene
   } else {
   const { data: genRows, error: eGen } = await sb.rpc("iniciar_generacion_tarifario", { p_paquete_id: paqueteId });
   if (eGen || !genRows || !genRows.length) {
-    medir(esTimeoutPostgres(eGen) ? "timeout" : "fallo_tecnico");
+    const esTransitorio = esTimeoutPostgres(eGen);
+    medir(esTransitorio ? "timeout" : "fallo_tecnico");
     // Todavía NO existe ningún token/generación — `marcar_generacion_fallida`
-    // no aplica (no hay nada que marcar). El `.message` crudo (incluido el
-    // caso "paquete no encontrado", que sale del mismo `raise exception` de
-    // la función) nunca se devuelve ni se persiste — solo se registra.
+    // no aplica (no hay nada que marcar, ni generación/revisión que capturar
+    // para su candado). El `.message` crudo (incluido el caso "paquete no
+    // encontrado", que sale del mismo `raise exception` de la función) nunca
+    // se devuelve ni se persiste — solo se registra.
     if (eGen) console.error(`generarTarifario: iniciar_generacion_tarifario falló (paquete_id=${paqueteId}): ${eGen.message}`);
+    // #352: aun sin token, el paquete sigue IDENTIFICADO (paqueteId) — si esto
+    // es una regeneración EN SEGUNDO PLANO y el fallo es DEFINITIVO (nunca un
+    // timeout/bloqueo temporal/deadlock, ninguno de los tres es definitivo: el
+    // UPDATE de iniciar_generacion_tarifario pudo haber comprometido en el
+    // servidor aunque la respuesta nunca llegó, así que no se afirma un fallo
+    // sobre algo ambiguo), el aviso persistente no debe quedarse ciego a un
+    // fallo tan temprano. Sin token que capturar ANTES de este intento (y sin
+    // leer nada antes de iniciar_generacion_tarifario — esa invariante de la
+    // ronda 3 de auditoría no se toca), el candado vive de lo que la MISMA
+    // llamada ya observó DENTRO de su propia operación SQL: `eGen.details`
+    // trae "antes=<generación>,<revisión>" (adjuntado por iniciar_generacion_
+    // tarifario, nunca leído aparte por este archivo). `marcar_fallo_inicio_
+    // automatico` solo actúa si la generación Y la revisión VIGENTES siguen
+    // siendo esas — así nunca pisa una generación posterior, esté en curso, ya
+    // publicada, o simplemente invalidada por un cambio de fuente distinto que
+    // dejó el paquete en 'pendiente' sin relación con este intento. Nunca se
+    // llama en el camino manual, y no hay reintento alrededor de esta llamada
+    // puntual — cada fallo suyo ya es terminal para este intento.
+    const antesIniciar = parseAntesIniciarGeneracion(eGen?.details);
+    if (debeMarcarFalloInicioAutomatico({ segundoPlano: !!opciones.segundoPlano, esTransitorio, antes: antesIniciar })) {
+      try {
+        const { error: eMarcar } = await sb.rpc("marcar_fallo_inicio_automatico", {
+          p_paquete_id: paqueteId,
+          p_error: MENSAJE_ERROR_TECNICO_TARIFARIO,
+          p_generacion_observada: antesIniciar!.generacion,
+          p_revision_observada: antesIniciar!.revision,
+        });
+        if (eMarcar) console.error(`generarTarifario: marcar_fallo_inicio_automatico falló (paquete_id=${paqueteId}): ${eMarcar.message}`);
+      } catch (err) {
+        console.error(`generarTarifario: marcar_fallo_inicio_automatico lanzó una excepción (paquete_id=${paqueteId}):`, err);
+      }
+    }
     return { ok: false, error: MENSAJE_ERROR_TECNICO_TARIFARIO };
   }
   generacion = genRows[0].generacion;
@@ -871,13 +918,26 @@ export async function generarTarifario(paqueteId: number, opciones: OpcionesGene
   // revisión de fuente ya avanzó cuando este intento falla, el RPC se
   // abstiene de tocar `tarifario_estado`/`tarifario_error` — un fallo VIEJO
   // nunca debe pisar el estado de un intento más nuevo.
-  const marcarFallo = async (mensajePersistido: string) => {
+  const marcarFallo = async (mensajePersistido: string, automatico: boolean) => {
     try {
       const { error: eMarcar } = await sb.rpc("marcar_generacion_fallida", {
         p_paquete_id: paqueteId,
         p_generacion: generacion,
         p_revision_capturada: revisionCapturada,
         p_error: mensajePersistido.slice(0, 2000),
+        // #352: `automatico` ya refleja el candado completo — `debeMarcarAutomatico` en lib/tarifario/regeneracionHotel.ts
+        // (segundoPlano Y no transitorio). `segundoPlano` es la señal exacta de "nadie en pantalla pidió esto" (hotel/
+        // bloqueo/servicio/vuelo/salida editados → regeneración en segundo plano) — nunca el click manual de «Generar
+        // tarifario» ni su reanudación (`continuarPublicacionTarifario`, que NO pasa `segundoPlano`). Para un fallo
+        // TÉCNICO (`fallarTecnico`) además exige que NO sea un SQLSTATE transitorio (57014/55P03/40P01): ninguno de los
+        // tres es un fallo DEFINITIVO de este intento, así que ninguno debe armar el aviso — aunque sí marca
+        // `tarifario_estado='fallido'` igual (el comportamiento OPERATIVO del intento no cambia). El RPC usa
+        // `automatico` SOLO para subir `tarifario_fallo_automatico` (con OR, nunca lo baja un fallo que llegue con
+        // automatico=false — así un aviso previo por un fallo DEFINITIVO sin resolver sobrevive intacto a uno
+        // transitorio o manual posterior) — alimenta el aviso persistente del listado. NUNCA oculta nada por su
+        // cuenta: lo que ya estaba publicado sigue tal cual lo dejaron tarifario_evaluar_ocultar/tarifario_invalidar al
+        // momento del CAMBIO (260/181), no al momento de este fallo.
+        p_automatico: automatico,
       });
       if (eMarcar) {
         console.error(
@@ -893,19 +953,30 @@ export async function generarTarifario(paqueteId: number, opciones: OpcionesGene
   };
   // Errores de NEGOCIO: mensajes ya escritos por ESTE archivo (nunca texto
   // crudo de Postgres/Supabase) — estables y seguros por construcción, se
-  // persisten en `tarifario_error` y se devuelven al caller tal cual.
+  // persisten en `tarifario_error` y se devuelven al caller tal cual. No hay
+  // noción de "transitorio" para un rechazo de negocio (nunca hubo ninguna
+  // escritura ambigua en la base) — el candado sigue siendo solo `segundoPlano`.
   const fallar = async (mensaje: string): Promise<Result> => {
     medir("fallo_negocio");
-    await marcarFallo(mensaje);
+    await marcarFallo(mensaje, !!opciones.segundoPlano);
     return { ok: false, error: mensaje };
   };
-  // Errores TÉCNICOS: el `.message` crudo de una consulta/RPC de Supabase se
-  // registra SOLO server-side; lo que se guarda/devuelve es el mensaje FIJO
-  // de módulo (ver arriba) — nunca el texto interno de Postgres.
-  const fallarTecnico = async (detalleCrudo: string): Promise<Result> => {
-    console.error(`generarTarifario: error técnico (paquete_id=${paqueteId}, generacion=${generacion}): ${detalleCrudo}`);
-    medir(esTimeoutPostgres(detalleCrudo) ? "timeout" : "fallo_tecnico");
-    await marcarFallo(MENSAJE_ERROR_TECNICO_TARIFARIO);
+  // Errores TÉCNICOS de la fase AUTORITATIVA (después del token): el detalle crudo de una consulta/RPC de Supabase se
+  // registra SOLO server-side; lo que se guarda/devuelve es el mensaje FIJO de módulo (ver arriba) — nunca el texto
+  // interno de Postgres. #352: recibe el error COMPLETO (`unknown`, no solo `.message`) para poder clasificarlo por su
+  // SQLSTATE real vía `esTimeoutPostgres` — un timeout 57014, un bloqueo temporal 55P03 o un deadlock 40P01 en esta fase
+  // NUNCA debe armar el aviso persistente (`tarifario_fallo_automatico`), aunque sea una regeneración en segundo plano:
+  // ninguno es un fallo DEFINITIVO de este intento, solo contención pasajera — el mismo criterio que ya aplica al fallo
+  // DEFINITIVO al INICIAR (`debeMarcarFalloInicioAutomatico`). El comportamiento OPERATIVO del intento no cambia en
+  // nada: sigue marcando `tarifario_estado='fallido'` con el mismo mensaje fijo y devolviendo el mismo error al
+  // caller — lo único que cambia es si esa marca también sube la bandera automática; un aviso previo (de un fallo
+  // DEFINITIVO anterior sin resolver) permanece intacto hasta que una regeneración publique bien.
+  const fallarTecnico = async (error: unknown, contexto?: string): Promise<Result> => {
+    const detalleCrudo = mensajeDeError(error);
+    console.error(`generarTarifario: error técnico (paquete_id=${paqueteId}, generacion=${generacion})${contexto ? ` [${contexto}]` : ""}: ${detalleCrudo}`);
+    const esTransitorio = esTimeoutPostgres(error);
+    medir(esTransitorio ? "timeout" : "fallo_tecnico");
+    await marcarFallo(MENSAJE_ERROR_TECNICO_TARIFARIO, debeMarcarAutomatico({ segundoPlano: !!opciones.segundoPlano, esTransitorio }));
     return { ok: false, error: MENSAJE_ERROR_TECNICO_TARIFARIO };
   };
 
@@ -916,7 +987,7 @@ export async function generarTarifario(paqueteId: number, opciones: OpcionesGene
     .select("*, destinos(nombre)")
     .eq("id", paqueteId)
     .single();
-  if (ePq) return await fallarTecnico(ePq.message);
+  if (ePq) return await fallarTecnico(ePq);
   if (!pq) return await fallar("Paquete no encontrado.");
 
   const pctMk = Number(pq.pct_mk) || 0;
@@ -967,10 +1038,10 @@ export async function generarTarifario(paqueteId: number, opciones: OpcionesGene
       .select("servicio_id, modo, incluido, servicios_adicionales(nombre, categoria, precio_persona, precio_infante, liquidacion, descripcion, recargo_individual, moneda)")
       .eq("paquete_id", paqueteId),
   ]);
-  if (eVuelosSel) return await fallarTecnico(eVuelosSel.message);
-  if (eEmpaquetadosSel) return await fallarTecnico(eEmpaquetadosSel.message);
-  if (eHotelesSel) return await fallarTecnico(eHotelesSel.message);
-  if (eServiciosSel) return await fallarTecnico(eServiciosSel.message);
+  if (eVuelosSel) return await fallarTecnico(eVuelosSel);
+  if (eEmpaquetadosSel) return await fallarTecnico(eEmpaquetadosSel);
+  if (eHotelesSel) return await fallarTecnico(eHotelesSel);
+  if (eServiciosSel) return await fallarTecnico(eServiciosSel);
 
   // O3: publicar el tarifario de un hotel que acepta menores exige su configuración de edades completa y válida (Adults Only exento). Los contratos y cotizaciones
   // históricos NO se tocan; el motivo nombra el hotel y el campo para que Producto lo complete antes de publicar.
@@ -996,7 +1067,10 @@ export async function generarTarifario(paqueteId: number, opciones: OpcionesGene
       sb as unknown as Parameters<typeof cargarVigenciasServicios>[0],
       (serviciosSel ?? []).map((x) => ({ id: x.servicio_id, nombre: (x.servicios_adicionales as unknown as { nombre?: string | null } | null)?.nombre ?? `#${x.servicio_id}` })),
     );
-    if (!rv.ok) return await fallarTecnico(rv.error);
+    // #352: `rv.error` ya es un mensaje crudo (nunca el fijo de módulo); `rv.code` es el SQLSTATE agregado en
+    // cargarVigenciasServicios SOLO para que fallarTecnico() clasifique transitorio/definitivo — el objeto se arma
+    // aquí para no perderlo (rv.error solo no lo trae).
+    if (!rv.ok) return await fallarTecnico({ message: rv.error, code: rv.code }, "vigencias_servicios");
     for (const [k, v] of rv.porServicio) vigenciasPorServicio.set(k, v);
   }
   // Disponibilidad por fecha (migración 256). Un servicio sin vigencia ya NO tumba la generación del paquete:
@@ -1121,7 +1195,7 @@ export async function generarTarifario(paqueteId: number, opciones: OpcionesGene
     // Un error TÉCNICO acá no debe hacer que el paquete parezca "sin
     // hoteles Bernalo disponibles" en silencio — se propaga como cualquier
     // otro error de esta función.
-    if (eTarifasBernalo) return await fallarTecnico(eTarifasBernalo.message);
+    if (eTarifasBernalo) return await fallarTecnico(eTarifasBernalo);
     const filasPorHotelBernalo = new Map<number, { categoria: string | null; alimentacion: string | null }[]>();
     for (const t of tarifasPublicadasBernalo ?? []) {
       const arr = filasPorHotelBernalo.get(t.hotel_id) ?? [];
@@ -1176,7 +1250,7 @@ export async function generarTarifario(paqueteId: number, opciones: OpcionesGene
   if (hotelIds.length) {
     // Cliente de SESIÓN (como el resto de lecturas de la generación; el generador no usa service-role): la RLS de `hotel_blackouts` deja leer a todo usuario autenticado.
     const rc = await cargarCierresHoteles(sb, hotelIds, hoyBogota(new Date()));
-    if (rc.error) return await fallarTecnico(`hotel_blackouts: ${rc.error instanceof Error ? rc.error.message : JSON.stringify(rc.error)}`);
+    if (rc.error) return await fallarTecnico(rc.error, "hotel_blackouts");
     cierresPorHotel = rc.porHotel;
   }
 
@@ -1539,7 +1613,9 @@ export async function generarTarifario(paqueteId: number, opciones: OpcionesGene
   let excluidosPorDestinoAereo = 0;
   if (tipo === "bloqueo" && ((vuelosSel?.length ?? 0) + (empaquetadosSel?.length ?? 0)) > 0) {
     const efAereo = await resolverDestinosAereosPaquete(sb, paqueteId);
-    if (!efAereo.ok) return await fallarTecnico(efAereo.error);
+    // #352: `.error` sigue siendo el mensaje público fijo (MENSAJES.tecnico, destinosAereos67.ts); `.code` es el
+    // SQLSTATE de la lectura que falló — solo para clasificar transitorio/definitivo en fallarTecnico().
+    if (!efAereo.ok) return await fallarTecnico({ message: efAereo.error, code: efAereo.code }, "destinos_aereos");
     if (!efAereo.efectivos.ok) return await fallar(`Bloqueo: ${efAereo.efectivos.error}`);
     const permitidos = efAereo.efectivos.ids;
     const fuentesAereas = [
@@ -1547,7 +1623,7 @@ export async function generarTarifario(paqueteId: number, opciones: OpcionesGene
       ...(empaquetadosSel ?? []).map((v) => ({ tipo: "empaquetado" as const, id: v.empaquetado_id })),
     ];
     const infoAerea = await leerInfoFuentes(sb, fuentesAereas);
-    if (!infoAerea.ok) return await fallarTecnico(infoAerea.error);
+    if (!infoAerea.ok) return await fallarTecnico({ message: infoAerea.error, code: infoAerea.code }, "info_aerea");
     permiteDestinoAereo = (t, id) => motivoRechazoFuente(permitidos, infoAerea.info.get(`${t}:${id}`) ?? null) === null;
     excluidosPorDestinoAereo = fuentesAereas.filter((f) => !permiteDestinoAereo(f.tipo, f.id)).length;
   }
@@ -1613,7 +1689,7 @@ export async function generarTarifario(paqueteId: number, opciones: OpcionesGene
   const { data: salidasRaw, error: eSalidas } = tipo === "dinamico"
     ? await sb.from("salidas_dinamicas").select("*").eq("paquete_id", paqueteId).order("fecha_ida")
     : { data: null, error: null };
-  if (eSalidas) return await fallarTecnico(eSalidas.message);
+  if (eSalidas) return await fallarTecnico(eSalidas);
   const { vigentes: salidas, descartadas: salidasDescartadas } = seleccionarSalidasVigentes(salidasRaw ?? []);
 
   // #63 — salidas VINCULADAS a un vuelo de Empaquetados sin record. Se leen sus
@@ -1637,14 +1713,14 @@ export async function generarTarifario(paqueteId: number, opciones: OpcionesGene
       .from("empaquetados")
       .select("id, activo, record, compra_inicio, compra_fin, fecha_ida, fecha_regreso, ruta, aerolinea, destino_id, moneda, tarifa_para_empaquetar, fee_infante")
       .in("id", idsFuente);
-    if (eFuentes) return await fallarTecnico(eFuentes.message);
+    if (eFuentes) return await fallarTecnico(eFuentes);
     for (const fr of (fuentesRows ?? []) as unknown as (FuenteEmpaquetado63 & { id: number })[]) fuentes63.set(fr.id, fr);
     const efAerea63 = await resolverDestinosAereosPaquete(sb, paqueteId);
-    if (!efAerea63.ok) return await fallarTecnico(efAerea63.error);
+    if (!efAerea63.ok) return await fallarTecnico({ message: efAerea63.error, code: efAerea63.code }, "destinos_aereos_63");
     if (!efAerea63.efectivos.ok) return await fallar(`Dinámico: ${efAerea63.efectivos.error}`);
     const permitidos63 = efAerea63.efectivos.ids;
     const infoAerea63 = await leerInfoFuentes(sb, idsFuente.map((id) => ({ tipo: "empaquetado" as const, id })));
-    if (!infoAerea63.ok) return await fallarTecnico(infoAerea63.error);
+    if (!infoAerea63.ok) return await fallarTecnico({ message: infoAerea63.error, code: infoAerea63.code }, "info_aerea_63");
     permiteVinculada63 = (id) => motivoRechazoFuente(permitidos63, infoAerea63.info.get(`empaquetado:${id}`) ?? null) === null;
   }
 
@@ -1948,6 +2024,9 @@ export async function generarTarifario(paqueteId: number, opciones: OpcionesGene
     try {
       const rp = await publicarPorLotes(puertoSupabase(sb as unknown as RpcCliente), {
         paqueteId, generacion, revision: revisionCapturada, moneda: paqueteMoneda as "COP" | "USD", filas: filasPublicar, inicioMs: inicioAccion,
+        // #352: misma señal que `marcarFallo` — si esta publicación por lotes termina fallando definitivamente EN LA COLA (sin
+        // esta petición ni el navegador), el manifiesto es lo único que le queda a la cola para saber si el trabajo era automático.
+        automatico: !!opciones.segundoPlano,
         composicion: composicionDeManifiesto(composicionPorFecha), regla: REGLA_COMPOSICION_PUBLICADA, modo: modo63 ? MODO_OFERTA_63 : null, trm: modo63 ? trm63 : null,
         // El diagnóstico de disponibilidad (256) y la composición (258) viajan en el manifiesto: la activación los escribe junto con el puntero (sin paso posterior que pueda perderse).
         diagnostico: diagnostico || null,
@@ -1969,7 +2048,7 @@ export async function generarTarifario(paqueteId: number, opciones: OpcionesGene
         return await fallarTecnico(`publicación por lotes rechazada: ${rp.motivo}`);
       }
     } catch (e) {
-      return await fallarTecnico(e instanceof Error ? e.message : String(e));
+      return await fallarTecnico(e);
     }
     if (retornoLotes) return retornoLotes;
   }
@@ -1992,7 +2071,7 @@ export async function generarTarifario(paqueteId: number, opciones: OpcionesGene
         p_moneda: paqueteMoneda,
         p_filas: filasPublicar as unknown as Json,
       });
-  if (ePublicar) return await fallarTecnico(ePublicar.message);
+  if (ePublicar) return await fallarTecnico(ePublicar);
   if (!publicado) {
     // Generación o revisión de fuente superadas DURANTE este cálculo — NUNCA
     // se trata como éxito engañoso: alguien más ya pidió (o ya publicó) una
@@ -2144,6 +2223,48 @@ export async function paquetesConTarifarioAnteriorAInfante(): Promise<
       desde += filas.length;
     }
     return { ok: false };
+  } catch {
+    return { ok: false };
+  }
+}
+
+// #352 — Paquetes ACTIVOS cuya regeneración EN SEGUNDO PLANO (hotel/bloqueo/servicio/vuelo/salida editados, ver `enSegundoPlano()`)
+// falló de forma DEFINITIVA, directo o a través de la cola de la 260: `tarifario_fallo_automatico=true` (columna que solo sube,
+// con OR, `marcar_generacion_fallida` cuando el llamador pasa `p_automatico`, o la cola cuando el manifiesto original era
+// automático — migración 352). El filtro es SOLO esta bandera, nunca `tarifario_estado`: un reintento (manual o automático) EN
+// CURSO pone el estado en 'recalculando' (181), no en 'fallido' — si se exigiera 'fallido' el aviso desaparecería mientras ese
+// reintento corre, aunque nada se haya resuelto todavía, y el pedido explícito es que el aviso SOBREVIVA a un reintento manual en
+// curso o que también falla. Deliberadamente NO entran aquí: una tarea en curso (ninguna ruta de fallo DEFINITIVO se alcanza
+// mientras algo sigue en curso), un vencimiento normal de vigencia (no toca esta columna ni `tarifario_estado`, ver
+// lib/tarifario/vigencia.ts) ni un fallo EXCLUSIVAMENTE manual (ninguna de sus rutas pasa `p_automatico`/`origen_automatico`, así
+// que nunca sube la bandera — y un fallo manual posterior a uno automático tampoco la baja, solo sube con OR). Se limpia sola en
+// cuanto el paquete vuelve a publicar bien (trigger `tarifario_fallo_automatico_reset_trg` apaga la columna al volver
+// `tarifario_estado` a 'listo', sin importar qué camino lo puso ahí). Tabla pequeña (armado_paquetes): sin paginar, igual criterio
+// de "solo lectura, nunca regenera nada" que `paquetesConTarifarioAnteriorAInfante`.
+export async function paquetesConRegeneracionAutomaticaFallida(): Promise<
+  { ok: true; paquetes: { id: number; nombre: string; motivo: string }[] } | { ok: false }
+> {
+  try {
+    const sb = await createClient();
+    // #352: filtra SOLO por la bandera — nunca por tarifario_estado. Un reintento (manual o automático) EN CURSO pone el estado en
+    // 'recalculando' (181, iniciar_generacion_tarifario), no en 'fallido'; exigir 'fallido' aquí haría desaparecer el aviso
+    // mientras ese reintento corre, aunque todavía no se haya resuelto nada. La bandera es la única fuente de verdad: solo la sube
+    // un fallo automático (con OR, nunca la baja un fallo manual) y solo la apaga el trigger cuando de verdad se publica bien.
+    const { data, error } = await sb
+      .from("armado_paquetes")
+      .select("id, nombre, tarifario_error")
+      .eq("activo", true)
+      .eq("tarifario_fallo_automatico", true)
+      .order("id");
+    if (error) return { ok: false };
+    return {
+      ok: true,
+      paquetes: ((data ?? []) as { id: number; nombre: string | null; tarifario_error: string | null }[]).map((p) => ({
+        id: p.id,
+        nombre: p.nombre ?? `Paquete #${p.id}`,
+        motivo: (p.tarifario_error ?? "").trim() || "Error desconocido.",
+      })),
+    };
   } catch {
     return { ok: false };
   }
