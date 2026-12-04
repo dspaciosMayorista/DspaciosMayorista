@@ -190,11 +190,12 @@ describe("paquetes/actions.ts (generarTarifario) — hoteles 'unidad' se EXCLUYE
 
   test("P1-3: un error técnico consultando hotel_tarifas_unidad se propaga (fail-closed) — nunca se disfraza de catálogo Bernalo vacío", () => {
     // Migración 181 (ronda de auditoría, hallazgo P2): ya no retorna directo
-    // ni pasa por `fallar()` — es un `.message` CRUDO de Supabase, así que
+    // ni pasa por `fallar()` — es un error CRUDO de Supabase, así que
     // va por `fallarTecnico()` (marca el intento como fallido con un mensaje
     // SANEADO/estable, nunca el texto crudo de Postgres, y registra el
     // detalle real solo server-side). El caller sigue recibiendo `ok:false`.
-    assert.match(cuerpo, /if \(eTarifasBernalo\) return await fallarTecnico\(eTarifasBernalo\.message\);/);
+    // #352: fallarTecnico() recibe el error COMPLETO (no solo .message) para poder clasificarlo por SQLSTATE real.
+    assert.match(cuerpo, /if \(eTarifasBernalo\) return await fallarTecnico\(eTarifasBernalo\);/);
   });
 
   // P2 (hallazgo confirmado, validación final): el motor Bernalo no soporta

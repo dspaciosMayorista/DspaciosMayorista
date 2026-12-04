@@ -32,6 +32,7 @@ export function puertoSupabase(sb: RpcCliente): PuertoPublicacion {
       return texto(await llamar("tarifario_manifiesto_crear", {
         p_paquete_id: a.paqueteId, p_generacion: a.generacion, p_revision_capturada: a.revision, p_moneda: a.moneda, p_lotes: a.lotes,
         p_composicion: a.composicion, p_regla: a.regla, p_modo: a.modo, p_trm: a.trm, p_diagnostico: a.diagnostico,
+        p_automatico: a.automatico,
       }), "tarifario_manifiesto_crear");
     },
     async estado(paqueteId, generacion): Promise<EstadoPublicacionServidor> {

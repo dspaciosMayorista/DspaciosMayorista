@@ -80,14 +80,17 @@ describe("cableado en generarTarifario (código fuente)", () => {
 
   test("todas las salidas registran la medición: fallos de negocio y técnicos, descartado, éxito y fallo de iniciar", () => {
     assert.match(cuerpo, /const fallar = async[^\n]*\n\s*medir\("fallo_negocio"\);/);
-    assert.match(cuerpo, /medir\(esTimeoutPostgres\(detalleCrudo\) \? "timeout" : "fallo_tecnico"\);/);
-    assert.match(cuerpo, /medir\(esTimeoutPostgres\(eGen\) \? "timeout" : "fallo_tecnico"\);/);
+    // #352: la variable se extrajo a `esTransitorio` (reutilizada también por el candado del aviso, en los dos tramos:
+    // al iniciar y en esta fase autoritativa), pero sigue siendo exactamente esTimeoutPostgres(eGen/error), evaluada
+    // antes de medir() en ambos casos.
+    assert.match(cuerpo, /const esTransitorio = esTimeoutPostgres\(eGen\);\s*\n\s*medir\(esTransitorio \? "timeout" : "fallo_tecnico"\);/);
+    assert.match(cuerpo, /const esTransitorio = esTimeoutPostgres\(error\);\s*\n\s*medir\(esTransitorio \? "timeout" : "fallo_tecnico"\);/);
     assert.match(cuerpo, /medir\("descartado"\);\s*\n\s*return \{/);
     assert.match(cuerpo, /medir\("ok"\);\s*\n\s*revalidatePath/);
   });
 
   test("la medición va ANTES de marcar el fallo (no suma el tiempo de marcar_generacion_fallida) y nunca lanza", () => {
-    assert.ok(cuerpo.indexOf('medir("fallo_negocio")') < cuerpo.indexOf("await marcarFallo(mensaje)"));
+    assert.ok(cuerpo.indexOf('medir("fallo_negocio")') < cuerpo.indexOf("await marcarFallo(mensaje,"));
     const m = cuerpo.indexOf("const medir = ");
     assert.match(cuerpo.slice(m, m + 1200), /try \{[\s\S]*\} catch \{/);
   });

@@ -503,7 +503,8 @@ describe("generarTarifario() — cableado verificado sobre el fuente (complement
   });
   test("un error de lectura de salidas aborta la generación como fallo técnico (antes se ignoraba)", () => {
     assert.match(cuerpo, /error: eSalidas/);
-    assert.match(cuerpo, /if \(eSalidas\) return await fallarTecnico\(eSalidas\.message\)/);
+    // #352: fallarTecnico() ahora recibe el error COMPLETO (no solo .message) para poder clasificarlo por SQLSTATE real.
+    assert.match(cuerpo, /if \(eSalidas\) return await fallarTecnico\(eSalidas\)/);
   });
   test("las filas dinámicas se generan SOLO a partir de las salidas ya filtradas", () => {
     const posSel = cuerpo.indexOf("seleccionarSalidasVigentes(");
