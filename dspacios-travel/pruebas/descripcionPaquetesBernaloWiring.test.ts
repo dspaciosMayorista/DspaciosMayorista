@@ -80,25 +80,28 @@ describe("lib/tarifario/datosBernalo.ts — cargarDescripcionPaquetesBernalo: so
   });
 });
 
+// Segunda ronda (Paquetes también carga diferida, eager-on-mount en el
+// cliente): en page.tsx ya no existe NINGÚN dato "persona"/legacy con el que
+// fusionar — `idsPaqueteBernaloFaltantes`/`fusionarDescripcionPaquete` (la
+// lógica de "qué ids le faltan a persona") deja de aplicar: se pide la
+// descripción de TODOS los paqueteId de Bernalo directamente, y el resultado
+// viaja TAL CUAL (sin fusionar con nada) hasta TarifarioPublic, que la
+// fusiona ELLA MISMA con lo que cada módulo diferido (Paquetes/Porción
+// terrestre/Receptivos) va trayendo del cliente — mismo criterio de fusión,
+// solo que ahora ocurre un nivel más arriba.
 describe("app/tarifario/page.tsx — hilo completo: consulta SQL delegada, Promise.all combinado, propagación a TarifarioPublic", () => {
-  test("importa cargarDescripcionPaquetesBernalo desde lib/tarifario/datosBernalo y los helpers puros desde lib/tarifario/descripcionPaquete", () => {
+  test("importa cargarDescripcionPaquetesBernalo desde lib/tarifario/datosBernalo — ya no importa los helpers de 'faltantes'/fusión (lib/tarifario/descripcionPaquete), que ya no aplican sin un dato persona eager con el que comparar", () => {
     assert.match(fuentePage, /import \{ cargarHotelesBernaloDescubiertos, cargarInfoHotelesBernalo, cargarDescripcionPaquetesBernalo, cargarPrioridadesRecomendadosBernalo \} from "@\/lib\/tarifario\/datosBernalo";/);
-    assert.match(fuentePage, /import \{ idsPaqueteBernaloFaltantes, fusionarDescripcionPaquete \} from "@\/lib\/tarifario\/descripcionPaquete";/);
+    assert.doesNotMatch(fuentePage, /import\s*\{[^}]*\b(idsPaqueteBernaloFaltantes|fusionarDescripcionPaquete)\b/);
   });
 
-  test("descripcionPorPaquete del flujo persona se renombra a descripcionPorPaqueteLegacy (nunca se pisa directamente)", () => {
-    assert.match(fuentePage, /descripcionPorPaquete: descripcionPorPaqueteLegacy,/);
-  });
-
-  test("ambos conjuntos de IDs (hotelIdsBernalo, paqueteIdsBernaloFaltantes) se calculan usando los helpers puros, ANTES del Promise.all — nunca dentro de él ni derivados de su resultado", () => {
-    const idxHotelIds = fuentePage.indexOf("const hotelIdsBernalo = [...new Set(hotelesBernalo.map((h) => h.hotelId))];");
-    const idxPaqueteIds = fuentePage.indexOf("const paqueteIdsBernaloFaltantes = idsPaqueteBernaloFaltantes(hotelesBernalo, descripcionPorPaqueteLegacy);");
+  test("ya no existe descripcionPorPaqueteLegacy/paqueteIdsBernaloFaltantes — se calcula paqueteIdsBernaloTodos (TODOS los paqueteId de Bernalo) ANTES del Promise.all combinado", () => {
+    assert.doesNotMatch(fuentePage, /descripcionPorPaqueteLegacy|paqueteIdsBernaloFaltantes|idsPaqueteBernaloFaltantes/);
+    const idxPaqueteIds = fuentePage.indexOf("const paqueteIdsBernaloTodos = [...new Set(hotelesBernalo.map((h) => h.paqueteId))];");
     const idxPromiseAll = fuentePage.indexOf("const [resultadoInfoBernalo, resultadoDescripcionBernalo] = await Promise.all([");
-    assert.notEqual(idxHotelIds, -1);
     assert.notEqual(idxPaqueteIds, -1);
     assert.notEqual(idxPromiseAll, -1);
-    assert.ok(idxHotelIds < idxPromiseAll, "hotelIdsBernalo debe calcularse antes del Promise.all");
-    assert.ok(idxPaqueteIds < idxPromiseAll, "paqueteIdsBernaloFaltantes debe calcularse antes del Promise.all");
+    assert.ok(idxPaqueteIds < idxPromiseAll, "paqueteIdsBernaloTodos debe calcularse antes del Promise.all");
   });
 
   // ⚠️ Guarda de concurrencia (regla explícita del encargo: "agrega una
@@ -106,10 +109,10 @@ describe("app/tarifario/page.tsx — hilo completo: consulta SQL delegada, Promi
   // EXACTO `const [a, b] = await Promise.all([f(...), g(...)])` — si alguien
   // vuelve a separarlas en dos `await` consecutivos, este test deja de
   // encontrar el patrón y falla.
-  test("cargarInfoHotelesBernalo y cargarDescripcionPaquetesBernalo se lanzan JUNTAS en el MISMO Promise.all — nunca una `await` seguida de la otra por separado", () => {
+  test("cargarInfoHotelesBernalo y cargarDescripcionPaquetesBernalo(paqueteIdsBernaloTodos) se lanzan JUNTAS en el MISMO Promise.all — nunca una `await` seguida de la otra por separado", () => {
     assert.match(
       fuentePage,
-      /const \[resultadoInfoBernalo, resultadoDescripcionBernalo\] = await Promise\.all\(\[\s*\n\s*cargarInfoHotelesBernalo\(hotelIdsBernalo\),\s*\n\s*cargarDescripcionPaquetesBernalo\(paqueteIdsBernaloFaltantes\),\s*\n\s*\]\);/
+      /const \[resultadoInfoBernalo, resultadoDescripcionBernalo\] = await Promise\.all\(\[\s*\n\s*cargarInfoHotelesBernalo\(hotelIdsBernalo\),\s*\n[\s\S]*?\n\s*cargarDescripcionPaquetesBernalo\(paqueteIdsBernaloTodos\),\s*\n\s*\]\);/
     );
     // Cada llamada aparece UNA sola vez como CÓDIGO en todo el archivo (los
     // comentarios de esta misma sección mencionan sus nombres para explicar
@@ -151,11 +154,9 @@ describe("app/tarifario/page.tsx — hilo completo: consulta SQL delegada, Promi
     assert.doesNotMatch(bloque, /\breturn\b|\bthrow\b/);
   });
 
-  test("la fusión final usa el helper puro fusionarDescripcionPaquete(nuevas, legacy) — legacy en segunda posición (gana siempre, ver pruebas/descripcionPaquete.test.ts)", () => {
-    assert.match(
-      fuentePage,
-      /const descripcionPorPaquete = fusionarDescripcionPaquete\(resultadoDescripcionBernalo\.descripcionPorPaquete, descripcionPorPaqueteLegacy\);/
-    );
+  test("descripcionPorPaquete se asigna DIRECTO del resultado de la consulta — ya no hay fusión con ningún dato legacy (no queda `fusionarDescripcionPaquete` en código)", () => {
+    assert.match(fuentePage, /const descripcionPorPaquete = resultadoDescripcionBernalo\.descripcionPorPaquete;/);
+    assert.doesNotMatch(fuentePage, /fusionarDescripcionPaquete\(/);
   });
 
   test("precio/disponibilidad Bernalo (EditorPax/cotizarAlojamientoBernaloPublico) no aparecen en ningún CÓDIGO de este bloque — es contenido puramente decorativo (los comentarios SÍ pueden mencionarlos para explicar por qué no se tocan)", () => {
@@ -169,11 +170,10 @@ describe("app/tarifario/page.tsx — hilo completo: consulta SQL delegada, Promi
     assert.doesNotMatch(codigoSinComentarios, /cotizarAlojamientoBernaloPublico|EditorPax|precio_pvp|precioVenta/);
   });
 
-  test("TarifarioPublic recibe la variable FUSIONADA descripcionPorPaquete (no descripcionPorPaqueteLegacy)", () => {
+  test("TarifarioPublic recibe descripcionPorPaquete (exclusivamente Bernalo en el servidor — se fusiona con lo diferido DENTRO de TarifarioPublic, no acá)", () => {
     const idxTP = fuentePage.indexOf("<TarifarioPublic");
     const idxFinTP = fuentePage.indexOf("/>", idxTP);
     const propsTP = fuentePage.slice(idxTP, idxFinTP);
     assert.match(propsTP, /descripcionPorPaquete=\{descripcionPorPaquete\}/);
-    assert.doesNotMatch(propsTP, /descripcionPorPaquete=\{descripcionPorPaqueteLegacy\}/);
   });
 });

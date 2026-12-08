@@ -1,4 +1,4 @@
-import { test, describe } from "node:test";
+import { test, describe, afterEach, mock } from "node:test";
 import assert from "node:assert/strict";
 import { createClient } from "@supabase/supabase-js";
 import type { SupabaseClient } from "@supabase/supabase-js";
@@ -6,7 +6,14 @@ import type { Database } from "../types/database.ts";
 import { filtrarTarifarioVencidas, depurarPreciosResumen } from "../lib/tarifario/vigencia.ts";
 import { hoyISO } from "../lib/calc/paquetes.ts";
 import { sumarDiasISO } from "../lib/tarifario/cierresHotel.ts";
+import { finVigenciaInstante } from "../lib/fechaNegocio.ts";
 import type { ProcedenciaTemporadaJSON } from "../lib/tarifario/procedenciaTarifario.ts";
+
+// Reloj controlado para el caso de "vencimiento efectivo por acomodación"
+// que fija dos `compra_fin` literales ("2026-12-04"/"2026-12-10") — mismo
+// criterio y motivo que pruebas/filtrosPostCarga.test.ts (ver su nota).
+const AHORA_CONTROLADA = new Date("2026-12-01T12:00:00-05:00");
+afterEach(() => { mock.timers.reset(); });
 
 // ─────────────────────────────────────────────────────────────────────────
 // #1 — Corrección del hotfix anterior: la verificación de vigencia era por
@@ -104,6 +111,18 @@ function temporada(id: number, hotelId: number, vigente: boolean) {
 function procedencia(...ids: number[]): ProcedenciaTemporadaJSON[] {
   return ids.map((id) => ({ temporada: `T${id}`, temporada_id: id, es_promocion: false, precio_final_autoritativo: false }));
 }
+// Cuarta ronda ("retira de inmediato esa oferta o acomodación") — toda fila
+// SOBREVIVIENTE sale con su propio `vigente_hasta` (ver vigencia.ts). El
+// helper `temporada(id, hotelId, vigente:true)` de arriba fija siempre
+// `compra_fin: "2099-12-31"` — así que cualquier control de "la fila se
+// conserva" cuyas vigencias SON todas ese valor fijo espera exactamente
+// este instante (el MENOR cuando hay varias, pero al compartir el mismo
+// `compra_fin` el mínimo es trivial).
+const VIGENTE_HASTA_LEJANO = finVigenciaInstante("2099-12-31");
+/** `f` con su `vigente_hasta` esperado — azúcar para los controles de abajo (nunca cambia nada más de la fila). */
+function conVigencia<F extends object>(f: F, instante: number | null): F & { vigente_hasta: number | null } {
+  return { ...f, vigente_hasta: instante };
+}
 
 function fila(modulo: string, overrides: Partial<Fila> & { id: number }): Fila {
   return {
@@ -143,7 +162,7 @@ describe("porción terrestre — #1: republicación en la MISMA ventana cuyo nue
     });
     const fAnterior = fila("porcion_terrestre", { id: 1, procedencia_temporadas: PROCEDENCIA_VIGENTE, desde_entrada: "2030-01-05" });
     const r = await filtrarTarifarioVencidas(sb, [fAnterior]);
-    assert.deepEqual(r.filas, [fAnterior], "la publicación anterior, con testigo fuera del cierre, se mostraba normal");
+    assert.deepEqual(r.filas, [conVigencia(fAnterior, VIGENTE_HASTA_LEJANO)], "la publicación anterior, con testigo fuera del cierre, se mostraba normal");
   });
 
   test("resumen (depurarPreciosResumen): la fila nueva se oculta usando el desde_entrada FRESCO de tarifario_resultado_publicable, nunca el viejo del resumen", async () => {
@@ -321,7 +340,7 @@ describe("filtrarTarifarioVencidas() — estadía MIXTA (varias vigencias): bast
     const sb = clienteFalso({ temporadas: [temporada(301, HOTEL, true), temporada(302, HOTEL, true)] });
     const f = fila("bloqueo", { id: 1, noches: 2, procedencia_temporadas: procedencia(301, 302) });
     const r = await filtrarTarifarioVencidas(sb, [f]);
-    assert.deepEqual(r.filas, [f]);
+    assert.deepEqual(r.filas, [conVigencia(f, VIGENTE_HASTA_LEJANO)]);
   });
 });
 
@@ -349,7 +368,7 @@ describe("filtrarTarifarioVencidas() — #1: una PROMOCIÓN derivada (reglas) qu
     const sb = clienteFalso({ temporadas: [temporada(101, HOTEL, true), temporada(102, HOTEL, true)] });
     const f = fila("bloqueo", { id: 1, procedencia_temporadas: procedencia(102, 101) });
     const r = await filtrarTarifarioVencidas(sb, [f]);
-    assert.deepEqual(r.filas, [f]);
+    assert.deepEqual(r.filas, [conVigencia(f, VIGENTE_HASTA_LEJANO)]);
   });
 });
 
@@ -378,7 +397,7 @@ describe("filtrarTarifarioVencidas() — #1: estadía con DOS vigencias del MISM
     const sb = clienteFalso({ temporadas: [temporada(501, HOTEL, true), temporada(502, HOTEL, true)] });
     const f = fila("bloqueo", { id: 1, noches: 2, procedencia_temporadas: procedenciaMismoNombre(501, 502) });
     const r = await filtrarTarifarioVencidas(sb, [f]);
-    assert.deepEqual(r.filas, [f]);
+    assert.deepEqual(r.filas, [conVigencia(f, VIGENTE_HASTA_LEJANO)]);
   });
 });
 
@@ -428,7 +447,7 @@ describe("filtrarTarifarioVencidas() — publicaciones SIN procedencia verificab
     const sb = clienteFalso({ temporadas: [temporada(801, HOTEL, true)] });
     const f = fila("bloqueo", { id: 1, procedencia_temporadas: procedencia(801) });
     const r = await filtrarTarifarioVencidas(sb, [f]);
-    assert.deepEqual(r.filas, [f]);
+    assert.deepEqual(r.filas, [conVigencia(f, VIGENTE_HASTA_LEJANO)]);
   });
 });
 
@@ -465,7 +484,7 @@ describe("Cruzar medianoche SIN regenerar: la vigencia de compra se evalúa cont
     const f = fila("bloqueo", { id: 1, procedencia_temporadas: procedencia(1001) });
 
     const sbVigente = clienteFalso({ temporadas: [{ id: 1001, hotel_id: HOTEL, compra_inicio: null, compra_fin: hoy }] });
-    assert.deepEqual((await filtrarTarifarioVencidas(sbVigente, [f])).filas, [f], "compra_fin=hoy todavía es comprable hoy");
+    assert.deepEqual((await filtrarTarifarioVencidas(sbVigente, [f])).filas, [conVigencia(f, finVigenciaInstante(hoy))], "compra_fin=hoy todavía es comprable hoy");
 
     const sbVencida = clienteFalso({ temporadas: [{ id: 1001, hotel_id: HOTEL, compra_inicio: null, compra_fin: ayer }] });
     assert.deepEqual((await filtrarTarifarioVencidas(sbVencida, [f])).filas, [], "compra_fin=ayer ya no es comprable hoy — sin regenerar, solo con el paso del tiempo (medianoche de Bogotá)");
@@ -583,6 +602,35 @@ describe("depurarPreciosResumen() — anula por COLUMNA (identidad), recalcula d
     const r = await depurarPreciosResumen(sb, [f]);
     assert.ok(r.error != null);
     assert.deepEqual(r.filas, []);
+  });
+
+  // Quinta ronda ("conserva el vencimiento por acomodación en las filas
+  // agrupadas"): Doble y Triple del MISMO combo, cada uno sostenido por su
+  // PROPIA vigencia con `compra_fin` distinto — `vigentePorAcom` debe traer
+  // el tope de CADA columna por separado (nunca el mínimo compartido), y el
+  // agregado de fila (`vigente_hasta`, que sigue existiendo para caché/TTL)
+  // debe ser el MENOR de los dos — el mismo dato que usará el cliente para
+  // retirar primero Doble y, más tarde, Triple, sin tocar el otro mientras
+  // tanto.
+  test("quinta ronda — Doble y Triple vencen en instantes DISTINTOS: vigentePorAcom trae cada tope por separado; vigente_hasta (agregado) es el MENOR", async () => {
+    mock.timers.enable({ apis: ["Date"], now: AHORA_CONTROLADA });
+    const tDoble = { id: 2101, hotel_id: HOTEL, compra_inicio: null, compra_fin: "2026-12-04" };
+    const tTriple = { id: 2102, hotel_id: HOTEL, compra_inicio: null, compra_fin: "2026-12-10" };
+    const sb = clienteFalso({
+      temporadas: [tDoble, tTriple],
+      combos: [
+        comboReal(HOTEL, "doble", procedencia(2101), 800000),
+        comboReal(HOTEL, "triple", procedencia(2102), 900000),
+      ],
+    });
+    const f = filaResumen(HOTEL, { id: 1, precio_doble: 800000, precio_triple: 900000, desde_adulto: 800000, desde_general: 800000 });
+    const r = await depurarPreciosResumen(sb, [f]);
+    assert.equal(r.error, null);
+    assert.equal(r.filas.length, 1);
+    const out = r.filas[0] as unknown as { vigente_hasta?: number | null; vigentePorAcom?: Record<string, number | null> };
+    assert.equal(out.vigentePorAcom?.doble, finVigenciaInstante("2026-12-04"));
+    assert.equal(out.vigentePorAcom?.triple, finVigenciaInstante("2026-12-10"));
+    assert.equal(out.vigente_hasta, finVigenciaInstante("2026-12-04"), "el agregado de la fila es el MENOR de las dos acomodaciones");
   });
 
   test("sin filas de hotel en el lote: pasa tal cual, sin consultar nada", async () => {

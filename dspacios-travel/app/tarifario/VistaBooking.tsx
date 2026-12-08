@@ -622,6 +622,17 @@ export function VistaBooking({
   hotelesBernalo = [],
   hotelesSolicitud = [],
   hotelIdsUnidadAutoritativos = [],
+  onRequiereModulo,
+  moduloPaquetesCargando = false,
+  moduloPorcionCargando = false,
+  moduloServiciosCargando = false,
+  moduloPaquetesError = null,
+  moduloPorcionError = null,
+  moduloServiciosError = null,
+  onReintentarModuloPaquetes,
+  onReintentarModuloPorcion,
+  onReintentarModuloServicios,
+  onSubActiva,
   prioridadesRecomendados = {},
   condicionPorOferta = {},
   politicaPorOferta = {},
@@ -707,9 +718,52 @@ export function VistaBooking({
   restriccionPorPaquete?: Record<number, { condicionNoNeutra: boolean; restriccionNoNeutra: boolean }>;
   /** #45 (303): descripción y «qué incluye» por categoría DENTRO de cada hotel (solo texto). */
   textosCategoria?: TextosCategoriaPorHotel;
+  // ── Carga diferida por pestaña (primera pantalla /tarifario B2C) ────────
+  // `filas`/`filasAddon`/`fotosPorServicio` de arriba llegan vacíos de
+  // módulo "porcion_terrestre"/"servicios" hasta que `TarifarioPublic` pida
+  // ese módulo — este componente avisa CUÁNDO pedirlo (al cambiar de
+  // sub-pestaña, en `cambiarSub`) y recibe de vuelta si esa carga sigue en
+  // vuelo o falló, para no mostrar "no hay resultados" mientras en realidad
+  // todavía no se pidió nada. "Paquetes" (bloqueo+dinamico, sub "bloqueo")
+  // es TAMBIÉN carga diferida, pero eager-on-mount — nunca disparada por
+  // `onRequiereModulo` (no espera un clic de sub-pestaña) — solo expone su
+  // estado de carga/error para la grilla de esa sub-pestaña.
+  onRequiereModulo?: (modulo: "porcion_terrestre" | "servicios") => void;
+  moduloPaquetesCargando?: boolean;
+  moduloPorcionCargando?: boolean;
+  moduloServiciosCargando?: boolean;
+  moduloPaquetesError?: string | null;
+  moduloPorcionError?: string | null;
+  moduloServiciosError?: string | null;
+  onReintentarModuloPaquetes?: () => void;
+  onReintentarModuloPorcion?: () => void;
+  onReintentarModuloServicios?: () => void;
+  /**
+   * Tercera ronda ("evita las recargas periódicas de pestañas que el
+   * visitante ya dejó"): avisa al padre CUÁL de las tres sub-pestañas es la
+   * que el visitante está mirando ahora mismo — nunca decide nada por sí
+   * mismo, solo informa. `TarifarioPublic.tsx` lo usa para saber si cada
+   * módulo diferido (`paquetes`/`porcion_terrestre`/`servicios`) está
+   * "activo" — y así decidir si vale la pena revisar/refrescar su vigencia,
+   * o si el visitante ya lo dejó y no hay que tocarlo. Se dispara en CADA
+   * cambio de `sub` (incluido el valor inicial, al montar) — nunca falta un
+   * aviso.
+   */
+  onSubActiva?: (sub: "bloqueo" | "porcion_terrestre" | "receptivos") => void;
 }) {
   // Submódulos de la vista Booking.
   const [sub, setSub] = useState<"bloqueo" | "porcion_terrestre" | "receptivos">("bloqueo");
+  // Avisa al padre cuál sub-pestaña está activa — al montar (con el valor
+  // inicial "bloqueo") y en cada cambio real de `sub`. Nunca es un `setState`
+  // local (es un callback hacia afuera, nada que ver con la regla `react-
+  // hooks/set-state-in-effect`); vive en un efecto, no dentro de
+  // `cambiarSub`, para que un REMONTE de este componente (ej. el visitante
+  // salió a "Programas" y volvió a "Vista Booking", perdiendo el `sub`
+  // anterior sin que el padre se entere por ningún otro camino) también
+  // corrija al padre de inmediato, sin esperar un clic nuevo.
+  useEffect(() => {
+    onSubActiva?.(sub);
+  }, [sub, onSubActiva]);
   // Fase 3E Bernalo: hotel (con TODAS sus ofertas — P1-2) cuyo modal de
   // cotización está abierto.
   const [modalBernalo, setModalBernalo] = useState<HotelUnidadCard | null>(null);
@@ -837,6 +891,13 @@ export function VistaBooking({
         restablecerControlesOcultos();
       }
     }
+    // Carga diferida por pestaña (primera pantalla /tarifario B2C): avisa al
+    // padre que esta sub-pestaña necesita su módulo del resumen — la primera
+    // vez dispara la Server Action, las siguientes reutilizan el caché
+    // (`conCacheValor`, ver TarifarioPublic.tsx). "receptivos" usa el módulo
+    // "servicios" (mismas filas que la vitrina plana de Servicios).
+    if (next === "porcion_terrestre") onRequiereModulo?.("porcion_terrestre");
+    else if (next === "receptivos") onRequiereModulo?.("servicios");
     setSub(next);
   }
 
@@ -1901,6 +1962,22 @@ export function VistaBooking({
       )}
 
       {sub === "receptivos" ? (
+        moduloServiciosError ? (
+          // Carga diferida del módulo "servicios" (primera pantalla B2C): un
+          // fallo técnico se muestra con reintentar — nunca como "No hay
+          // receptivos publicados" (eso afirmaría algo que no se sabe: la
+          // consulta ni se pudo completar).
+          <div className="py-12 text-center">
+            <p className="text-sm text-red-500">{moduloServiciosError}</p>
+            <button type="button" onClick={onReintentarModuloServicios} className="mt-2 text-xs font-medium" style={{ color: "var(--brand-accent)" }}>
+              Reintentar
+            </button>
+          </div>
+        ) : moduloServiciosCargando ? (
+          <div className="relative min-h-[360px]">
+            <LoadingScreen fullScreen={false} label="Cargando receptivos…" />
+          </div>
+        ) : (
         <>
         <BuscadorReceptivos
           destinos={destinosServicios}
@@ -1931,6 +2008,7 @@ export function VistaBooking({
           )
         )}
         </>
+        )
       ) : (
       <>
       {/* Mini-motor por fechas: solo en Porción terrestre (en bloqueo manda el
@@ -1965,7 +2043,38 @@ export function VistaBooking({
         </div>
       )}
 
-      {sub === "porcion_terrestre" && buscandoPorcion ? (
+      {sub === "bloqueo" && moduloPaquetesError ? (
+        // Carga diferida de "Paquetes" (bloqueo+dinamico), eager-on-mount en
+        // la página pública: el encabezado/buscador ya están montados desde
+        // antes de esta consulta — solo la grilla de abajo queda bloqueada
+        // hasta reintentar.
+        <div className="py-12 text-center">
+          <p className="text-sm text-red-500">{moduloPaquetesError}</p>
+          <button type="button" onClick={onReintentarModuloPaquetes} className="mt-2 text-xs font-medium" style={{ color: "var(--brand-accent)" }}>
+            Reintentar
+          </button>
+        </div>
+      ) : sub === "bloqueo" && moduloPaquetesCargando ? (
+        <div className="relative min-h-[360px]">
+          <LoadingScreen fullScreen={false} label="Cargando paquetes…" />
+        </div>
+      ) : sub === "porcion_terrestre" && moduloPorcionError ? (
+        // Carga diferida del módulo "porcion_terrestre" (primera pantalla
+        // B2C): un fallo técnico se muestra con reintentar — el buscador de
+        // arriba sigue montado (reutiliza `destinosPorcion`, que ya incluye
+        // los hoteles por unidad cargados eager), solo la grilla de abajo
+        // queda bloqueada hasta reintentar.
+        <div className="py-12 text-center">
+          <p className="text-sm text-red-500">{moduloPorcionError}</p>
+          <button type="button" onClick={onReintentarModuloPorcion} className="mt-2 text-xs font-medium" style={{ color: "var(--brand-accent)" }}>
+            Reintentar
+          </button>
+        </div>
+      ) : sub === "porcion_terrestre" && moduloPorcionCargando ? (
+        <div className="relative min-h-[360px]">
+          <LoadingScreen fullScreen={false} label="Cargando tarifas de porción terrestre…" />
+        </div>
+      ) : sub === "porcion_terrestre" && buscandoPorcion ? (
         // Búsqueda de Porción terrestre EN VUELO: `onBusqueda(null)` ya limpió
         // `busquedaPorcion` de forma síncrona al arrancar (ver `buscar()` en
         // BuscadorBooking.tsx), así que sin esta rama la grilla de abajo caía

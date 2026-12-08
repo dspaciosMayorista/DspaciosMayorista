@@ -343,11 +343,16 @@ describe("Lectura — identidad compuesta hotelId+paqueteId, nunca solo hotelId,
 });
 
 describe("Props threading — page.tsx -> TarifarioPublic -> VistaBooking", () => {
-  test("page.tsx destructura prioridadesRecomendados (persona) y lo combina con las de unidad/Bernalo (hallazgo 3) antes de pasarlo a TarifarioPublic", () => {
-    assert.match(tarifarioPage, /prioridadesRecomendados, condicionPorOferta, politicaPorOferta, restriccionPorPaquete,\s*\n\s*\}\s*=\s*resDatos\.datos/);
+  // Segunda ronda: ya no hay ningún `prioridadesRecomendados` "persona" eager
+  // que combinar (Paquetes/Porción terrestre/Receptivos son carga diferida,
+  // sin datos todavía en el servidor) — la variable es exclusivamente la de
+  // Bernalo, pasada tal cual; TarifarioPublic la fusiona con lo que cada
+  // módulo diferido va trayendo (mismo criterio de fusión, ahora en el cliente).
+  test("page.tsx asigna prioridadesRecomendados DIRECTO del resultado de cargarPrioridadesRecomendadosBernalo — sin combinarlo con ningún dato persona (no existe ya)", () => {
+    assert.doesNotMatch(tarifarioPage, /resDatos\.datos|prioridadesRecomendadasCombinadas/);
     assert.match(tarifarioPage, /cargarPrioridadesRecomendadosBernalo/);
-    assert.match(tarifarioPage, /const prioridadesRecomendadasCombinadas = \{ \.\.\.prioridadesRecomendados, \.\.\.resultadoPrioridadesBernalo\.prioridades \};/);
-    assert.match(tarifarioPage, /prioridadesRecomendados=\{prioridadesRecomendadasCombinadas\}/);
+    assert.match(tarifarioPage, /const prioridadesRecomendados = resultadoPrioridadesBernalo\.prioridades;/);
+    assert.match(tarifarioPage, /prioridadesRecomendados=\{prioridadesRecomendados\}/);
   });
 
   test("TarifarioPublic acepta prioridadesRecomendados y lo reenvía a VistaBooking sin interpretarlo", () => {

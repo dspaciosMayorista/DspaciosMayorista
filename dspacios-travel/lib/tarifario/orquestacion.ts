@@ -68,24 +68,32 @@ export async function orquestarCargaReservar<TLiberado, TDatos, TProgramas>(deps
  * /tarifario (público): la sesión (`auth.getUser()` + consulta de perfil,
  * de donde salen `esAgencia`/`puedeReservar`) se resuelve PRIMERO — el
  * page.tsx la usa para AUTORIZAR el render, pero ninguno de los datos
- * (tarifario/programas/config_sitio) depende de quién esté logueado, así
- * que una vez resuelta la sesión, las 3 cargas de datos arrancan
- * CONCURRENTES entre sí. `deps.cargarTarifario`/`cargarProgramas`/
- * `cargarConfigSitio` nunca se invocan hasta que `resolverSesion` resuelve.
+ * (tarifario/config_sitio) depende de quién esté logueado, así que una vez
+ * resuelta la sesión, las 2 cargas de datos arrancan CONCURRENTES entre sí.
+ * `deps.cargarTarifario`/`cargarConfigSitio` nunca se invocan hasta que
+ * `resolverSesion` resuelve.
+ *
+ * ⚠️ Primera pantalla /tarifario B2C (carga por pestaña): `cargarTarifario`
+ * aquí es SOLO la pestaña "Paquetes" inicial (`cargarResumenTarifario(...,
+ * { soloModulos: ["bloqueo"] })`, ver resumen.ts) — `getProgramasResumen()`
+ * dejó de pasarse a este orquestador porque ya NO es parte del render
+ * bloqueante: una carga de Programas lenta no debe retrasar el buscador ni
+ * las tarjetas de Paquetes. Programas, Porción terrestre, Receptivos y
+ * Dinámicos se cargan bajo demanda al abrir cada pestaña (ver
+ * app/tarifario/cargaDiferidaActions.ts y el estado cliente de
+ * TarifarioPublic.tsx) — nunca dentro de este trío concurrente.
  */
-export async function orquestarCargaPublica<TSesion, TDatos, TProgramas, TConfig>(deps: {
+export async function orquestarCargaPublica<TSesion, TDatos, TConfig>(deps: {
   resolverSesion: () => Promise<TSesion>;
   cargarTarifario: () => Promise<TDatos>;
-  cargarProgramas: () => Promise<TProgramas>;
   cargarConfigSitio: () => Promise<TConfig>;
-}): Promise<{ sesion: TSesion; datos: TDatos; programas: TProgramas; configSitio: TConfig }> {
+}): Promise<{ sesion: TSesion; datos: TDatos; configSitio: TConfig }> {
   const sesion = await deps.resolverSesion();
-  const { datos, programas, configSitio } = await ejecutarConcurrentes({
+  const { datos, configSitio } = await ejecutarConcurrentes({
     datos: deps.cargarTarifario,
-    programas: deps.cargarProgramas,
     configSitio: deps.cargarConfigSitio,
   });
-  return { sesion, datos, programas, configSitio };
+  return { sesion, datos, configSitio };
 }
 
 /**

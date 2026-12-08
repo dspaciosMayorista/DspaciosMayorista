@@ -1,6 +1,9 @@
-import { test, describe } from "node:test";
+import { test, describe, afterEach } from "node:test";
 import assert from "node:assert/strict";
-import { claveDetalleHotel, claveDetalleSalida, claveDetalleEmpaquetado, claveDetallePaquete, conCacheDetalle } from "../lib/tarifario/detalleCliente.ts";
+import {
+  claveDetalleHotel, claveDetalleSalida, claveDetalleEmpaquetado, claveDetallePaquete, conCacheDetalle,
+  conCacheValor, expiracionDeModuloDiferido, __establecerTtlParaPruebas, __resetCacheParaPruebas,
+} from "../lib/tarifario/detalleCliente.ts";
 import type { ComboIdentidad } from "../lib/tarifario/comboKey.ts";
 
 // EJECUCIÓN REAL de `claveDetalleHotel()`/`claveDetalleSalida()`/
@@ -138,5 +141,54 @@ describe("conCacheDetalle() — dedup + reutilización + nunca cachea un fallo (
     await conCacheDetalle(clave, cargar);
     await conCacheDetalle(clave, cargar);
     assert.equal(llamadas, 2, "un ok:false nunca se sirve desde caché — cada intento vuelve a llamar");
+  });
+});
+
+// ─── Tercera ronda — conCacheValor(): reutilización acotada al MENOR plazo
+// entre el TTL y el vencimiento efectivo (`vigenteHasta`) ──────────────────
+describe("conCacheValor() — reutiliza SOLO hasta el MENOR entre el TTL y `vigenteHasta`", () => {
+  afterEach(() => __resetCacheParaPruebas());
+
+  test("vigenteHasta MÁS CERCA que el TTL: la entrada expira ahí, nunca espera el TTL completo", async () => {
+    __establecerTtlParaPruebas(10_000); // TTL largo a propósito — lo que debe mandar es vigenteHasta
+    const clave = "prueba:vigencia-manda";
+    const vigenteHasta = Date.now() + 20;
+    await conCacheValor(clave, async () => ({ ok: true as const, valor: "x", vigenteHasta }));
+    const expira = expiracionDeModuloDiferido(clave);
+    assert.ok(expira !== null && expira <= vigenteHasta + 1, "la expiración efectiva debe quedar en vigenteHasta, no en el TTL (10s después)");
+  });
+
+  test("TTL MÁS CERCA que vigenteHasta (o sin vigenteHasta): manda el TTL", async () => {
+    __establecerTtlParaPruebas(30);
+    const clave = "prueba:ttl-manda";
+    const antes = Date.now();
+    await conCacheValor(clave, async () => ({ ok: true as const, valor: "x", vigenteHasta: Date.now() + 10_000 }));
+    const expira = expiracionDeModuloDiferido(clave);
+    assert.ok(expira !== null && expira <= antes + 30 + 5, "la expiración efectiva debe quedar cerca del TTL (30ms), no de vigenteHasta (10s después)");
+  });
+
+  test("sin vigenteHasta (undefined/null, ej. Programas/Dinámicos): queda acotada solo por el TTL", async () => {
+    __establecerTtlParaPruebas(30);
+    const clave = "prueba:sin-vigencia";
+    const antes = Date.now();
+    await conCacheValor(clave, async () => ({ ok: true as const, valor: "x" }));
+    const expira = expiracionDeModuloDiferido(clave);
+    assert.ok(expira !== null && expira <= antes + 30 + 5);
+  });
+
+  test("ya vencida (vigenteHasta en el pasado): la SIGUIENTE llamada dispara una consulta real, nunca reutiliza el valor vencido", async () => {
+    __establecerTtlParaPruebas(10_000);
+    const clave = "prueba:ya-vencida";
+    let llamadas = 0;
+    const cargar = async () => { llamadas++; return { ok: true as const, valor: `v${llamadas}`, vigenteHasta: Date.now() - 1000 }; };
+    const r1 = await conCacheValor(clave, cargar);
+    const r2 = await conCacheValor(clave, cargar);
+    assert.equal(llamadas, 2, "una entrada con vigenteHasta ya pasado nunca debe reutilizarse para la siguiente llamada");
+    assert.equal(r1.ok && r1.valor, "v1");
+    assert.equal(r2.ok && r2.valor, "v2", "la segunda llamada trae un resultado FRESCO, no el vencido de la primera");
+  });
+
+  test("expiracionDeModuloDiferido: null para una clave que nunca se pidió", () => {
+    assert.equal(expiracionDeModuloDiferido("prueba:nunca-se-pidio"), null);
   });
 });

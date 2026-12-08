@@ -586,11 +586,17 @@ describe("TarifarioPublic.tsx / page.tsx — hilo completo de props hasta VistaB
   // armaban a partir de `filasVisibles` (hoteles persona) — un hotel unidad
   // nunca tenía foto/estrellas/badges reales aunque el hotel SÍ los tuviera
   // configurados en el catálogo.
-  test("P2: page.tsx carga cargarInfoHotelesBernalo con los hotelId de unidad y fusiona el resultado en fotosPorHotel/infoPorHotel antes de pasarlos a TarifarioPublic", () => {
+  // Segunda ronda: ya no hay ningún dato "persona"/legacy que fusionar en
+  // page.tsx (Paquetes/Porción terrestre/Receptivos son carga diferida, sin
+  // datos todavía en el servidor) — fotosPorHotel/infoPorHotel de Bernalo
+  // viajan TAL CUAL a TarifarioPublic, que los fusiona con lo que cada
+  // módulo diferido va trayendo (mismo criterio, ahora en el cliente).
+  test("P2: page.tsx carga cargarInfoHotelesBernalo con los hotelId de unidad y pasa fotosPorHotel/infoPorHotel (exclusivamente Bernalo) tal cual a TarifarioPublic", () => {
     assert.match(fuentePage, /cargarInfoHotelesBernalo/);
     assert.match(fuentePage, /const hotelIdsBernalo = \[\.\.\.new Set\(hotelesBernalo\.map\(\(h\) => h\.hotelId\)\)\];/);
-    assert.match(fuentePage, /const fotosPorHotel = \{ \.\.\.fotosPorHotelLegacy, \.\.\.resultadoInfoBernalo\.fotosPorHotel \};/);
-    assert.match(fuentePage, /const infoPorHotel = \{ \.\.\.infoPorHotelLegacy, \.\.\.resultadoInfoBernalo\.infoPorHotel \};/);
+    assert.match(fuentePage, /const fotosPorHotel = resultadoInfoBernalo\.fotosPorHotel;/);
+    assert.match(fuentePage, /const infoPorHotel = resultadoInfoBernalo\.infoPorHotel;/);
+    assert.doesNotMatch(fuentePage, /fotosPorHotelLegacy|infoPorHotelLegacy/, "ya no existe ningún dato persona/legacy que fusionar en el servidor");
   });
 
   // P5 (hallazgo confirmado, validación final): `cargarInfoHotelesBernalo`

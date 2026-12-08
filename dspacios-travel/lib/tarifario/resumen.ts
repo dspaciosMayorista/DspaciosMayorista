@@ -67,6 +67,9 @@ import { combinarTernario, etiquetaCondicion, etiquetaPolitica, type EvidenciaTe
 const COLUMNAS_RESUMEN =
   "modulo, paquete_id, paquete_nombre, bloqueo_id, bloqueo_label, empaquetado_id, salida_id, hotel_id, hotel_nombre, servicio_id, servicio_nombre, destino_id, destino_nombre, categoria, regimen, fecha_ida, fecha_regreso, noches, moneda, precio_sencilla, precio_doble, precio_triple, precio_multiple, precio_nino, precio_nino2, precio_infante, desde_adulto, desde_general, descripcion, recargo_individual, tipo_tarifa, desde_entrada_doble";
 
+/** Claves de acomodación de una fila de resumen — las 7 columnas pivoteadas por la migración 162/302 (`precio_<clave>`). Compartida por `resumenCliente.ts` (servidor y cliente) para no duplicar el mapeo acomodación→columna. */
+export type AcomClave = "sencilla" | "doble" | "triple" | "multiple" | "nino" | "nino2" | "infante";
+
 export type FilaResumen = {
   modulo: "bloqueo" | "porcion_terrestre" | "servicios" | "dinamico";
   paquete_id: number;
@@ -107,6 +110,34 @@ export type FilaResumen = {
   tipo_tarifa: string | null;
   /** #43/#60 entrega 6 (302): entrada de la estadía que justifica el «desde» DOBLE (porción con grupos; null = sin justificación). */
   desde_entrada_doble?: string | null;
+  /**
+   * Cuarta ronda ("retira de inmediato esa oferta o acomodación al vencer
+   * un precio") — instante (ms epoch) más próximo en que CUALQUIER vigencia
+   * que sostiene ESTA fila (nunca otra) deja de estar verificada; `null`/
+   * ausente = sin tope conocido. Calculado en lib/tarifario/vigencia.ts/
+   * filtrosPostCarga.ts; lo usa EXCLUSIVAMENTE el cliente (carga diferida
+   * por pestaña) para retirar esta fila en el instante exacto, sin esperar
+   * una consulta nueva — nunca para decidir nada en el servidor (eso ya lo
+   * decidió `aplicarFiltrosPostCarga`, que nunca publica una fila cuya
+   * vigencia ya venció).
+   */
+  vigente_hasta?: number | null;
+  /**
+   * Quinta ronda ("conserva el vencimiento por acomodación en las filas
+   * agrupadas") — instante (ms epoch) propio de CADA acomodación de ESTA
+   * fila (`precio_<clave>`), nunca el de otra columna del mismo combo:
+   * `depurarPreciosResumen` (lib/tarifario/vigencia.ts) lo escribe por
+   * columna, a partir de las vigencias de `hotel_temporadas` que sostienen
+   * esa columna específica. `vigente_hasta` (arriba) sigue siendo el MENOR
+   * de este mapa — se conserva para el agregado de módulo/caché, nunca se
+   * reemplaza por este campo. Ausente/sin la clave = sin tope conocido por
+   * esta vía para esa acomodación. Lo usa EXCLUSIVAMENTE el cliente (carga
+   * diferida por pestaña) para retirar SOLO el precio de una acomodación
+   * (y recalcular `desde_adulto`/`desde_general` con las que sobreviven) en
+   * el instante exacto, sin esperar una consulta nueva ni retirar la fila
+   * entera — nunca para decidir nada en el servidor.
+   */
+  vigentePorAcom?: Partial<Record<AcomClave, number | null>>;
 };
 
 const PAGE = 1000;
@@ -163,8 +194,22 @@ export type ResultadoResumenPaginado =
  * de 2 filas por pedido, más de 3 páginas, con claves que empatarían bajo el
  * orden anterior de 5 columnas).
  */
+/**
+ * `modulos`: carga por módulo (primera pantalla de /tarifario, visitante
+ * B2C — ver app/tarifario/page.tsx, app/tarifario/cargaDiferidaActions.ts).
+ * Sin este argumento, el comportamiento es EXACTAMENTE el de siempre (todos
+ * los módulos) — así /dashboard/reservar y el camino histórico no cambian
+ * en nada.
+ *
+ * ⚠️ El filtro va EN LA CONSULTA (`.in("modulo", modulos)`), ANTES de
+ * paginar — nunca se trae la página completa para descartarla después en
+ * JS. Cada página ya viene acotada al módulo pedido, así que el total de
+ * filas/páginas transportadas es proporcional al módulo, no al catálogo
+ * completo.
+ */
 export async function cargarFilasResumenPaginado(
-  sb: SupabaseClient<Database>
+  sb: SupabaseClient<Database>,
+  modulos?: readonly FilaResumen["modulo"][]
 ): Promise<ResultadoResumenPaginado> {
   const filas: FilaResumen[] = [];
   let from = 0;
@@ -180,6 +225,7 @@ export async function cargarFilasResumenPaginado(
       };
     }
     let q = sb.from("tarifario_resumen").select(COLUMNAS_RESUMEN);
+    if (modulos?.length) q = q.in("modulo", modulos);
     for (const col of ORDEN_TOTAL_RESUMEN) q = q.order(col);
     const { data: page, error } = await q.range(from, from + PAGE - 1);
     paginasConsultadas++;
@@ -192,6 +238,26 @@ export async function cargarFilasResumenPaginado(
     from += page.length;
   }
   return { ok: true, filas, paginasConsultadas };
+}
+
+/**
+ * Sonda barata de existencia — primera pantalla de /tarifario (B2C): decide
+ * si un botón de pestaña (Programas/Dinámicos) o la guarda "Tarifario en
+ * preparación" deben considerar un módulo, SIN pagar su catálogo completo
+ * (diferido a cuando el visitante abre esa pestaña). `head:true` → PostgREST
+ * no transporta filas, solo el conteo; el filtro de módulo va en la MISMA
+ * consulta. Un error TÉCNICO se trata best-effort (`false`, nunca bloquea).
+ */
+export async function hayFilasResumen(
+  sb: SupabaseClient<Database>,
+  modulos: readonly FilaResumen["modulo"][]
+): Promise<boolean> {
+  const { count, error } = await sb
+    .from("tarifario_resumen")
+    .select("modulo", { head: true, count: "exact" })
+    .in("modulo", modulos);
+  if (error) return false;
+  return (count ?? 0) > 0;
 }
 
 // Fila de `hotel_temporadas` para el cálculo de condición/badge — paginada
@@ -238,6 +304,20 @@ export type DatosResumenTarifario = {
   // buscada) sin recurrir a `condicionPorOferta` (que en exploración agrega
   // rangos genéricos del paquete, no la fecha exacta de una búsqueda real).
   restriccionPorPaquete: Record<number, { condicionNoNeutra: boolean; restriccionNoNeutra: boolean }>;
+  /**
+   * "Vencimiento efectivo" (ver lib/tarifario/filtrosPostCarga.ts) — instante
+   * (ms epoch) más próximo en el que CUALQUIER vigencia verificada que
+   * sostiene una fila de `filasVisibles`/`filasAddon` deja de ser vigente;
+   * `null` = ninguna de las fuentes con fecha límite conocida (hotel_
+   * temporadas/empaquetados/salidas dinámicas) aplica aquí. Lo usa
+   * exclusivamente la carga diferida por pestaña del tarifario público
+   * (app/tarifario/cargaDiferidaActions.ts + lib/tarifario/detalleCliente.ts)
+   * para acotar cuánto tiempo puede reutilizar en caché esta respuesta —
+   * nunca para decidir qué filas mostrar (eso ya está resuelto en
+   * `filasVisibles`). `/dashboard/tarifario`/`/dashboard/reservar` reciben
+   * el mismo campo pero no lo usan (no cachean por TTL).
+   */
+  vigenteHasta: number | null;
 };
 
 export const MSG_ERROR_CARGAR_TARIFARIO = "No fue posible cargar el tarifario en este momento. Intenta nuevamente en unos segundos.";
@@ -256,12 +336,31 @@ export type ResultadoResumenTarifario =
  * directamente sobre esas filas de resumen; la matriz completa por
  * acomodación solo llega vía `app/tarifario/detalle-actions.ts`.
  */
+export type OpcionesResumenTarifario = {
+  /**
+   * Carga por módulo (primera pantalla de /tarifario, visitante B2C — ver
+   * app/tarifario/page.tsx y app/tarifario/cargaDiferidaActions.ts): sin esta
+   * opción el comportamiento es EXACTAMENTE el de siempre (todos los
+   * módulos) — así /dashboard/reservar y el camino histórico no cambian en
+   * nada. Con `soloModulos`, el filtro va EN LA CONSULTA a `tarifario_resumen`
+   * (`cargarFilasResumenPaginado(sb, soloModulos)`, `.in("modulo", ...)` antes
+   * de `.range()`) — nunca se pagina el catálogo completo para descartar
+   * filas después en JS. El resto de la función queda intacto (misma
+   * vigencia, mismos cupos, mismo enriquecimiento), solo que computado sobre
+   * las filas que la consulta ya trajo acotadas. Nunca se reimplementa
+   * ninguna regla de vigencia/cupos/enriquecimiento para este modo: es la
+   * MISMA función operando sobre menos datos de entrada.
+   */
+  soloModulos?: FilaResumen["modulo"][];
+};
+
 export async function cargarResumenTarifario(
   sb: SupabaseClient<Database>, flujo: string, flujoId: string,
-  admin: SupabaseClient<Database> | null = process.env.SUPABASE_SERVICE_ROLE_KEY ? createAdminClient() : null
+  admin: SupabaseClient<Database> | null = process.env.SUPABASE_SERVICE_ROLE_KEY ? createAdminClient() : null,
+  opciones?: OpcionesResumenTarifario
 ): Promise<ResultadoResumenTarifario> {
   const _tResumen0 = performance.now();
-  const pag = await cargarFilasResumenPaginado(sb);
+  const pag = await cargarFilasResumenPaginado(sb, opciones?.soloModulos);
   if (!pag.ok) {
     registrarEtapa(flujo, flujoId, "resumen_inicial", Math.round(performance.now() - _tResumen0), "error");
     registrarErrorTecnico(flujo, flujoId, "resumen_inicial", "error_carga_tarifario_resumen", pag.error);
@@ -287,7 +386,7 @@ export async function cargarResumenTarifario(
   // `filas_resumen_db`: lo que la vista devolvió CRUDO (antes de vigencia/
   // hoy-fecha/empaquetados) — la magnitud que debe acercarse a
   // "hoteles/salidas", nunca a las ~17.197 filas de `tarifario_resultado`.
-  registrarDatoPagina(flujo, flujoId, "resumen_inicial", `filas_resumen_db=${filas.length} paginas=${pag.paginasConsultadas} consultas_iniciales=${pag.paginasConsultadas}`);
+  registrarDatoPagina(flujo, flujoId, "resumen_inicial", `filas_resumen_db=${filas.length} paginas=${pag.paginasConsultadas} consultas_iniciales=${pag.paginasConsultadas} modulos=${opciones?.soloModulos?.join(",") ?? "todos"}`);
   if (faltaServiceRoleConHotelVerificable) {
     registrarErrorTecnico(
       flujo, flujoId, "resumen_inicial", "error_falta_service_role_con_filas_hotel_verificables",
@@ -787,6 +886,7 @@ export async function cargarResumenTarifario(
       cuposPorBloqueo, origenPorBloqueo, origenPorSalida, fotosPorHotel, galeriaPorHotel, fotosPorServicio,
       infoPorHotel, capPorHotel, planesInfo, ventanaPorPaquete, descripcionPorPaquete,
       prioridadesRecomendados, condicionPorOferta, politicaPorOferta, restriccionPorPaquete: restriccionPorPaqueteRecord,
+      vigenteHasta: resFiltros.vigenteHasta,
     },
   };
 }

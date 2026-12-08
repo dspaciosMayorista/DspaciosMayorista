@@ -5,6 +5,7 @@ import { ACOMS_DIN, pvpDeNeto, totalPorPersona, type PaqueteDin, type PrecioAcom
 import type { ReglasHotelDin } from "@/lib/paqueteDinamico/menores";
 import type { ResumenFicha } from "@/lib/paqueteDinamico/servicioFicha";
 import { opcionesDelPaquete, type FilaHotelDin, type FilaPaqueteDin, type FilaServicioDin, type FilaVueloDin } from "@/lib/paqueteDinamico/modelo";
+import { finVigenciaInstante } from "@/lib/fechaNegocio";
 
 export const FOTO_HOTEL_PREDETERMINADA = "/marca/hotel-predeterminado.svg";
 
@@ -20,6 +21,16 @@ export type DinamicoPublico = {
   id: number; nombre: string; moneda: string; destino: string; noches: number; descripcion: string; incluye: string[]; noIncluye: string[];
   compraFin: string | null; hoteles: HotelPublico[]; vuelos: { id: number; etiqueta: string; fechaIda: string | null; fechaRegreso: string | null; detalle: VueloDetalle | null }[]; servicios: { id: number; nombre: string; ficha: ResumenFicha | null }[];
   opciones: OpcionPublica[]; usaVuelo: boolean; usaHotel: boolean; usaServicios: boolean;
+  /**
+   * Cuarta ronda ("propaga también el límite efectivo... el de la pestaña
+   * Dinámicos") — instante (ms epoch) en que `compraFin` deja de cubrir
+   * "hoy" (`finVigenciaInstante`, lib/fechaNegocio.ts); `null` = sin
+   * `compraFin` (sin tope conocido). La pestaña "Dinámicos" (nivel
+   * superior) lee `paquete_din` directamente — nunca pasa por
+   * lib/reservar/salidaDinamicaVigente.ts, así que calcularlo acá no toca
+   * ningún archivo protegido del frente #62/#63.
+   */
+  vigenteHasta: number | null;
 };
 
 const lineas = (t: string | null | undefined) => (t ?? "").split("\n").map((x) => x.trim()).filter(Boolean);
@@ -50,7 +61,7 @@ export function vistaPublica(p: FilaPaqueteDin & { destino: string; compra_fin: 
   const desdeHotel = (id: number | null) => Math.min(...opciones.filter((o) => o.hotelId === id).map((o) => o.desdePorPersona));
   return {
     id: p.id, nombre: p.nombre, moneda: p.moneda, destino: p.destino, noches: p.noches, descripcion: p.descripcion ?? "", incluye: lineas(p.incluye), noIncluye: lineas(p.no_incluye),
-    compraFin: p.compra_fin, usaVuelo: p.usa_vuelo, usaHotel: p.usa_hotel, usaServicios: p.usa_servicios,
+    compraFin: p.compra_fin, vigenteHasta: finVigenciaInstante(p.compra_fin), usaVuelo: p.usa_vuelo, usaHotel: p.usa_hotel, usaServicios: p.usa_servicios,
     hoteles: p.usa_hotel ? hoteles.filter((h) => opciones.some((o) => o.hotelId === h.id)).map((h) => ({
       id: h.id, nombre: h.nombre, categoria: h.categoria ?? "", regimen: h.regimen ?? "", descripcion: h.descripcion ?? "", foto: h.foto_url?.trim() || FOTO_HOTEL_PREDETERMINADA, estrellas: h.estrellas ?? null, ubicacion: h.ubicacion?.trim() ?? "", desde: desdeHotel(h.id),
       reglas: ctx.reglasHotel?.get(h.id) ?? null, categorias: ctx.opcionesHotel?.get(h.id)?.categorias ?? [], regimenes: ctx.opcionesHotel?.get(h.id)?.regimenes ?? [],

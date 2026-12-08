@@ -83,6 +83,30 @@ export type ResultadoProgramasResumen = {
   error: unknown;
 };
 
+/**
+ * Sonda barata de existencia — primera pantalla de /tarifario (B2C): decide
+ * si el botón de la pestaña "Programas" se muestra, SIN pagar el resumen
+ * completo (categorías/ciudades/salidas/precios de `getProgramasResumen`,
+ * diferido a cuando el visitante abre esa pestaña — ver
+ * app/tarifario/cargaDiferidaActions.ts). Mismo filtro de visibilidad
+ * pública exacto que `getProgramasResumen(sb, true)` (publicado Y con
+ * destino fijo), `head:true` → PostgREST no transporta filas, solo el
+ * conteo. Un error TÉCNICO se trata best-effort (mismo criterio que el
+ * resto de "datos auxiliares" best-effort de la página): nunca bloquea el
+ * tarifario, solo oculta la pestaña esa carga — el contenido real (la
+ * carga diferida al abrir la pestaña) sigue siendo autoritativo.
+ */
+export async function hayProgramasPublicados(sb: SB): Promise<boolean> {
+  const { count, error } = await sb
+    .from("programas")
+    .select("id", { head: true, count: "exact" })
+    .eq("activo", true)
+    .eq("publicado", true)
+    .not("destino_fijo_id", "is", null);
+  if (error) return false;
+  return (count ?? 0) > 0;
+}
+
 /** Resumen de programas para el tarifario (con precio "desde" en PVP). */
 export async function getProgramasResumen(sb: SB, soloPublicados = true): Promise<ResultadoProgramasResumen> {
   let q = sb

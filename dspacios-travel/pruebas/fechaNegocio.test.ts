@@ -4,8 +4,8 @@
 import { test, afterEach, mock } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { fechaNegocio, fechaElegidaONegocio, ZONA_NEGOCIO } from "../lib/fechaNegocio.ts";
-import { hoyISO } from "../lib/calc/paquetes.ts";
+import { fechaNegocio, fechaElegidaONegocio, ZONA_NEGOCIO, finVigenciaInstante, menorInstante } from "../lib/fechaNegocio.ts";
+import { hoyISO, compraVigente } from "../lib/calc/paquetes.ts";
 import { hoyBogota as hoyBogotaVigencia } from "../lib/cotizacion/vigencia.ts";
 import { hoyBogota as hoyBogotaOrigen } from "../lib/reservar/origen.ts";
 import { hoy as hoyCondicionPago } from "../lib/cotizacion/condicionPago.ts";
@@ -68,6 +68,44 @@ test("los helpers previos (hoyISO, hoyBogota ×2) delegan en la misma regla", ()
     assert.equal(hoyBogotaOrigen(d), fechaNegocio(d));
   }
   assert.equal(hoyISO(), fechaNegocio());
+});
+
+// Tercera ronda /tarifario (B2C) — "limita la reutilización al vencimiento
+// efectivo de las vigencias verificadas": `finVigenciaInstante(compra_fin)`
+// es el instante EXACTO (ms epoch) en que una vigencia con ese `compra_fin`
+// deja de cubrir "hoy" — la medianoche de Bogotá del día SIGUIENTE. Reloj
+// controlado (mismo patrón que el resto de este archivo): un instante justo
+// ANTES de esa medianoche todavía debe tratarse como "antes de vencer"
+// (comparando con `compraVigente`, la regla real que ya usa el servidor), y
+// uno justo DESPUÉS como "ya vencida" — exactamente el cruce de medianoche
+// en Bogotá, nunca un día antes ni un día después.
+test("finVigenciaInstante: el instante exacto en que compra_fin='2026-12-04' deja de cubrir 'hoy' es la medianoche de Bogotá del 2026-12-05 (05:00 UTC)", () => {
+  const limite = finVigenciaInstante("2026-12-04");
+  assert.equal(new Date(limite!).toISOString(), "2026-12-05T05:00:00.000Z");
+});
+
+test("finVigenciaInstante: cruce real de medianoche en Bogotá — justo antes del instante, compraVigente(hoy) sigue true; justo después, ya es false", () => {
+  const limite = finVigenciaInstante("2026-12-04")!;
+  const antes = new Date(limite - 1);
+  const despues = new Date(limite);
+  assert.equal(fechaNegocio(antes), "2026-12-04", "1ms antes del límite, el día de negocio todavía es el día que vence");
+  assert.equal(fechaNegocio(despues), "2026-12-05", "en el instante exacto, el día de negocio ya cruzó");
+  assert.equal(compraVigente({ compra_fin: "2026-12-04" }, fechaNegocio(antes)), true, "1ms antes del límite, la vigencia todavía cubre 'hoy'");
+  assert.equal(compraVigente({ compra_fin: "2026-12-04" }, fechaNegocio(despues)), false, "en el instante exacto del límite, la vigencia ya no cubre 'hoy'");
+});
+
+test("finVigenciaInstante: sin compra_fin (null/vacío/inválida) no hay tope — null", () => {
+  for (const v of [null, undefined, "", "no-es-una-fecha"]) {
+    assert.equal(finVigenciaInstante(v as string | null | undefined), null, JSON.stringify(v));
+  }
+});
+
+test("menorInstante: el menor de dos topes; null solo si AMBOS lo son (sin tope conocido)", () => {
+  assert.equal(menorInstante(100, 200), 100);
+  assert.equal(menorInstante(200, 100), 100);
+  assert.equal(menorInstante(null, 100), 100, "sin tope de un lado, manda el otro");
+  assert.equal(menorInstante(100, null), 100);
+  assert.equal(menorInstante(null, null), null, "sin tope conocido por ningún lado");
 });
 
 test("condicionPago.hoy() (respaldo sin fechaPago) es el día de Bogotá, también desde las 19:00", () => {

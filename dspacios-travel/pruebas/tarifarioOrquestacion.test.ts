@@ -113,18 +113,16 @@ describe("orquestarCargaReservar() — liberarVencidas TERMINA antes de que carg
   });
 });
 
-describe("orquestarCargaPublica() — sesión resuelve ANTES de que datos/programas/config_sitio se invoquen; las 3 arrancan juntas", () => {
-  test("datos/programas/configSitio no se invocan mientras la sesión sigue pendiente", async () => {
+describe("orquestarCargaPublica() — sesión resuelve ANTES de que datos/config_sitio se invoquen; las 2 arrancan juntas (programas ya NO forma parte de este trío — ver cargaDiferidaActions.ts)", () => {
+  test("datos/configSitio no se invocan mientras la sesión sigue pendiente", async () => {
     const invocadas: string[] = [];
     const dSesion = diferida<{ user: null }>();
     const dDatos = diferida<number>();
-    const dProgramas = diferida<number>();
     const dConfig = diferida<number>();
 
     const promesa = orquestarCargaPublica({
       resolverSesion: () => { invocadas.push("sesion"); return dSesion.promesa; },
       cargarTarifario: () => { invocadas.push("datos"); return dDatos.promesa; },
-      cargarProgramas: () => { invocadas.push("programas"); return dProgramas.promesa; },
       cargarConfigSitio: () => { invocadas.push("config"); return dConfig.promesa; },
     });
 
@@ -133,11 +131,11 @@ describe("orquestarCargaPublica() — sesión resuelve ANTES de que datos/progra
 
     dSesion.resolver({ user: null });
     await Promise.resolve(); await Promise.resolve(); await Promise.resolve();
-    assert.deepEqual(invocadas, ["sesion", "datos", "programas", "config"], "las 3 cargas de datos deben arrancar JUNTAS después de la sesión");
+    assert.deepEqual(invocadas, ["sesion", "datos", "config"], "las 2 cargas de datos deben arrancar JUNTAS después de la sesión");
 
-    dConfig.resolver(1); dDatos.resolver(2); dProgramas.resolver(3);
+    dConfig.resolver(1); dDatos.resolver(2);
     const r = await promesa;
-    assert.deepEqual(r, { sesion: { user: null }, datos: 2, programas: 3, configSitio: 1 });
+    assert.deepEqual(r, { sesion: { user: null }, datos: 2, configSitio: 1 });
   });
 });
 
