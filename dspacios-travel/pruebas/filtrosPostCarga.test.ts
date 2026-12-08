@@ -1,9 +1,27 @@
-import { test, describe } from "node:test";
+import { test, describe, afterEach, mock } from "node:test";
 import assert from "node:assert/strict";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { Database } from "../types/database.ts";
 import { aplicarFiltrosPostCarga } from "../lib/tarifario/filtrosPostCarga.ts";
 import { hoyISO } from "../lib/calc/paquetes.ts";
+import { finVigenciaInstante } from "../lib/fechaNegocio.ts";
+
+// Reloj controlado para los casos de "vencimiento efectivo" que fijan un
+// `compra_fin` literal (ej. "2026-12-04"): sin esto, esos casos dependen de
+// la fecha REAL del equipo en que corre la prueba — ya pasaron una vez
+// (quedaron "vencidos" de verdad el día que el calendario real cruzó esa
+// fecha) y volverían a fallar cada vez que el calendario avance más allá del
+// siguiente literal. `AHORA_CONTROLADA` queda fija, antes de cualquiera de
+// los literales que usan estos casos (2026-12-04/2026-12-10), para que
+// "vigente"/"vencida"/"la que vence primero" sigan siendo exactamente lo que
+// cada caso describe, sin importar cuándo se ejecute realmente la prueba ni
+// tocar la fecha del sistema. `mock.timers.enable({ apis: ["Date"] })` hace
+// que `new Date()`/`Date.now()` (y por lo tanto `hoyISO()`/`fechaNegocio()`,
+// que llaman a `new Date()` sin argumento) devuelvan este instante — nunca
+// afecta a `Date.parse(stringLiteral)` ni a los `new Date(stringLiteral)`
+// con argumento explícito, que sigue siendo el parseo real de esa fecha.
+const AHORA_CONTROLADA = new Date("2026-12-01T12:00:00-05:00");
+afterEach(() => { mock.timers.reset(); });
 
 // EJECUCIÓN REAL de aplicarFiltrosPostCarga() — factorización de los 3
 // filtros que antes vivían solo dentro de cargarDatosTarifario() (vigencia
@@ -276,5 +294,150 @@ describe("aplicarFiltrosPostCarga() — salidas dinámicas (#62)", () => {
     assert.ok(r.errorEmpaquetado);
     assert.equal(r.errorSalida, null);
     assert.deepEqual(idsSalida(r.filas), [1], "la salida vigente se conserva; la fila del empaquetado fallido se oculta");
+  });
+});
+
+// ─── Tercera ronda — "vencimiento efectivo" de las vigencias verificadas ───
+// `aplicarFiltrosPostCarga` acumula, junto con `filas`, el MENOR instante
+// (`vigenteHasta`) en que CUALQUIER vigencia que sostiene una fila
+// SOBREVIVIENTE deja de cubrir "hoy" — ver lib/tarifario/vigencia.ts y la
+// nota de `ResultadoFiltrosPostCarga`. Lo usa el cliente (carga diferida por
+// pestaña) para acotar cuánto tiempo puede reutilizar la respuesta sin
+// volver a verificar — nunca para decidir qué filas mostrar (eso ya está
+// resuelto arriba).
+describe("aplicarFiltrosPostCarga() — vigenteHasta (vencimiento efectivo, tercera ronda)", () => {
+  test("una fila de hotel sobreviviente con compra_fin: vigenteHasta = finVigenciaInstante(compra_fin) de esa temporada", async () => {
+    mock.timers.enable({ apis: ["Date"], now: AHORA_CONTROLADA });
+    const admin = clienteFalso({
+      hotel_temporadas: { data: [{ id: 1, hotel_id: 10, compra_inicio: null, compra_fin: "2026-12-04" }], error: null },
+      empaquetados: { data: [], error: null },
+    });
+    const filas = [filaBase({
+      modulo: "bloqueo", hotel_id: 10, categoria: "Estandar", regimen: "PC", fecha_ida: MANIANA,
+      procedencia_temporadas: [{ temporada: "ALTA", temporada_id: 1, es_promocion: false, precio_final_autoritativo: false }],
+    })];
+    const r = await aplicarFiltrosPostCarga(admin, filas);
+    assert.equal(r.filas.length, 1);
+    assert.equal(r.vigenteHasta, finVigenciaInstante("2026-12-04"));
+  });
+
+  test("dos hoteles sobrevivientes con compra_fin distinto: vigenteHasta es el MENOR (el que vence primero)", async () => {
+    mock.timers.enable({ apis: ["Date"], now: AHORA_CONTROLADA });
+    const admin = clienteFalso({
+      hotel_temporadas: {
+        data: [
+          { id: 1, hotel_id: 10, compra_inicio: null, compra_fin: "2026-12-10" },
+          { id: 2, hotel_id: 20, compra_inicio: null, compra_fin: "2026-12-04" }, // vence primero
+        ],
+        error: null,
+      },
+      empaquetados: { data: [], error: null },
+    });
+    const filas = [
+      filaBase({ modulo: "bloqueo", hotel_id: 10, fecha_ida: MANIANA, procedencia_temporadas: [{ temporada: "ALTA", temporada_id: 1, es_promocion: false, precio_final_autoritativo: false }] }),
+      filaBase({ modulo: "bloqueo", hotel_id: 20, fecha_ida: MANIANA, procedencia_temporadas: [{ temporada: "ALTA", temporada_id: 2, es_promocion: false, precio_final_autoritativo: false }] }),
+    ];
+    const r = await aplicarFiltrosPostCarga(admin, filas);
+    assert.equal(r.filas.length, 2);
+    assert.equal(r.vigenteHasta, finVigenciaInstante("2026-12-04"), "manda el que vence ANTES, no el último evaluado");
+  });
+
+  test("hotel_temporadas sin compra_fin (null, sin tope) + otro CON compra_fin: vigenteHasta es el del que SÍ tiene tope (null nunca 'gana')", async () => {
+    mock.timers.enable({ apis: ["Date"], now: AHORA_CONTROLADA });
+    const admin = clienteFalso({
+      hotel_temporadas: {
+        data: [
+          { id: 1, hotel_id: 10, compra_inicio: null, compra_fin: null },
+          { id: 2, hotel_id: 20, compra_inicio: null, compra_fin: "2026-12-04" },
+        ],
+        error: null,
+      },
+      empaquetados: { data: [], error: null },
+    });
+    const filas = [
+      filaBase({ modulo: "bloqueo", hotel_id: 10, fecha_ida: MANIANA, procedencia_temporadas: [{ temporada: "ALTA", temporada_id: 1, es_promocion: false, precio_final_autoritativo: false }] }),
+      filaBase({ modulo: "bloqueo", hotel_id: 20, fecha_ida: MANIANA, procedencia_temporadas: [{ temporada: "ALTA", temporada_id: 2, es_promocion: false, precio_final_autoritativo: false }] }),
+    ];
+    const r = await aplicarFiltrosPostCarga(admin, filas);
+    assert.equal(r.filas.length, 2);
+    assert.equal(r.vigenteHasta, finVigenciaInstante("2026-12-04"));
+  });
+
+  test("ninguna fuente con fecha límite conocida: vigenteHasta es null (sin tope — la reutilización queda acotada solo por el TTL plano)", async () => {
+    const admin = clienteFalso({
+      hotel_temporadas: { data: [{ id: 1, hotel_id: 10, compra_inicio: null, compra_fin: null }], error: null },
+      empaquetados: { data: [], error: null },
+    });
+    const filas = [filaBase({ modulo: "bloqueo", hotel_id: 10, fecha_ida: MANIANA, procedencia_temporadas: [{ temporada: "ALTA", temporada_id: 1, es_promocion: false, precio_final_autoritativo: false }] })];
+    const r = await aplicarFiltrosPostCarga(admin, filas);
+    assert.equal(r.filas.length, 1);
+    assert.equal(r.vigenteHasta, null);
+  });
+
+  test("una fila DESCARTADA (identidad no verificable) no aporta tope — solo cuentan las vigencias de filas SOBREVIVIENTES", async () => {
+    mock.timers.enable({ apis: ["Date"], now: AHORA_CONTROLADA });
+    const admin = clienteFalso({
+      // Hotel 10 referencia la temporada 99, que NO existe en el catálogo — se descarta (fail-closed).
+      hotel_temporadas: { data: [{ id: 1, hotel_id: 20, compra_inicio: null, compra_fin: "2026-12-04" }], error: null },
+      empaquetados: { data: [], error: null },
+    });
+    const filas = [
+      filaBase({ modulo: "bloqueo", hotel_id: 10, fecha_ida: MANIANA, procedencia_temporadas: [{ temporada: "FANTASMA", temporada_id: 99, es_promocion: false, precio_final_autoritativo: false }] }),
+      filaBase({ modulo: "bloqueo", hotel_id: 20, fecha_ida: MANIANA, procedencia_temporadas: [{ temporada: "ALTA", temporada_id: 1, es_promocion: false, precio_final_autoritativo: false }] }),
+    ];
+    const r = await aplicarFiltrosPostCarga(admin, filas);
+    assert.deepEqual(r.filas.map((f) => f.hotel_id), [20], "solo sobrevive el hotel 20");
+    assert.equal(r.vigenteHasta, finVigenciaInstante("2026-12-04"), "el tope viene SOLO del hotel que sobrevivió, nunca del descartado");
+  });
+
+  test("empaquetado vigente con compra_fin, referenciado por una fila sobreviviente: también aporta al vigenteHasta combinado", async () => {
+    mock.timers.enable({ apis: ["Date"], now: AHORA_CONTROLADA });
+    const admin = clienteFalso({
+      empaquetados: { data: [{ id: 1, activo: true, compra_inicio: null, compra_fin: "2026-12-04" }], error: null },
+    });
+    const r = await aplicarFiltrosPostCarga(admin, [filaBase({ hotel_id: null, empaquetado_id: 1 })]);
+    assert.equal(r.filas.length, 1);
+    assert.equal(r.vigenteHasta, finVigenciaInstante("2026-12-04"));
+  });
+
+  test("empaquetado vigente SIN compra_fin: no aporta tope (null)", async () => {
+    const admin = clienteFalso({
+      empaquetados: { data: [{ id: 1, activo: true, compra_inicio: null, compra_fin: null }], error: null },
+    });
+    const r = await aplicarFiltrosPostCarga(admin, [filaBase({ hotel_id: null, empaquetado_id: 1 })]);
+    assert.equal(r.filas.length, 1);
+    assert.equal(r.vigenteHasta, null);
+  });
+
+  test("sin admin (service-role no configurado): vigenteHasta siempre null — no hay vigencia verificada que acotar", async () => {
+    const r = await aplicarFiltrosPostCarga(null, [filaBase({ fecha_ida: MANIANA })]);
+    assert.equal(r.vigenteHasta, null);
+  });
+
+  // Quinta ronda — "deriva elegibilidad y vencimiento de la misma lectura":
+  // antes de esta ronda, la vigencia de una salida dinámica se decidía con
+  // `salidasDinamicasVigentes()` (consulta #1, solo elegibilidad) y el tope
+  // se resolvía con una SEGUNDA consulta propia de este archivo, acotada a
+  // los ids ya vigentes. Ahora es UNA sola lectura (`COLUMNAS_VIGENCIA_SALIDA`)
+  // evaluada con la MISMA regla pura (`evaluarSalidaDinamica`) para las dos
+  // cosas — estas pruebas verifican que el tope sigue siendo correcto tras
+  // la unificación, no solo la elegibilidad (ya cubierta arriba).
+  test("quinta ronda — salida dinámica vigente CON compra_fin: aporta al vigenteHasta combinado, derivado de la misma lectura que decidió su elegibilidad", async () => {
+    mock.timers.enable({ apis: ["Date"], now: AHORA_CONTROLADA });
+    const r = await aplicarFiltrosPostCarga(
+      conSalidas([salidaViva(1, { compra_fin: "2026-12-04" })]),
+      [filaDin(1)]
+    );
+    assert.deepEqual(idsSalida(r.filas), [1]);
+    assert.equal(r.vigenteHasta, finVigenciaInstante("2026-12-04"));
+  });
+
+  test("quinta ronda — salida dinámica vigente SIN compra_fin: el tope es el cruce de medianoche de su propia fecha_ida", async () => {
+    const r = await aplicarFiltrosPostCarga(
+      conSalidas([salidaViva(1, { fecha_ida: EN_30, compra_fin: null })]),
+      [filaDin(1, { fecha_ida: EN_30 })]
+    );
+    assert.deepEqual(idsSalida(r.filas), [1]);
+    assert.equal(r.vigenteHasta, finVigenciaInstante(EN_30));
   });
 });

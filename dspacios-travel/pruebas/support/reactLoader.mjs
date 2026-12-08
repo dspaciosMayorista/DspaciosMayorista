@@ -171,6 +171,15 @@ export async function resolve(specifier, context, nextResolve) {
   if (specifier === "./busquedaUnidadActions" && context.parentURL?.endsWith("BuscadorBooking.tsx")) {
     return { url: STUB_BUSQUEDA_UNIDAD_ACTIONS, shortCircuit: true };
   }
+  // Primera pantalla /tarifario B2C (carga por pestaña): TarifarioPublic
+  // importa su Server Action real ("use server" -> next/headers, y
+  // transitivamente "server-only" vía lib/paqueteDinamico/cargarPublico.ts)
+  // -> stub configurable (globalThis.__cargaDiferidaFake), mismo criterio
+  // que detalleActionsStub.mjs (nunca redirigido explícitamente porque no
+  // importa "server-only" transitivamente — este archivo sí).
+  if (specifier === "./cargaDiferidaActions" && context.parentURL?.endsWith("/TarifarioPublic.tsx")) {
+    return { url: pathToFileURL(join(AQUI, "stubs", "cargaDiferidaActionsStub.mjs")).href, shortCircuit: true };
+  }
   if (!ACCIONES_REALES && specifier === "./actions" && (context.parentURL?.endsWith("/tarifario/checkout/page.tsx") || context.parentURL?.endsWith("/tarifario/checkout/CoberturaServicios.tsx"))) {
     return { url: STUB_CHECKOUT_ACTIONS, shortCircuit: true };
   }

@@ -4,8 +4,9 @@ import { filtrarTarifarioVencidas, depurarPreciosResumen, type ResultadoVigencia
 import type { ProcedenciaTemporadaJSON } from "./procedenciaTarifario.ts";
 import { hoyISO } from "../calc/paquetes.ts";
 import { empaquetadoVigente, hoyBogota } from "../reservar/origen.ts";
-import { salidasDinamicasVigentes } from "../reservar/salidaDinamicaVigente.ts";
+import { evaluarSalidaDinamica, COLUMNAS_VIGENCIA_SALIDA, type SalidaParaVigencia } from "../reservar/salidaDinamicaVigente.ts";
 import { filtrarFilasPorOrigenAereo } from "../paquetes/destinosAereos67.ts";
+import { finVigenciaInstante, menorInstante } from "../fechaNegocio.ts";
 
 // Los 5 filtros "post-carga" que `cargarDatosTarifario()` (lib/tarifario/
 // datos.ts) siempre aplicó DESPUÉS de traer las filas crudas, y que la carga
@@ -59,6 +60,8 @@ type FilaFiltrable = {
   precio_sencilla?: number | null; precio_doble?: number | null; precio_triple?: number | null; precio_multiple?: number | null;
   precio_nino?: number | null; precio_nino2?: number | null; precio_infante?: number | null;
   desde_adulto?: number | null; desde_general?: number | null;
+  /** Cuarta ronda — "vencimiento efectivo" DE ESTA FILA (ver la nota de `FilaConVigencia` en vigencia.ts). */
+  vigente_hasta?: number | null;
 };
 
 export type ResultadoFiltrosPostCarga<T> = {
@@ -81,6 +84,18 @@ export type ResultadoFiltrosPostCarga<T> = {
    * oculta sin más. Las filas de Bloqueo con fuente ya vienen ocultas (fallo cerrado).
    */
   errorOrigenAereo: unknown;
+  /**
+   * "Vencimiento efectivo" combinado de LAS TRES fuentes de vigencia con
+   * fecha límite conocida (hotel_temporadas vía `filtrarTarifarioVencidas`/
+   * `depurarPreciosResumen`, empaquetados y salidas dinámicas) — el MENOR
+   * instante (ms epoch) entre todas, contando SOLO las que sostienen una
+   * fila que sobrevivió hasta el final de `filas`. `null` = ninguna de las
+   * fuentes presentes tiene una fecha límite conocida (reutilizar en caché
+   * queda acotado solo por el TTL plano, nunca por esto). El caller lo usa
+   * EXCLUSIVAMENTE para decidir cuánto tiempo puede reutilizar la respuesta
+   * sin volver a verificar — nunca para decidir qué filas mostrar.
+   */
+  vigenteHasta: number | null;
 };
 
 export async function aplicarFiltrosPostCarga<T extends FilaFiltrable>(
@@ -95,10 +110,16 @@ export async function aplicarFiltrosPostCarga<T extends FilaFiltrable>(
 ): Promise<ResultadoFiltrosPostCarga<T>> {
   let filas = filasIniciales;
   let resVigencia: ResultadoVigencia<T> | null = null;
+  // "Vencimiento efectivo" (ronda de reutilización en caché): el MENOR
+  // instante entre las tres fuentes de vigencia con fecha límite conocida,
+  // contando SOLO la de filas que de verdad sobreviven hasta el final de
+  // esta función — ver la nota de `ResultadoFiltrosPostCarga`.
+  let vigenteHasta: number | null = null;
 
   if (admin) {
     resVigencia = opts?.resumen ? await depurarPreciosResumen(admin, filas) : await filtrarTarifarioVencidas(admin, filas);
     filas = resVigencia.filas;
+    vigenteHasta = resVigencia.vigenteHasta;
   }
 
   const hoyTarifa = hoyISO();
@@ -126,6 +147,22 @@ export async function aplicarFiltrosPostCarga<T extends FilaFiltrable>(
               .map((e) => e.id)
           );
       filas = filas.filter((f) => f.empaquetado_id == null || vigentes.has(f.empaquetado_id));
+      // Tope de cada empaquetado VIGENTE que todavía sostiene alguna fila
+      // (si la fila no sobrevivió, su `compra_fin` no acota nada que se
+      // vaya a mostrar) — se combina TANTO en el agregado del módulo como,
+      // ronda 4, en el `vigente_hasta` de CADA fila que ese empaquetado
+      // sostiene ("retira de inmediato esa oferta", nunca el módulo entero).
+      const vigenteHastaPorEmpaquetado = new Map<number, number | null>();
+      for (const e of emps ?? []) {
+        if (!vigentes.has(e.id)) continue;
+        vigenteHastaPorEmpaquetado.set(e.id, finVigenciaInstante(e.compra_fin ?? null));
+      }
+      filas = filas.map((f) => {
+        if (f.empaquetado_id == null) return f;
+        const instante = vigenteHastaPorEmpaquetado.get(f.empaquetado_id) ?? null;
+        vigenteHasta = menorInstante(vigenteHasta, instante);
+        return { ...f, vigente_hasta: menorInstante(f.vigente_hasta ?? null, instante) };
+      });
     }
   }
 
@@ -141,12 +178,41 @@ export async function aplicarFiltrosPostCarga<T extends FilaFiltrable>(
       errorSalida = new Error("Sin cliente de servicio: no se puede verificar la vigencia de las salidas dinámicas.");
       filas = filas.filter((f) => f.salida_id == null);
     } else {
-      const rSalidas = await salidasDinamicasVigentes(admin, salidaIds);
-      if (!rSalidas.ok) {
-        errorSalida = rSalidas.error;
+      // ⚠️ lib/reservar/salidaDinamicaVigente.ts es de otro frente en curso
+      // (#62/#63) y queda intencionalmente INTACTO (ver pruebas/
+      // salidaVinculada63Wiring.test.ts, huella de archivo) — este archivo
+      // solo IMPORTA sus funciones/constantes YA exportadas, nunca le agrega
+      // ni le cambia una. Quinta ronda ("deriva elegibilidad y vencimiento
+      // de la misma lectura y reutiliza la regla existente de vigencia de
+      // salida"): una SOLA consulta (antes eran dos — `salidasDinamicasVigentes()`
+      // para elegibilidad y una segunda, propia de este archivo, solo para
+      // `compra_fin`/`fecha_ida`) con las mismas columnas que ya exporta el
+      // archivo protegido (`COLUMNAS_VIGENCIA_SALIDA`), evaluada con su MISMA
+      // regla pura (`evaluarSalidaDinamica`) para decidir, de cada fila leída,
+      // tanto si sigue vigente como hasta cuándo.
+      const { data: salidas, error: errorLectura } = await admin
+        .from("salidas_dinamicas")
+        .select(COLUMNAS_VIGENCIA_SALIDA)
+        .in("id", salidaIds);
+      if (errorLectura) {
+        errorSalida = errorLectura;
         filas = filas.filter((f) => f.salida_id == null);
       } else {
-        filas = filas.filter((f) => f.salida_id == null || rSalidas.vigentes.has(f.salida_id));
+        const hoy = hoyBogota(new Date());
+        const vigentes = new Set<number>();
+        const vigenteHastaPorSalida = new Map<number, number | null>();
+        for (const s of (salidas ?? []) as SalidaParaVigencia[]) {
+          if (s.id == null || !evaluarSalidaDinamica(s, hoy).ok) continue;
+          vigentes.add(s.id);
+          vigenteHastaPorSalida.set(s.id, menorInstante(finVigenciaInstante(s.compra_fin ?? null), finVigenciaInstante(s.fecha_ida ?? null)));
+        }
+        filas = filas.filter((f) => f.salida_id == null || vigentes.has(f.salida_id));
+        filas = filas.map((f) => {
+          if (f.salida_id == null) return f;
+          const instante = vigenteHastaPorSalida.get(f.salida_id) ?? null;
+          vigenteHasta = menorInstante(vigenteHasta, instante);
+          return { ...f, vigente_hasta: menorInstante(f.vigente_hasta ?? null, instante) };
+        });
       }
     }
   }
@@ -155,5 +221,5 @@ export async function aplicarFiltrosPostCarga<T extends FilaFiltrable>(
   const rOrigen = await filtrarFilasPorOrigenAereo(admin, filas);
   filas = rOrigen.filas;
 
-  return { filas, errorVigencia: resVigencia?.error ?? null, errorEmpaquetado, errorSalida, errorOrigenAereo: rOrigen.errorOrigenAereo };
+  return { filas, errorVigencia: resVigencia?.error ?? null, errorEmpaquetado, errorSalida, errorOrigenAereo: rOrigen.errorOrigenAereo, vigenteHasta };
 }

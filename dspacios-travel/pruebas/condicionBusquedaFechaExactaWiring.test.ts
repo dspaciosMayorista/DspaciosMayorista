@@ -55,9 +55,14 @@ describe("resumen.ts — restriccionPorPaquete viaja SOLO (nunca combinada con e
 });
 
 describe("Props threading — restriccionPorPaquete llega intacto de resumen.ts a VistaBooking", () => {
-  test("page.tsx lo destructura y lo reenvía a TarifarioPublic sin transformarlo", () => {
-    assert.match(tarifarioPage, /restriccionPorPaquete,\s*\n\s*\}\s*=\s*resDatos\.datos/);
-    assert.match(tarifarioPage, /restriccionPorPaquete=\{restriccionPorPaquete\}/);
+  // Segunda ronda: page.tsx (la página pública) ya no trae NINGÚN módulo de
+  // `tarifario_resumen` eager (ni Paquetes) — restriccionPorPaquete (campo de
+  // ESE resumen) ya no tiene fuente eager que pasar. TarifarioPublic sigue
+  // declarándolo con default `{}` y fusionándolo con lo que cada módulo
+  // diferido (Paquetes/Porción terrestre/Receptivos) va trayendo del
+  // cliente — la página pública simplemente no le pasa nada propio.
+  test("page.tsx (público) ya NO pasa restriccionPorPaquete a TarifarioPublic (sin fuente eager); /dashboard/tarifario y /dashboard/reservar, que siguen con el catálogo completo, no se tocaron en esta ronda", () => {
+    assert.doesNotMatch(tarifarioPage, /restriccionPorPaquete/, "la página pública no debe seguir mencionando este campo — no tiene de dónde traerlo sin cargar el resumen completo");
   });
 
   test("TarifarioPublic acepta la prop y la reenvía a VistaBooking sin interpretarla", () => {

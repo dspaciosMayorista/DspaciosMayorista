@@ -1,12 +1,20 @@
-import { test, describe } from "node:test";
+import { test, describe, afterEach, mock } from "node:test";
 import assert from "node:assert/strict";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { Database } from "../types/database.ts";
-import { cargarResumenTarifario, cargarFilasResumenPaginado, type FilaResumen } from "../lib/tarifario/resumen.ts";
-import { minRoomPvpResumen, tieneAcomodacionResumen } from "../lib/tarifario/resumenCliente.ts";
+import { cargarResumenTarifario, cargarFilasResumenPaginado, hayFilasResumen, type FilaResumen } from "../lib/tarifario/resumen.ts";
+import { minRoomPvpResumen, tieneAcomodacionResumen, podarFilaPorAcom, instantesDeFila } from "../lib/tarifario/resumenCliente.ts";
 import { hoyISO } from "../lib/calc/paquetes.ts";
+import { finVigenciaInstante } from "../lib/fechaNegocio.ts";
 import type { FilaTarifario } from "../app/tarifario/TarifarioPublic.tsx";
 import { ACOM_ROOMS, type AcomRoom } from "../lib/acomodaciones.ts";
+
+// Reloj controlado para el caso de "vencimiento efectivo" que fija un
+// `compra_fin` literal ("2026-12-04") — mismo criterio y motivo que
+// pruebas/filtrosPostCarga.test.ts (ver su nota): sin esto, el caso queda
+// atado a que la fecha REAL del equipo nunca cruce ese literal.
+const AHORA_CONTROLADA = new Date("2026-12-01T12:00:00-05:00");
+afterEach(() => { mock.timers.reset(); });
 
 // ── EJECUCIÓN REAL de la carga en dos niveles del tarifario, SIN expansión
 // sintética (revisión posterior: la ronda anterior llamaba
@@ -284,21 +292,51 @@ function tarifarioResultadoAutoDerivado(tablas: Record<string, Fila>): Fila {
   const publicables = (tablas["tarifario_resultado_publicable"]?.data ?? []) as Record<string, unknown>[];
   return { data: publicables.map((r) => ({ id: r.id, generacion: null })), error: null };
 }
+// Espía de los `.in("modulo", valores)` que de verdad se mandaron contra
+// "tarifario_resumen" — EN LA CONSULTA, nunca un filtro reconstruido en JS
+// después. Se reinicia en cada `clienteFalso(...)` nuevo (ver más abajo).
+let _inEnviadosTarifarioResumen: { columna: string; valores: unknown[] }[] = [];
+function inEnviadosTarifarioResumen() {
+  return _inEnviadosTarifarioResumen;
+}
 function clienteFalso(tablas: Record<string, Fila>, datasetResumen: FilaResumen[]) {
+  _inEnviadosTarifarioResumen = [];
   function builder(tabla: string) {
     let rangeArgs: [number, number] | null = null;
+    let inFiltro: { columna: string; valores: unknown[] } | null = null;
+    let conteoExacto = false;
     const b = {
-      select() { return this; },
+      select(_cols?: string, opts?: { head?: boolean; count?: string }) {
+        conteoExacto = !!opts?.head && opts.count === "exact";
+        return this;
+      },
       eq() { return this; },
-      in() { return this; },
+      in(columna: string, valores: unknown[]) {
+        if (tabla === "tarifario_resumen") {
+          inFiltro = { columna, valores };
+          _inEnviadosTarifarioResumen.push(inFiltro);
+        }
+        return this;
+      },
       gte() { return this; },
       not() { return this; },
       order() { return this; },
       range(from: number, to: number) { rangeArgs = [from, to]; return this; },
-      then(resolve: (v: { data: unknown; error: unknown }) => void) {
+      then(resolve: (v: { data: unknown; count?: number | null; error: unknown }) => void) {
         if (tabla === "tarifario_resumen") {
+          // El filtro de módulo va EN LA CONSULTA (como PostgREST lo
+          // aplicaría de verdad) — ANTES de `.range()`, nunca después: una
+          // prueba que pidiera `soloModulos` y recibiera más filas de las
+          // que ese módulo tiene lo detectaría acá, no en un post-filtro JS
+          // que enmascararía el defecto.
+          const filtrado = inFiltro?.columna === "modulo"
+            ? datasetResumen.filter((f) => (inFiltro!.valores as string[]).includes(f.modulo))
+            : datasetResumen;
+          // `hayFilasResumen()` pide `{head:true, count:"exact"}` — PostgREST
+          // no transporta filas en ese caso, solo el conteo.
+          if (conteoExacto) { resolve({ data: null, count: filtrado.length, error: null }); return; }
           const [from, to] = rangeArgs ?? [0, 999];
-          resolve({ data: datasetResumen.slice(from, to + 1), error: null });
+          resolve({ data: filtrado.slice(from, to + 1), error: null });
         } else {
           const cfg = tablas[tabla] ?? (tabla === "tarifario_resultado" ? tarifarioResultadoAutoDerivado(tablas) : { data: [], error: null });
           // ⚠️ PostgREST honra `.range()`: el doble también debe hacerlo. Si
@@ -432,6 +470,28 @@ describe("cargarResumenTarifario() — consulta la vista de resumen, entrega Fil
     assert.equal(r.datos.filasVisibles.length, 2, "2 filas de resumen entran → 2 filas de resumen salen");
     const hoteles = new Set(r.datos.filasVisibles.map((f) => f.hotel_id));
     assert.deepEqual([...hoteles].sort(), [10, 20]);
+  });
+
+  // Tercera ronda — "vencimiento efectivo de las vigencias verificadas":
+  // `cargarResumenTarifario` propaga, de punta a punta, el `vigenteHasta`
+  // que calcula `aplicarFiltrosPostCarga` (lib/tarifario/filtrosPostCarga.ts
+  // — ya probado ahí por separado) — esta prueba confirma que el DTO final
+  // que recibe el cliente (`cargaDiferidaActions.ts`/`detalleCliente.ts`) de
+  // verdad lo trae, con el mismo `compra_fin` con que se armó el fixture.
+  test("datos.vigenteHasta = finVigenciaInstante(compra_fin) de la vigencia que sostiene la fila sobreviviente", async () => {
+    mock.timers.enable({ apis: ["Date"], now: AHORA_CONTROLADA });
+    const resumen = [resumenBase({})];
+    const tablas = tablasBase({
+      hotel_temporadas: { data: [{ ...temporadaVigente(10), compra_fin: "2026-12-04" }], error: null },
+      tarifa_hotel: { data: [tarifaVigente(10, "Estandar", "PC")], error: null },
+      tarifario_resultado_publicable: { data: publicablesDeResumen(resumen), error: null },
+    });
+    const sb = clienteFalso(tablas, resumen);
+    const r = await cargarResumenTarifario(sb, "test", "flujo1", sb);
+    assert.equal(r.ok, true);
+    if (!r.ok) return;
+    assert.equal(r.datos.filasVisibles.length, 1);
+    assert.equal(r.datos.vigenteHasta, finVigenciaInstante("2026-12-04"));
   });
 
   test("error técnico en tarifario_resumen: falla cerrado con el mensaje público fijo, nunca 'no hay tarifas'", async () => {
@@ -1024,5 +1084,192 @@ describe("Ronda 6, Item 1 — paginación robusta ante recorte de PostgREST (Max
     if (pag.ok) return;
     const msg = pag.error instanceof Error ? pag.error.message : String(pag.error);
     assert.match(msg, /límite de \d+ páginas/, "el error debe explicar que se alcanzó el límite de páginas, no un error de red genérico");
+  });
+});
+
+// ── Primera pantalla /tarifario (B2C) — carga por pestaña ──────────────────
+// `opciones.soloModulos` filtra EN LA CONSULTA a `tarifario_resumen`
+// (`.in("modulo", ...)`, `cargarFilasResumenPaginado(sb, soloModulos)`) —
+// antes de paginar, nunca un post-filtro en JS sobre el catálogo completo ya
+// traído. El resto de la función (vigencia, cupos, fotos/info/condición de
+// pago...) opera SIN cambios sobre lo que la consulta ya trajo acotado. Sin
+// la opción, el comportamiento es EXACTAMENTE el de siempre (todos los
+// módulos) — probado explícitamente para que /dashboard/reservar y el
+// camino histórico queden intactos.
+describe("cargarResumenTarifario({ soloModulos }) — carga por módulo (page.tsx público, primera pantalla B2C)", () => {
+  test("sin soloModulos: entrega TODOS los módulos (comportamiento histórico, sin cambios) — y NUNCA manda un .in('modulo', ...) a la consulta", async () => {
+    const resumen = [
+      resumenBase({ hotel_id: 10, hotel_nombre: "Hotel Bloqueo" }),
+      resumenBase({ modulo: "porcion_terrestre", bloqueo_id: null, bloqueo_label: null, hotel_id: 20, hotel_nombre: "Hotel Porcion" }),
+    ];
+    const tablas = tablasBase({
+      hotel_temporadas: { data: [temporadaVigente(10), temporadaVigente(20)], error: null },
+      tarifa_hotel: { data: [tarifaVigente(10, "Estandar", "PC"), tarifaVigente(20, "Estandar", "PC")], error: null },
+      tarifario_resultado_publicable: { data: publicablesDeResumen(resumen), error: null },
+    });
+    const sb = clienteFalso(tablas, resumen);
+    const r = await cargarResumenTarifario(sb, "test", "flujo1", sb);
+    assert.equal(r.ok, true);
+    if (!r.ok) return;
+    assert.deepEqual(r.datos.filasVisibles.map((f) => f.modulo).sort(), ["bloqueo", "porcion_terrestre"]);
+    assert.deepEqual(inEnviadosTarifarioResumen(), [], "sin soloModulos no debe mandarse ningún .in('modulo', ...) a la consulta");
+  });
+
+  test("con soloModulos: ['bloqueo'] — el .in('modulo', ['bloqueo']) se manda EN LA CONSULTA (antes de paginar), y filasVisibles trae SOLO el módulo pedido (el resto de la derivación de ids/enriquecimiento queda acotado en cascada)", async () => {
+    const resumen = [
+      resumenBase({ hotel_id: 10, hotel_nombre: "Hotel Bloqueo" }),
+      resumenBase({ modulo: "porcion_terrestre", bloqueo_id: null, bloqueo_label: null, hotel_id: 20, hotel_nombre: "Hotel Porcion" }),
+    ];
+    const tablas = tablasBase({
+      hotel_temporadas: { data: [temporadaVigente(10), temporadaVigente(20)], error: null },
+      tarifa_hotel: { data: [tarifaVigente(10, "Estandar", "PC"), tarifaVigente(20, "Estandar", "PC")], error: null },
+      tarifario_resultado_publicable: { data: publicablesDeResumen(resumen), error: null },
+    });
+    const sb = clienteFalso(tablas, resumen);
+    const r = await cargarResumenTarifario(sb, "test", "flujo1", sb, { soloModulos: ["bloqueo"] });
+    assert.equal(r.ok, true);
+    if (!r.ok) return;
+    assert.equal(r.datos.filasVisibles.length, 1, "solo debe entrar la fila del módulo pedido");
+    assert.equal(r.datos.filasVisibles[0].modulo, "bloqueo");
+    assert.equal(r.datos.filasVisibles[0].hotel_id, 10);
+    // La paginación puede mandar más de una página (la última, vacía, solo para
+    // confirmar el fin) — CADA una debe llevar el mismo filtro de módulo; nunca
+    // una página sin filtro que luego se recorte en JS.
+    const envios = inEnviadosTarifarioResumen();
+    assert.ok(envios.length >= 1, "debe mandarse al menos un .in('modulo', ...) a la consulta real");
+    for (const e of envios) assert.deepEqual(e, { columna: "modulo", valores: ["bloqueo"] });
+  });
+
+  test("con soloModulos: ['bloqueo', 'dinamico'] (Paquetes, que mezcla ambos módulos) — el .in() manda LOS DOS módulos juntos, y Paquetes conserva la salida dinámica (vigente en salidas_dinamicas) junto con bloqueo", async () => {
+    const resumen = [
+      resumenBase({ hotel_id: 10, hotel_nombre: "Hotel Bloqueo" }),
+      resumenBase({ modulo: "dinamico", bloqueo_id: null, bloqueo_label: "BOG-CTG", salida_id: 5, hotel_id: 30, hotel_nombre: "Hotel Dinamico" }),
+      resumenBase({ modulo: "porcion_terrestre", bloqueo_id: null, bloqueo_label: null, hotel_id: 20, hotel_nombre: "Hotel Porcion" }),
+    ];
+    const tablas = tablasBase({
+      hotel_temporadas: { data: [temporadaVigente(10), temporadaVigente(20), temporadaVigente(30)], error: null },
+      tarifa_hotel: { data: [tarifaVigente(10, "Estandar", "PC"), tarifaVigente(20, "Estandar", "PC"), tarifaVigente(30, "Estandar", "PC")], error: null },
+      tarifario_resultado_publicable: { data: publicablesDeResumen(resumen), error: null },
+      // La salida dinámica (`salida_id: 5`) debe verificarse viva contra
+      // `salidas_dinamicas` — sin esta fila, `salidasDinamicasVigentes` la
+      // trata como inexistente y la descarta (fallo cerrado, #62).
+      salidas_dinamicas: { data: [{ id: 5, activo: true, compra_inicio: null, compra_fin: null, fecha_ida: MANIANA }], error: null },
+    });
+    const sb = clienteFalso(tablas, resumen);
+    const r = await cargarResumenTarifario(sb, "test", "flujo1", sb, { soloModulos: ["bloqueo", "dinamico"] });
+    assert.equal(r.ok, true);
+    if (!r.ok) return;
+    assert.deepEqual(r.datos.filasVisibles.map((f) => f.modulo).sort(), ["bloqueo", "dinamico"], "Paquetes conserva las salidas dinámicas que ya mostraba, junto con bloqueo");
+    for (const e of inEnviadosTarifarioResumen()) assert.deepEqual(e, { columna: "modulo", valores: ["bloqueo", "dinamico"] });
+  });
+
+  test("con soloModulos: ['servicios'] y un catálogo que SOLO tiene bloqueo — devuelve filasVisibles VACÍO (nunca el catálogo completo por error)", async () => {
+    const resumen = [resumenBase({ hotel_id: 10 })];
+    const tablas = tablasBase({
+      hotel_temporadas: { data: [temporadaVigente(10)], error: null },
+      tarifa_hotel: { data: [tarifaVigente(10, "Estandar", "PC")], error: null },
+      tarifario_resultado_publicable: { data: publicablesDeResumen(resumen), error: null },
+    });
+    const sb = clienteFalso(tablas, resumen);
+    const r = await cargarResumenTarifario(sb, "test", "flujo1", sb, { soloModulos: ["servicios"] });
+    assert.equal(r.ok, true);
+    if (!r.ok) return;
+    assert.equal(r.datos.filasVisibles.length, 0);
+  });
+});
+
+// ── Quinta ronda — poda POR ACOMODACIÓN en el cliente (TarifarioPublic.tsx) ──
+// "Al vencer Doble, retira solo ese precio, limpia su fecha de entrada
+// asociada y recalcula el Desde con las acomodaciones aún vigentes":
+// `podarFilaPorAcom`/`instantesDeFila` son las funciones PURAS (sin React)
+// que TarifarioPublic.tsx usa para esto con la pestaña ya abierta, sin
+// esperar ninguna consulta nueva. Doble $800.000 + Triple $900.000 en la
+// MISMA fila, con vencimientos distintos — el caso explícito de esta ronda.
+describe("podarFilaPorAcom()/instantesDeFila() — vencimiento por acomodación en filas agrupadas (quinta ronda)", () => {
+  function filaComboDobleTriple(vigenteDoble: number | null, vigenteTriple: number | null): FilaResumen {
+    return resumenBase({
+      precio_doble: 800000, precio_triple: 900000, desde_adulto: 800000, desde_general: 800000,
+      desde_entrada_doble: "2026-12-01",
+      vigentePorAcom: { doble: vigenteDoble, triple: vigenteTriple },
+    } as Partial<FilaResumen>);
+  }
+
+  test("Doble vence primero, Triple sigue vigente: SOLO precio_doble se anula (y su desde_entrada_doble), el Desde sube de $800.000 a $900.000, la fila NO se omite", () => {
+    const ahora = Date.now();
+    const f = filaComboDobleTriple(ahora - 1000, ahora + 10 * 60_000); // doble ya venció; triple vence en 10 min
+    const r = podarFilaPorAcom(f, ahora);
+    assert.ok(r != null, "la fila debe seguir visible — Triple todavía respalda la oferta");
+    assert.equal(r!.precio_doble, null, "doble se anula al vencer");
+    assert.equal((r as unknown as { desde_entrada_doble: string | null }).desde_entrada_doble, null, "su testigo de entrada se limpia junto con el precio");
+    assert.equal(r!.precio_triple, 900000, "triple, todavía vigente, no se toca");
+    assert.equal(r!.desde_adulto, 900000, "el Desde de la fila recalcula con lo que sobrevive");
+    assert.equal(r!.desde_general, 900000);
+  });
+
+  test("control — antes de que Doble venza: la fila no cambia (mismo objeto, nada que podar todavía)", () => {
+    const ahora = Date.now();
+    const f = filaComboDobleTriple(ahora + 10 * 60_000, ahora + 20 * 60_000); // ninguna venció aún
+    const r = podarFilaPorAcom(f, ahora);
+    assert.equal(r, f, "sin ningún vencimiento cruzado, debe devolver la MISMA referencia (sin cambios)");
+  });
+
+  test("ambas acomodaciones vencen: la fila se omite por completo (nunca una fila sin ningún precio)", () => {
+    const ahora = Date.now();
+    const f = filaComboDobleTriple(ahora - 2000, ahora - 1000);
+    const r = podarFilaPorAcom(f, ahora);
+    assert.equal(r, null);
+  });
+
+  test("fila SIN vigentePorAcom (nunca pasó por depurarPreciosResumen): cae al criterio de TODA la fila vía vigente_hasta", () => {
+    const ahora = Date.now();
+    const vencida = resumenBase({ vigente_hasta: ahora - 1000 } as Partial<FilaResumen>);
+    const vigente = resumenBase({ vigente_hasta: ahora + 60_000 } as Partial<FilaResumen>);
+    const sinTope = resumenBase({});
+    assert.equal(podarFilaPorAcom(vencida, ahora), null, "sin vigentePorAcom, vigente_hasta vencido retira la fila ENTERA");
+    assert.equal(podarFilaPorAcom(vigente, ahora), vigente);
+    assert.equal(podarFilaPorAcom(sinTope, ahora), sinTope, "sin ningún tope conocido, nunca se retira");
+  });
+
+  test("instantesDeFila(): con vigentePorAcom, trae TODOS los topes de la fila (para programar el próximo vencimiento a vigilar, aunque sea parcial)", () => {
+    const f = filaComboDobleTriple(1000, 2000);
+    assert.deepEqual(instantesDeFila(f).sort((a, b) => a - b), [1000, 2000]);
+  });
+
+  test("instantesDeFila(): sin vigentePorAcom, trae solo el agregado de fila (o nada, si tampoco hay vigente_hasta)", () => {
+    assert.deepEqual(instantesDeFila(resumenBase({ vigente_hasta: 5000 } as Partial<FilaResumen>)), [5000]);
+    assert.deepEqual(instantesDeFila(resumenBase({})), []);
+  });
+});
+
+// Sonda barata de existencia (hayFilasResumen) — decide un botón de pestaña
+// o la guarda "Tarifario en preparación" SIN pagar el catálogo completo.
+describe("hayFilasResumen() — sonda barata (head:true/count), nunca el catálogo completo", () => {
+  test("catálogo con SOLO Receptivos (servicios) — hayFilasResumen(['servicios']) da true aunque bloqueo/dinamico estén vacíos", async () => {
+    const resumen = [resumenBase({ modulo: "servicios", bloqueo_id: null, bloqueo_label: null, hotel_id: null, servicio_id: 900, servicio_nombre: "Tour" })];
+    const sb = clienteFalso({}, resumen);
+    assert.equal(await hayFilasResumen(sb, ["bloqueo", "dinamico"]), false, "sin filas de bloqueo/dinamico, la sonda de Paquetes debe dar false");
+    assert.equal(await hayFilasResumen(sb, ["servicios"]), true, "SÍ hay filas de servicios (Receptivos)");
+  });
+
+  test("manda el filtro de módulo EN LA CONSULTA (head:true/count), nunca trae filas para contarlas en JS", async () => {
+    let huboSelectHeadCount = false;
+    const b = {
+      select(_cols: string, opts?: { head?: boolean; count?: string }) {
+        huboSelectHeadCount = !!opts?.head && opts.count === "exact";
+        return this;
+      },
+      in() { return this; },
+      then(resolve: (v: { count: number | null; error: unknown }) => void) { resolve({ count: 3, error: null }); },
+    };
+    const sb = { from: () => b } as unknown as SupabaseClient<Database>;
+    const hay = await hayFilasResumen(sb, ["porcion_terrestre"]);
+    assert.equal(hay, true);
+    assert.equal(huboSelectHeadCount, true, "debe usar select(..., { head: true, count: 'exact' }) — nunca transportar filas completas solo para contar");
+  });
+
+  test("error técnico: best-effort, da false (nunca bloquea ni finge catálogo vacío como error del visitante)", async () => {
+    const b = { select() { return this; }, in() { return this; }, then(resolve: (v: { count: null; error: unknown }) => void) { resolve({ count: null, error: new Error("boom") }); } };
+    const sb = { from: () => b } as unknown as SupabaseClient<Database>;
+    assert.equal(await hayFilasResumen(sb, ["bloqueo"]), false);
   });
 });

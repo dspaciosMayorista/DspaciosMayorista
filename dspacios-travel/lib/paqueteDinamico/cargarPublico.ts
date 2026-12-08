@@ -24,6 +24,35 @@ export async function tenantVisibleDin(): Promise<"mayorista" | "minorista"> {
   return tenantDinamicosVisibles({ rol: String(perfil.rol), activo: perfil.activo === true, tenant: perfil.tenant ?? null }, await getTenant());
 }
 
+/**
+ * Sonda barata de existencia — primera pantalla de /tarifario (B2C): decide
+ * si el botón de la pestaña independiente "Dinámicos" se muestra, SIN pagar
+ * el enriquecimiento completo de `cargarDinamicosPublicados` (fichas de
+ * hotel/vuelo/servicio por paquete, diferido a cuando el visitante abre esa
+ * pestaña). Mismo filtro de tenant/publicado/activo; la vigencia de compra
+ * (`compra_inicio`/`compra_fin` contra "hoy Bogotá") se evalúa en memoria
+ * sobre las dos columnas livianas, nunca sobre el catálogo completo de cada
+ * paquete. Un fallo técnico se trata best-effort: lista vacía, nunca bloquea
+ * la página (mismo criterio que `cargarDinamicosPublicados`).
+ */
+export async function hayDinamicosVigentes(): Promise<boolean> {
+  try {
+    const tenant = await tenantVisibleDin();
+    const admin = createAdminClient();
+    const hoy = hoyBogota();
+    const { data } = await admin
+      .from("paquete_din" as never)
+      .select("compra_inicio, compra_fin")
+      .eq("publicado", true)
+      .eq("activo", true)
+      .eq("tenant", tenant) as { data: { compra_inicio: string | null; compra_fin: string | null }[] | null };
+    return (data ?? []).some((p) => (!p.compra_inicio || p.compra_inicio <= hoy) && (!p.compra_fin || p.compra_fin >= hoy));
+  } catch (e) {
+    console.error("hay dinamicos vigentes", (e as Error).message);
+    return false;
+  }
+}
+
 export async function cargarDinamicosPublicados(): Promise<DinamicoPublico[]> {
   try {
     const tenant = await tenantVisibleDin();

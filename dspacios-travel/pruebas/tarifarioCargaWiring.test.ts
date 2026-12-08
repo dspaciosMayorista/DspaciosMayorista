@@ -160,7 +160,7 @@ describe("/dashboard/tarifario — usa orquestarCargaInterna(); NO usa cargarDat
   });
 });
 
-describe("/tarifario (público) — usa orquestarCargaPublica() (sesión SECUENCIAL antes del trío concurrente); autorización y puedeReservar sin cambios", () => {
+describe("/tarifario (público) — usa orquestarCargaPublica() (sesión SECUENCIAL antes del par concurrente); segunda ronda: Paquetes TAMBIÉN es carga diferida (eager-on-mount en el cliente) — ningún módulo de tarifario_resumen bloquea el render del servidor", () => {
   const src = leer(TARIFARIO_PUBLICO);
 
   test("importa orquestarCargaPublica de lib/tarifario/orquestacion", () => {
@@ -195,16 +195,37 @@ describe("/tarifario (público) — usa orquestarCargaPublica() (sesión SECUENC
     );
   });
 
-  test("cargarResumenTarifario (carga en dos niveles), getProgramasResumen(sb, true) y config_sitio se pasan como cierres al MISMO orquestador (arrancan concurrentes una vez la sesión resuelve)", () => {
+  test("Paquetes (bloqueo+dinamico) ya NO se trae completo acá — solo una SONDA barata (hayFilasResumen) junto a config_sitio, en el MISMO orquestador (arrancan concurrentes una vez la sesión resuelve)", () => {
     const idxOrq = src.indexOf("orquestarCargaPublica({");
     const idxCierre = src.indexOf("});", idxOrq);
     const bloque = src.slice(idxOrq, idxCierre);
-    assert.match(bloque, /cargarTarifario:\s*\(\)\s*=>\s*cargarResumenTarifario\(sb, FLUJO, flujoId\)/);
-    assert.match(bloque, /cargarProgramas:\s*\(\)\s*=>\s*getProgramasResumen\(sb, true\)/, "público: SOLO publicados — el argumento true debe preservarse");
+    assert.match(bloque, /cargarTarifario:\s*\(\)\s*=>\s*hayFilasResumen\(sb, \["bloqueo", "dinamico"\]\)\.catch\(\(\) => false\)/);
     assert.match(bloque, /cargarConfigSitio:[\s\S]*?config_sitio/);
+    assert.doesNotMatch(bloque, /getProgramasResumen/, "getProgramasResumen ya no debe estar en el par concurrente bloqueante — es carga diferida por pestaña");
+    assert.doesNotMatch(bloque, /cargarResumenTarifario/, "el catálogo completo de Paquetes ya no se trae en el servidor — lo pide TarifarioPublic al cliente (paquetesDiferidos)");
   });
 
-  test("puedeReservar/esAgencia se calculan solo a partir de la sesión (dentro de resolverSesion), nunca en el trío concurrente", () => {
+  test("no importa ni invoca cargarResumenTarifario/getProgramasResumen/cargarDinamicosPublicados/completarDesdeHoteles88 — Paquetes/Programas/Dinámicos son carga diferida (app/tarifario/cargaDiferidaActions.ts)", () => {
+    assert.doesNotMatch(src, /import\s*\{[^}]*\bcargarResumenTarifario\b/, "no debe importar el cargador de catálogo completo — solo la sonda hayFilasResumen");
+    assert.doesNotMatch(src, /getProgramasResumen/);
+    assert.doesNotMatch(src, /cargarDinamicosPublicados/);
+    assert.doesNotMatch(src, /completarDesdeHoteles88/);
+  });
+
+  test("importa hayFilasResumen/hayProgramasPublicados/hayDinamicosVigentes — sondas baratas para Porción terrestre/Receptivos/Programas/Dinámicos y la guarda de preparación, sin pagar ningún catálogo completo", () => {
+    assert.match(src, /import\s*\{\s*hayFilasResumen,\s*MSG_ERROR_CARGAR_TARIFARIO\s*\}\s*from\s*"@\/lib\/tarifario\/resumen"/);
+    assert.match(src, /import\s*\{\s*hayProgramasPublicados\s*\}\s*from\s*"@\/lib\/programas"/);
+    assert.match(src, /import\s*\{\s*hayDinamicosVigentes\s*\}\s*from\s*"@\/lib\/paqueteDinamico\/cargarPublico"/);
+    const idxProm = src.indexOf("Promise.all([");
+    const idxCierre = src.indexOf("]);", idxProm);
+    const bloque = src.slice(idxProm, idxCierre);
+    assert.match(bloque, /hayProgramasPublicados\(sb\)/, "la sonda de programas debe lanzarse en el MISMO Promise.all que Bernalo/solicitud (nunca bloquear sola)");
+    assert.match(bloque, /hayDinamicosVigentes\(\)/);
+    assert.match(bloque, /hayFilasResumen\(sb, \["porcion_terrestre"\]\)/, "sonda de Porción terrestre — mismo Promise.all, nunca bloquea sola");
+    assert.match(bloque, /hayFilasResumen\(sb, \["servicios"\]\)/, "sonda de Receptivos — mismo Promise.all, nunca bloquea sola");
+  });
+
+  test("puedeReservar/esAgencia se calculan solo a partir de la sesión (dentro de resolverSesion), nunca en el par concurrente", () => {
     const idxResolverSesion = src.indexOf("resolverSesion: async () =>");
     const idxFinResolverSesion = src.indexOf("cargarTarifario:", idxResolverSesion);
     const bloqueSesion = src.slice(idxResolverSesion, idxFinResolverSesion);
@@ -215,27 +236,52 @@ describe("/tarifario (público) — usa orquestarCargaPublica() (sesión SECUENC
     assert.match(src, /<TarifarioPublic[\s\S]*?puedeReservar=\{puedeReservar\}/);
   });
 
-  test("un fallo de carga del tarifario (`!resDatos.ok`) aborta con mensaje público fijo — nunca dice 'Tarifario en preparación'", () => {
-    assert.match(src, /if \(!resDatos\.ok\)/);
-    assert.match(src, /MSG_ERROR_CARGAR_TARIFARIO/);
+  test("pasa hayProgramas/hayDinamicos (sondas) como props a TarifarioPublic", () => {
+    const idxTP = src.indexOf("<TarifarioPublic");
+    const idxFinTP = src.indexOf("/>", idxTP);
+    const propsTP = src.slice(idxTP, idxFinTP);
+    assert.match(propsTP, /hayProgramas=\{hayProgramas\}/);
+    assert.match(propsTP, /hayDinamicos=\{hayDinamicos\}/);
+  });
+
+  // Segunda ronda: Paquetes ya no se carga completo en el servidor (solo la
+  // sonda `hayFilasResumen`, ver arriba) — un fallo TÉCNICO de esa sonda
+  // degrada a `false` (`.catch(() => false)`) en vez de abortar la página;
+  // MSG_ERROR_CARGAR_TARIFARIO queda SOLO como el mensaje que usa la carga
+  // diferida real en el cliente (app/tarifario/cargaDiferidaActions.ts) si
+  // ESA consulta falla, nunca para abortar este Server Component.
+  test("MSG_ERROR_CARGAR_TARIFARIO ya no aborta esta página — queda importado pero marcado `void` (documentado: sigue siendo el mensaje de la carga diferida en cargaDiferidaActions.ts)", () => {
+    assert.doesNotMatch(src, /if \(!resDatos\.ok\)/, "ya no existe ese camino de aborto — Paquetes es carga diferida");
+    assert.match(src, /void MSG_ERROR_CARGAR_TARIFARIO/);
+  });
+
+  test("la sonda de Paquetes degrada a `false` ante un fallo técnico (`.catch(() => false)`) — nunca aborta la página", () => {
+    assert.match(src, /hayFilasResumen\(sb, \["bloqueo", "dinamico"\]\)\.catch\(\(\) => false\)/);
   });
 
   // P1-1 (hallazgo confirmado): un catálogo con SOLO hoteles por unidad
   // (`hotelesBernalo`, sin ninguna fila legacy ni programa) es un catálogo
   // VÁLIDO — antes la guarda solo miraba `filasVisibles`/`programas` y
   // mostraba "Tarifario en preparación" aunque hubiera hoteles unidad
-  // disponibles para cotizar.
-  test('la guarda de "Tarifario en preparación" también considera hotelesBernalo — no se muestra si hay hoteles por unidad', () => {
+  // disponibles para cotizar. Segunda ronda: `hayPaquetes` (sonda) reemplaza
+  // a `filasVisibles.length`, y `hayPorcionTerrestre`/`hayServicios` (sondas
+  // nuevas) se agregan para que un catálogo con SOLO Receptivos (o solo
+  // Porción terrestre) tampoco quede atrapado detrás de esta guarda —
+  // Porción terrestre y Receptivos deben seguir siendo alcanzables aunque
+  // Paquetes esté vacío.
+  test('la guarda de "Tarifario en preparación" también considera hotelesBernalo/hotelesSolicitud/hayProgramas/hayDinamicos/hayPorcionTerrestre/hayServicios — no se muestra si hay algo en CUALQUIERA de las 7 fuentes', () => {
     assert.match(src, /Tarifario en preparación/);
-    assert.match(src, /!filasVisibles\.length && !programas\.length && !hotelesBernalo\.length( && !hotelesSolicitud\.length)? \? \(/);
+    assert.match(src, /!hayPaquetes && !hotelesBernalo\.length && !hotelesSolicitud\.length && !hayProgramas && !hayDinamicos && !hayPorcionTerrestre && !hayServicios \? \(/);
   });
 
-  test("TarifarioPublic se monta con hotelesBernalo aunque filasVisibles/programas estén vacíos (la condición es un Y de los TRES, nunca solo de los dos legacy)", () => {
-    const idxCondicion = src.indexOf("!filasVisibles.length && !programas.length && !hotelesBernalo.length");
+  test("TarifarioPublic se monta con hotelesBernalo aunque hayPaquetes sea false (la condición es un Y de las 7 fuentes, nunca solo de Paquetes) — y Porción terrestre/Receptivos no dependen de hayPaquetes para ser alcanzables", () => {
+    const idxCondicion = src.indexOf("!hayPaquetes && !hotelesBernalo.length && !hotelesSolicitud.length && !hayProgramas && !hayDinamicos && !hayPorcionTerrestre && !hayServicios");
     assert.notEqual(idxCondicion, -1);
     const idxTarifarioPublic = src.indexOf("<TarifarioPublic", idxCondicion);
     assert.notEqual(idxTarifarioPublic, -1, "TarifarioPublic debe montarse en la rama contraria a la guarda de preparación");
-    assert.match(src.slice(idxTarifarioPublic, idxTarifarioPublic + 800), /hotelesBernalo=\{hotelesBernalo\}/);
+    const bloqueProps = src.slice(idxTarifarioPublic, idxTarifarioPublic + 800);
+    assert.match(bloqueProps, /hotelesBernalo=\{hotelesBernalo\}/);
+    assert.match(bloqueProps, /paquetesDiferidos/, "Paquetes se pide al cliente de inmediato al montar — nunca espera a hayPaquetes en el servidor");
   });
 });
 

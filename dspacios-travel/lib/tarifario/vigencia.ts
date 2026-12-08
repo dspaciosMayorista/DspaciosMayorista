@@ -9,6 +9,13 @@ import type { Database } from "@/types/database";
 // de build — pero deja este archivo testeable con ejecución real, mismo
 // patrón que ya usan otros módulos puros de este directorio.
 import { compraVigente, hoyISO } from "../calc/paquetes.ts";
+// Import RELATIVO por la misma razón que los de arriba. `finVigenciaInstante`
+// convierte un `compra_fin` (fecha YYYY-MM-DD) en el INSTANTE exacto (ms
+// epoch) en que esa vigencia deja de cubrir "hoy" — la ventana publicada
+// (ronda "vencimiento efectivo") usa esto para acotar cuánto puede
+// reutilizarse en caché un precio ANTES de que el servidor sepa, con
+// certeza, que ya no es vigente (nunca después del TTL plano por defecto).
+import { finVigenciaInstante, menorInstante } from "../fechaNegocio.ts";
 // Import RELATIVO por la misma razón que el de arriba: `@/` no resuelve bajo
 // `node --test` plano. `paginacion.ts`/`procedenciaTarifario.ts` solo tienen
 // imports de TIPO (se borran con `--experimental-strip-types`), así que el
@@ -18,6 +25,13 @@ import { leerEnLotesPorBytes, LIMITE_BYTES_LOTE_IN } from "./paginacion.ts";
 import type { ProcedenciaTemporadaJSON } from "./procedenciaTarifario.ts";
 // #127: cierres generales del hotel (`hotel_blackouts`): una vitrina nunca debe mostrar una oferta cuya estadía cae en un cierre, aunque la fila siga publicada.
 import { cargarCierresHoteles, estadiaCerrada, ventanaTocadaPorCierre, type CierreHotel } from "./cierresHotel.ts";
+// Quinta ronda ("conserva el vencimiento por acomodación en las filas
+// agrupadas"): el mapeo acomodación→columna, el set de "acomodaciones de
+// habitación" y el recálculo de desde_adulto/desde_general viven en
+// resumenCliente.ts (sin imports de React/Next) para que el SERVIDOR (acá) y
+// el CLIENTE (TarifarioPublic.tsx) usen exactamente la misma definición —
+// nunca dos copias que puedan desalinearse.
+import { CAMPO_POR_ACOM, ACOM_ROOM, recalcularDesdeResumen, type AcomClave } from "./resumenCliente.ts";
 
 // ── Verificación de vigencia por IDENTIDAD (#1) ─────────────────────────────
 //
@@ -62,6 +76,19 @@ type FilaConVigencia = {
    * cabecera. `undefined`/`null`/vacío, o cualquier elemento sin
    * `temporada_id`, es procedencia NO verificable: la fila se oculta. */
   procedencia_temporadas?: ProcedenciaTemporadaJSON[] | null;
+  /**
+   * Cuarta ronda — "retira de inmediato esa oferta... al vencer un precio":
+   * `filtrarTarifarioVencidas`/`depurarPreciosResumen` escriben acá, en CADA
+   * fila sobreviviente, el instante (ms epoch) más próximo en que SU PROPIA
+   * identidad (nunca la de otra fila) deja de ser vigente —
+   * `finVigenciaInstante(compra_fin)` del `hotel_temporadas` (o la unión de
+   * varios, en una fila de resumen con varias acomodaciones) que la sostiene.
+   * `null`/`undefined` = sin tope conocido por esta vía. El valor de entrada
+   * (si la fila YA lo traía, ej. un módulo con tope adicional como las
+   * salidas dinámicas en lib/tarifario/filtrosPostCarga.ts) nunca se pierde
+   * — se COMBINA con `menorInstante`, nunca se sobrescribe a ciegas.
+   */
+  vigente_hasta?: number | null;
 };
 
 // Predicado de "fila de hotel verificable" — la MISMA condición que arma
@@ -108,6 +135,19 @@ export type ResultadoVigencia<T> = {
    * en ese caso (ver abajo).
    */
   error: unknown;
+  /**
+   * Instante (ms epoch) más próximo en el que CUALQUIER `hotel_temporadas`
+   * que sostiene una fila SOBREVIVIENTE deja de estar vigente
+   * (`finVigenciaInstante(compra_fin)`, ver lib/fechaNegocio.ts) — `null` si
+   * ninguna de las vigencias usadas tiene `compra_fin` (sin tope conocido
+   * por esta vía). Solo cuenta la vigencia de filas que SÍ sobrevivieron:
+   * una identidad que ya se descartó no puede "vencer de nuevo" más
+   * adelante, así que acotar por su `compra_fin` no aportaría nada.
+   * El caller lo usa EXCLUSIVAMENTE para decidir cuánto tiempo puede
+   * reutilizarse esta respuesta sin volver a verificar — nunca para decidir
+   * qué filas mostrar (eso ya lo decidió `identidadVigente` arriba).
+   */
+  vigenteHasta: number | null;
 };
 
 /** ¿Esta lista de procedencia es verificable de forma inequívoca? No vacía Y cada
@@ -178,7 +218,7 @@ export async function filtrarTarifarioVencidas<T extends FilaConVigencia>(
   const hotelFilas = filas.filter(esFilaHotelVerificable);
   const filasCierre = filas.filter(esFilaSujetaACierre);
   const cIds = [...new Set(filasCierre.map((f) => f.hotel_id as number))];
-  if (!hotelFilas.length && !cIds.length) return { filas, error: null };
+  if (!hotelFilas.length && !cIds.length) return { filas, error: null, vigenteHasta: null };
   const temporadaIds = [...new Set(hotelFilas.flatMap((f) => idsDeProcedencia(f.procedencia_temporadas)))];
 
   const { resTemps, resCierres, errorLectura } = await leerInsumosVigencia(admin, temporadaIds, cIds);
@@ -187,18 +227,34 @@ export async function filtrarTarifarioVencidas<T extends FilaConVigencia>(
     // las filas de hotel verificables (mismo criterio que ya usaba el
     // camino "sin vigencia real", ahora sin depender de que `?? []` lo
     // produzca por accidente).
-    return { filas: filas.filter((f) => !esFilaHotelVerificable(f) && !esFilaSujetaACierre(f)), error: errorLectura };
+    return { filas: filas.filter((f) => !esFilaHotelVerificable(f) && !esFilaSujetaACierre(f)), error: errorLectura, vigenteHasta: null };
   }
   const porId = new Map((resTemps.data ?? []).map((t) => [t.id, t] as const));
   const hoy = hoyISO();
 
-  const filtradas = filas.filter((f) => {
-    if (f.hotel_id == null || !f.fecha_ida) return true;
-    if (esFilaSujetaACierre(f) && filaCerradaPorCierre(f, resCierres.porHotel.get(f.hotel_id))) return false;
-    if (!esFilaHotelVerificable(f)) return true;
-    return identidadVigente(f.hotel_id, f.procedencia_temporadas, porId, hoy);
-  });
-  return { filas: filtradas, error: null };
+  let vigenteHasta: number | null = null;
+  const filtradas: T[] = [];
+  for (const f of filas) {
+    if (f.hotel_id == null || !f.fecha_ida) { filtradas.push(f); continue; }
+    if (esFilaSujetaACierre(f) && filaCerradaPorCierre(f, resCierres.porHotel.get(f.hotel_id))) continue;
+    if (!esFilaHotelVerificable(f)) { filtradas.push(f); continue; }
+    const ok = identidadVigente(f.hotel_id, f.procedencia_temporadas, porId, hoy);
+    if (!ok) continue;
+    // "Vencimiento efectivo" — ronda 4 ("retira de inmediato esa oferta"):
+    // el tope de ESTA fila sobreviviente es el MENOR `compra_fin` entre las
+    // vigencias que la generaron, combinado (nunca sobrescrito) con el que
+    // la fila ya traía de otra fuente (ver la nota de `FilaConVigencia`).
+    // Se acumula TAMBIÉN en el agregado del módulo entero (`vigenteHasta`),
+    // que sigue siendo el MENOR de todas las filas — el caller lo usa para
+    // saber cuándo, a más tardar, hace falta una consulta nueva de verdad.
+    let vigenteHastaFila: number | null = f.vigente_hasta ?? null;
+    for (const id of idsDeProcedencia(f.procedencia_temporadas)) {
+      vigenteHastaFila = menorInstante(vigenteHastaFila, finVigenciaInstante(porId.get(id)?.compra_fin ?? null));
+    }
+    vigenteHasta = menorInstante(vigenteHasta, vigenteHastaFila);
+    filtradas.push({ ...f, vigente_hasta: vigenteHastaFila });
+  }
+  return { filas: filtradas, error: null, vigenteHasta };
 }
 
 // ── Resumen (Tier 1, `tarifario_resumen`) — depuración por COLUMNA ─────────
@@ -231,14 +287,9 @@ export type FilaResumenConPrecios = FilaConVigencia & {
    * mostrar el importe nuevo con la moneda vieja sería tan incorrecto como mostrar
    * el importe viejo. */
   moneda?: string | null;
+  /** Quinta ronda — ver la nota de `FilaResumen.vigentePorAcom` (lib/tarifario/resumen.ts): instante propio de CADA acomodación, nunca el de otra columna del mismo combo. */
+  vigentePorAcom?: Partial<Record<AcomClave, number | null>>;
 };
-
-const CAMPO_POR_ACOM: Record<string, keyof FilaResumenConPrecios> = {
-  sencilla: "precio_sencilla", doble: "precio_doble", triple: "precio_triple", multiple: "precio_multiple",
-  nino: "precio_nino", nino2: "precio_nino2", infante: "precio_infante",
-};
-/** Acomodaciones "de habitación" — mismo criterio que `desde_adulto` de la migración 162. */
-const ACOM_ROOM = new Set(["sencilla", "doble", "triple", "multiple"]);
 
 /** Clave de combo — exactamente los campos por los que agrupa `tarifario_resumen` (migración 162/302), más la acomodación. */
 function claveCombo(f: { modulo: string; paquete_id?: number | null; bloqueo_id?: number | null; empaquetado_id?: number | null; salida_id?: number | null; hotel_id?: number | null; categoria?: string | null; regimen?: string | null; fecha_ida?: string | null; fecha_regreso?: string | null; noches?: number | null }, acom: string): string {
@@ -410,19 +461,6 @@ async function leerProcedenciaPorCombo(admin: SupabaseClient<Database>, hIds: nu
   return { porCombo, error: null };
 }
 
-/** `desde_adulto`/`desde_general` recalculados a partir de los precios que sobrevivieron — mismo criterio que la migración 162. */
-function recalcularDesde<T extends FilaResumenConPrecios>(f: T): T {
-  const roomVals: number[] = [];
-  const todosVals: number[] = [];
-  for (const [acom, campo] of Object.entries(CAMPO_POR_ACOM)) {
-    const v = f[campo] as number | null | undefined;
-    if (v == null || v <= 0) continue;
-    todosVals.push(v);
-    if (ACOM_ROOM.has(acom)) roomVals.push(v);
-  }
-  return { ...f, desde_adulto: roomVals.length ? Math.min(...roomVals) : null, desde_general: todosVals.length ? Math.min(...todosVals) : null };
-}
-
 export async function depurarPreciosResumen<T extends FilaResumenConPrecios>(
   admin: SupabaseClient<Database>, filas: T[]
 ): Promise<ResultadoVigencia<T>> {
@@ -430,19 +468,24 @@ export async function depurarPreciosResumen<T extends FilaResumenConPrecios>(
   const hIds = [...new Set(hotelFilas.map((f) => f.hotel_id as number))];
   const filasCierre = filas.filter(esFilaSujetaACierre);
   const cIds = [...new Set(filasCierre.map((f) => f.hotel_id as number))];
-  if (!hIds.length && !cIds.length) return { filas, error: null };
+  if (!hIds.length && !cIds.length) return { filas, error: null, vigenteHasta: null };
 
   const resCombo = await leerProcedenciaPorCombo(admin, hIds);
   if (resCombo.error) {
-    return { filas: filas.filter((f) => !esFilaHotelVerificable(f) && !esFilaSujetaACierre(f)), error: resCombo.error };
+    return { filas: filas.filter((f) => !esFilaHotelVerificable(f) && !esFilaSujetaACierre(f)), error: resCombo.error, vigenteHasta: null };
   }
   const temporadaIds = [...new Set([...resCombo.porCombo.values()].flatMap((c) => idsDeProcedencia(c.procedencia)))];
   const { resTemps, resCierres, errorLectura } = await leerInsumosVigencia(admin, temporadaIds, cIds);
   if (errorLectura) {
-    return { filas: filas.filter((f) => !esFilaHotelVerificable(f) && !esFilaSujetaACierre(f)), error: errorLectura };
+    return { filas: filas.filter((f) => !esFilaHotelVerificable(f) && !esFilaSujetaACierre(f)), error: errorLectura, vigenteHasta: null };
   }
   const porId = new Map((resTemps.data ?? []).map((t) => [t.id, t] as const));
   const hoy = hoyISO();
+  // "Vencimiento efectivo" acumulado — ver la nota de `ResultadoVigencia`.
+  // Solo se actualiza con la procedencia de columnas que SOBREVIVEN
+  // (`identidadOk && !cerrado`, dentro del loop de abajo), nunca con la de
+  // una columna descartada.
+  let vigenteHasta: number | null = null;
 
   const depuradas: T[] = [];
   for (const f of filas) {
@@ -450,6 +493,25 @@ export async function depurarPreciosResumen<T extends FilaResumenConPrecios>(
     if (!esFilaHotelVerificable(f)) { depuradas.push(f); continue; }
     let out: T = { ...f };
     let sobrevivioAlguno = false;
+    // "Vencimiento efectivo" de ESTA fila — ronda 4 ("retira de inmediato
+    // esa oferta o acomodación"): el MENOR `compra_fin` entre las
+    // vigencias que sostienen CUALQUIERA de sus acomodaciones
+    // sobrevivientes — nunca el de una descartada. Arranca con el que la
+    // fila YA traía (ej. tope de salida dinámica, ver filtrosPostCarga.ts),
+    // combinado (nunca sobrescrito).
+    let vigenteHastaFila: number | null = f.vigente_hasta ?? null;
+    // Quinta ronda ("conserva el vencimiento por acomodación en las filas
+    // agrupadas"): el mismo criterio de `vigenteHastaFila` (combinar, nunca
+    // sobrescribir), pero UNA entrada POR COLUMNA — nunca comparte instante
+    // con otra acomodación del mismo combo, aunque las dos venzan el mismo
+    // día por coincidencia. El tope EXTERNO que la fila ya traía (ej. el de
+    // una salida dinámica o un empaquetado, ver filtrosPostCarga.ts) aplica
+    // a TODAS las acomodaciones por igual — si la salida/empaquetado vence,
+    // la oferta entera deja de ser reservable sin importar cuál acomodación
+    // se mire — así que se usa como PISO de cada columna, nunca solo del
+    // agregado de la fila.
+    const topeExterno: number | null = f.vigente_hasta ?? null;
+    const vigentePorAcomFila: Partial<Record<AcomClave, number | null>> = { ...(f.vigentePorAcom ?? {}) };
     // #1 (identidad de vigencia): una fila de resumen debe representar UNA
     // sola GENERACIÓN activa. `publicacion` (`created_at`, ver la nota de
     // cabecera de `leerProcedenciaPorCombo`) es la identidad verificable en
@@ -461,7 +523,7 @@ export async function depurarPreciosResumen<T extends FilaResumenConPrecios>(
     // del loop y, si hay mezcla, la fila entera se omite hasta recargar.
     const monedasVistas = new Set<string>();
     const publicacionesVistas = new Set<string>();
-    for (const [acom, campo] of Object.entries(CAMPO_POR_ACOM)) {
+    for (const [acom, campo] of Object.entries(CAMPO_POR_ACOM) as [AcomClave, keyof FilaResumenConPrecios][]) {
       const valor = out[campo] as number | null | undefined;
       if (valor == null) continue;
       const combo = resCombo.porCombo.get(claveCombo(f, acom));
@@ -493,6 +555,19 @@ export async function depurarPreciosResumen<T extends FilaResumenConPrecios>(
         out = { ...out, [campo]: combo!.importeAplicable };
         if (combo!.moneda != null) monedasVistas.add(combo!.moneda);
         publicacionesVistas.add(combo!.publicacion);
+        // "Vencimiento efectivo" de ESTE precio sobreviviente — mismo
+        // criterio que `filtrarTarifarioVencidas` (menor `compra_fin` entre
+        // las vigencias que lo generaron), acumulado TANTO en el de esta
+        // FILA (`vigenteHastaFila`) como en el AGREGADO de todo el módulo
+        // (`vigenteHasta`, el MENOR de todas las filas).
+        let instantePropio: number | null = menorInstante(topeExterno, vigentePorAcomFila[acom] ?? null);
+        for (const id of idsDeProcedencia(combo!.procedencia)) {
+          const instante = finVigenciaInstante(porId.get(id)?.compra_fin ?? null);
+          instantePropio = menorInstante(instantePropio, instante);
+          vigenteHastaFila = menorInstante(vigenteHastaFila, instante);
+          vigenteHasta = menorInstante(vigenteHasta, instante);
+        }
+        vigentePorAcomFila[acom] = instantePropio;
         // #1 (identidad de vigencia, porción terrestre): `desde_entrada_doble`
         // es el testigo que acompaña EL PRECIO de doble en la tarjeta ("desde
         // $X, entrada el …") — si el precio cambió (republicación), el
@@ -506,6 +581,8 @@ export async function depurarPreciosResumen<T extends FilaResumenConPrecios>(
         out = { ...out, [campo]: null };
         // La doble desapareció (fuente vencida, cerrada o no verificable): su testigo deja de significar nada, se limpia con ella.
         if (acom === "doble") out = { ...out, desde_entrada_doble: null };
+        // Sin precio, su tope deja de significar nada — nunca se conserva un `vigentePorAcom` de una acomodación que ya se anuló.
+        delete vigentePorAcomFila[acom];
       }
     }
     if (!sobrevivioAlguno) continue;
@@ -513,7 +590,8 @@ export async function depurarPreciosResumen<T extends FilaResumenConPrecios>(
     if (publicacionesVistas.size > 1) continue;
     if (monedasVistas.size > 1) continue; // defensivo: no debería divergir de publicacionesVistas, pero nunca se muestra una fila con monedas mezcladas.
     if (monedasVistas.size === 1) out = { ...out, moneda: [...monedasVistas][0] };
-    depuradas.push(recalcularDesde(out));
+    out = { ...out, vigente_hasta: vigenteHastaFila, vigentePorAcom: vigentePorAcomFila };
+    depuradas.push(recalcularDesdeResumen(out));
   }
-  return { filas: depuradas, error: null };
+  return { filas: depuradas, error: null, vigenteHasta };
 }
