@@ -2255,10 +2255,13 @@ export type Database = {
           // Migración 300 (#43/#60 entrega 4, PROPUESTA — no aplicada). NULL = promoción existente sin cambios.
           promo_base_id: number | null; descuento_unidad: string | null; noche_gratis_regla: string | null; dias_promo: number[] | null;
           // Migración 310 (#125, PROPUESTA — no aplicada): seguir la base ganadora cada noche + un niño gratis por habitación.
-          promo_sigue_base: boolean; nino_gratis: boolean; nino_gratis_edad_min: number | null; nino_gratis_edad_max: number | null };
+          promo_sigue_base: boolean; nino_gratis: boolean; nino_gratis_edad_min: number | null; nino_gratis_edad_max: number | null;
+          // Migración 353: días de la semana (1=lunes…7=domingo) que cubre esta vigencia, evaluados noche por noche. NULL = todos.
+          dias_semana: number[] | null };
         Insert: { id?: number; hotel_id: number; nombre: string; fecha_inicio?: string | null; fecha_fin?: string | null; orden?: number; prioridad?: number; compra_inicio?: string | null; compra_fin?: string | null; tipo?: string; descuento_valor?: number | null; rangos?: Json; blackouts?: Json; min_noches?: number; regimen_restringido?: string | null; condicion_pago_tipo?: string; condicion_pago_pct_inicial?: number | null; condicion_pago_dias_saldo?: number | null;
           promo_base_id?: number | null; descuento_unidad?: string | null; noche_gratis_regla?: string | null; dias_promo?: number[] | null;
-          promo_sigue_base?: boolean; nino_gratis?: boolean; nino_gratis_edad_min?: number | null; nino_gratis_edad_max?: number | null };
+          promo_sigue_base?: boolean; nino_gratis?: boolean; nino_gratis_edad_min?: number | null; nino_gratis_edad_max?: number | null;
+          dias_semana?: number[] | null };
         Update: Partial<Database["public"]["Tables"]["hotel_temporadas"]["Insert"]>;
         Relationships: [];
       };

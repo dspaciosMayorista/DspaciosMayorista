@@ -26,7 +26,7 @@ import {
   toTemporadaRango,
   type TemporadaRango,
 } from "@/lib/calc/paquetes";
-import { crearPresupuestoDesde, hotelConGrupos } from "@/lib/calc/desdeEstadia";
+import { crearPresupuestoDesde, hotelConGrupos, hotelConDiasRestringidos } from "@/lib/calc/desdeEstadia";
 import { cargarCierresHoteles, resolverCierresEstadia, subventanasEntradaVendible, sumarDiasISO, testigoDesde, ventanaSinEntradaVendible, ventanaTocadaPorCierre, type CierreHotel } from "@/lib/tarifario/cierresHotel";
 import { validarEdadesGeneralesHotel } from "@/lib/calc/reglaEdadTarifa";
 import { basesPromoDeFilas, claveFilaTarifa, clavesPrecioFinal, netosDeColumna } from "@/lib/calc/netosPorTemporada";
@@ -1227,7 +1227,7 @@ export async function generarTarifario(paqueteId: number, opciones: OpcionesGene
   const tarifasPorHotel = new Map<number, TarifaRow[]>();
   if (hotelIds.length) {
     const [{ data: temps }, { data: tarifas }] = await Promise.all([
-      sb.from("hotel_temporadas").select(`hotel_id, id, nombre, fecha_inicio, fecha_fin, prioridad, compra_inicio, compra_fin, tipo, descuento_valor, rangos, blackouts, regimen_restringido, hotel_temporada_grupos(id, dias, activo), ${SELECT_PROMO_VIGENCIA}`).in("hotel_id", hotelIds).order("orden").order("id"),
+      sb.from("hotel_temporadas").select(`hotel_id, id, nombre, fecha_inicio, fecha_fin, prioridad, compra_inicio, compra_fin, tipo, descuento_valor, rangos, blackouts, regimen_restringido, dias_semana, hotel_temporada_grupos(id, dias, activo), ${SELECT_PROMO_VIGENCIA}`).in("hotel_id", hotelIds).order("orden").order("id"),
       sb.from("tarifa_hotel").select("*").in("hotel_id", hotelIds),
     ]);
     for (const t of temps ?? []) {
@@ -1513,8 +1513,15 @@ export async function generarTarifario(paqueteId: number, opciones: OpcionesGene
             // Entrega 6 (302): entrada de la estadía que justifica el «desde» (porción de un hotel con grupos). Sin justificación: no se envía (null).
             ...(desdeEntrada ? { desde_entrada: desdeEntrada } : {}),
           });
-          // Componible: neto exacto de una estadía fija, o la fila de infante sintética (hotel $0 conocido, aún sin fila de infante en el combo).
-          if (componer && (netoHotelExacto != null || (acom === "infante" && !hayInfante))) {
+          // Componible: SIEMPRE con `costoHotel` (el total real que ya calculó el motor) — nunca con `netoHotelExacto`.
+          // 353: son dos decisiones DISTINTAS. `netoHotelExacto` (arriba, `neto_hotel`) decide si la invalidación SQL
+          // puede confiar en volver a verificar esta fila por sí sola (puede ser null por grupos activos, por un
+          // «desde» sin entrada conocida, etc.); `costoHotel` es el neto real de ESTA fila y `componer` ya implica una
+          // estadía fija (`componer = !masBarato && …`), así que siempre es válido para componer el combo de la
+          // reserva, tenga o no la fila un `neto_hotel` verificable. (La condición de antes, `netoHotelExacto != null
+          // || (acom === "infante" && !hayInfante)`, era tautológica dado el alcance de `componer` — SIEMPRE cierta —
+          // hasta que `netoHotelExacto` empezó a poder ser null por un motivo ajeno a "hay o no un neto real".)
+          if (componer) {
             const pub = filas[filas.length - 1];
             // Neto en la moneda de la OFERTA (con TRM si hubo conversión), igual que el que se marcó para el precio; el importe de origen se conserva aparte.
             netosCombo[acom] = aMonedaOferta(costoHotel, monedaHotelOrigen);
@@ -1532,10 +1539,11 @@ export async function generarTarifario(paqueteId: number, opciones: OpcionesGene
           // venir de CUALQUIER noche de la ventana, no necesariamente la de
           // entrada — ese era exactamente el defecto confirmado).
           // Entrega 6: un hotel CON grupos publica la estadía completa más económica realmente vendible (con su entrada); sin grupos, como siempre.
+          // 353: una vigencia normal con `dias_semana` restringido es la MISMA situación — reusa el mismo «desde» real, no un camino aparte.
           // #127: la ventana «desde» se evalúa SOLO sobre entradas vendibles: sin cierre general que aplique es UNA ventana (la de siempre); con cierre, una por tramo vendible y gana la más barata.
           const hastaVentana = fechaRegreso ?? fechaIda;
           const tramos = (hasta: string): [string, string][] => (cierresHotel.length ? subventanasEntradaVendible(cierresHotel, categoria, acom, fechaIda, hasta, numNoches) : [[fechaIda, hasta]]);
-          const desdeReal = masBarato && hotelConGrupos(temporadas)
+          const desdeReal = masBarato && (hotelConGrupos(temporadas) || hotelConDiasRestringidos(temporadas))
             ? tramos(sumarDiasISO(hastaVentana, -numNoches)).map(([d, h]) => presupuestoDesde.calcular({ desde: d, hasta: sumarDiasISO(h, numNoches), numNoches, temporadas, netoPorTemporada, regimen, precioFinalTemporadas, basePromoPorClave, acomodacion: acom, ocupantes: ocupantesDe(acom) }))
                 .reduce<ReturnType<typeof presupuestoDesde.calcular> | null>((m, r) => (m == null || (r.desde && (!m.desde || r.desde.total < m.desde.total)) ? r : m), null) ?? { desde: null, medicion: { candidatas: 0, evaluadas: 0, vendibles: 0, ms: 0, resultado: "sin_estadia" as const } }
             : null;
@@ -1565,7 +1573,19 @@ export async function generarTarifario(paqueteId: number, opciones: OpcionesGene
           if (esRoom && costoHotel <= 0) continue;
           if (esRoom) { hayHabitacion = true; procedenciaHab = procedenciaHab ?? procedencia; testigoHab = testigoHab ?? testigo; }
           if (acom === "infante") hayInfante = true;
-          publicarFila(acom, costoHotel, procedencia, masBarato ? null : costoHotel, desdeReal?.desde?.justificacion.entrada ?? testigo);
+          // 353: `netoHotelExacto` (lo que se guarda para que la invalidación SQL vuelva a verificar esta fila por sí
+          // sola, `tarifario_resultado_neto.neto_hotel`) exige la AUSENCIA de grupos activos (#43/#60) — `ganadora`
+          // (SQL, tarifario_evaluar_ocultar) empareja `tarifa_hotel` solo por `hotel_id/categoria/regimen/temporada`,
+          // sin el `grupo_id` de la noche; con grupos activos reconstruiría el combo de OTRO grupo (o uno cualquiera)
+          // de esa misma vigencia, así que verificar ahí sería verificar lo incorrecto — se mantiene el comportamiento
+          // ANTERIOR (siempre null) tanto para Bloqueo/Dinamico (`!masBarato`, antes SIEMPRE `costoHotel` sin mirar
+          // grupos) como para Porción (`masBarato`). Sin grupos: Bloqueo/Dinamico siempre verificable (estadía fija,
+          // sin ambigüedad); Porción solo cuando `desdeReal` conoce la entrada ganadora exacta (si no, el «desde» de
+          // siempre, sin entrada verificable, sigue en NULL). Esto es EXCLUSIVO de la invalidación — `costoHotel`
+          // (el total real) sigue intacto para "componer" la reserva (ver más abajo), tenga o no grupos el hotel.
+          const sinGruposActivos = !hotelConGrupos(temporadas);
+          const netoVerificable = sinGruposActivos && (!masBarato || desdeReal != null);
+          publicarFila(acom, costoHotel, procedencia, netoVerificable ? costoHotel : null, desdeReal?.desde?.justificacion.entrada ?? testigo);
           // Entrega 5: la reserva decide la precedencia promoción / EBB / Long Stay con la fecha REAL de compra; para eso guarda qué
           // promociones aplicaron y el neto sin ellas (la estadía es concreta: no aplica al «desde» de la ventana).
           if (componer && !masBarato && resultado && netosCombo[acom] != null) {

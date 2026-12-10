@@ -47,6 +47,11 @@ export interface TemporadaRango {
   // 'promo_noche_gratis', min_noches se reinterpreta como "noches mínimas de la
   // ESTADÍA para que la promo aplique" (no es un mínimo de noches para vender).
   regimen_restringido?: string | null;
+  // Días de la semana (1=lunes…7=domingo) que cubre esta vigencia, evaluados NOCHE POR NOCHE
+  // (migración 353). NULL = todos los días. Distinto de `dias_promo`: ese es exclusivo de las
+  // promociones por noche gratis/monto fijo (día de entrada o noche bonificable); este aplica a
+  // CUALQUIER tipo de vigencia, igual que `regimen_restringido`.
+  dias_semana?: number[] | null;
   // #43/#60: id de la vigencia (cuando el cargador lo lee) y sus grupos de días ACTIVOS.
   // Sin grupos activos (todo el dato actual: la 293 los obliga a estar inactivos) la
   // vigencia se resuelve exactamente como antes.
@@ -114,10 +119,14 @@ function enRango(t0: number, ini: string | null, fin: string | null): boolean {
 
 // Motivo detallado por el que UNA temporada, aislada, no cubre una fecha —
 // antes de mirar vigencia de compra ni régimen. `cubre`: la fecha cae en
-// alguno de sus rangos Y no está en blackout. `en_blackout`: cae en un
-// rango, pero también en un blackout que lo excluye. `sin_rango`: no cae en
-// ningún rango de esta temporada (blackout ni se evalúa: es irrelevante si
-// el rango base ya no cubre).
+// alguno de sus rangos Y no está en blackout Y (si la vigencia está
+// restringida a días de la semana) el día de esa noche está entre los
+// elegidos. `en_blackout`: cae en un rango, pero también en un blackout que
+// lo excluye. `sin_rango`: no cae en ningún rango de esta temporada (blackout
+// ni se evalúa: es irrelevante si el rango base ya no cubre), O cae en un
+// rango pero el día de la semana de esa noche no es uno de los elegidos —
+// para quien liquida es la misma situación: esta vigencia, tal como está
+// configurada, no cubre esta noche (ver `dias_semana`, migración 353).
 type CoberturaTemporada = "cubre" | "en_blackout" | "sin_rango";
 
 function coberturaTemporada(t: TemporadaRango, t0: number): CoberturaTemporada {
@@ -127,6 +136,8 @@ function coberturaTemporada(t: TemporadaRango, t0: number): CoberturaTemporada {
     : (t.fecha_inicio && t.fecha_fin ? [{ fecha_inicio: t.fecha_inicio, fecha_fin: t.fecha_fin }] : []);
   const dentro = rangos.some((r) => enRango(t0, r.fecha_inicio, r.fecha_fin));
   if (!dentro) return "sin_rango";
+  // Días de la semana: NULL/ausente = todos los días (comportamiento de siempre).
+  if (t.dias_semana && t.dias_semana.length && !t.dias_semana.includes(diaSemanaNoche(t0))) return "sin_rango";
   // Black-out: si la fecha cae en una exclusión, la temporada NO cubre esa noche.
   if (t.blackouts && t.blackouts.some((b) => enRango(t0, b.fecha_inicio, b.fecha_fin))) return "en_blackout";
   return "cubre";
@@ -240,6 +251,7 @@ export function toTemporadaRango(t: {
   tipo?: string | null; descuento_valor?: number | null;
   rangos?: unknown; blackouts?: unknown; min_noches?: number | null;
   regimen_restringido?: string | null;
+  dias_semana?: unknown;
   id?: number | null;
   hotel_temporada_grupos?: unknown;
   promo_base_id?: number | null;
@@ -269,6 +281,7 @@ export function toTemporadaRango(t: {
     blackouts: normRangos(t.blackouts),
     min_noches: t.min_noches ?? 1,
     regimen_restringido: t.regimen_restringido ?? null,
+    ...(normDias(t.dias_semana) ? { dias_semana: normDias(t.dias_semana) } : {}),
     ...(t.promo_base_id != null ? { promo_base_id: Number(t.promo_base_id) } : {}),
     ...(t.promo_sigue_base === true ? { promo_sigue_base: true } : {}),
     ...(t.nino_gratis === true ? {
@@ -980,7 +993,9 @@ function buscarNocheMasBarata(args: ArgsMasBarato): NonNullable<ReturnType<typeo
   // #43/#60: «noche más barata × noches» no es una estadía vendible cuando los precios
   // cambian por día de la semana. Mientras no exista el «Desde» por estadía real (entrega 6),
   // un hotel con grupos activos NO publica un «desde» aproximado: falla cerrado.
-  if (args.temporadas.some((t) => gruposDe(t).length > 0)) return null;
+  // 353: una vigencia normal con `dias_semana` restringido es la MISMA situación (precios
+  // distintos por día, ahora sin pasar por grupos) — mismo criterio, mismo fallo cerrado.
+  if (args.temporadas.some((t) => gruposDe(t).length > 0 || (t.dias_semana?.length ?? 0) > 0)) return null;
   const lo = new Date(`${args.desde}T00:00:00`).getTime();
   const hi = new Date(`${args.hasta}T00:00:00`).getTime();
   if (Number.isNaN(lo) || Number.isNaN(hi) || hi < lo) return null;

@@ -54,7 +54,16 @@ describe("archivos que NO se tocan (decisión del Coordinador)", () => {
     // #1 (identidad de vigencia): `ProcedenciaNoche`/`resolverNetoNocheDetallado` ganan el campo OPCIONAL `temporadaId` (id estable de la `hotel_temporadas` que generó cada noche), poblado en 6 sitios (c.entry.id/v.entry.id/top.id/t.id, y forwardeado en `procedenciaCruda.push`/`liquidarHotelMasBaratoConTemporada`) — es la identidad que persiste `tarifario_resultado.procedencia_temporadas` para la verificación de vigencia por id exacto; ninguna fórmula ni importe cambia.
     // #1-bis: `resolverNetoNocheDetallado` gana el campo ADITIVO `baseGanadora` — cuando la ganadora es una promoción CON REGLAS (%, monto), su `neto` se calculó leyendo `base.neto` EN VIVO, así que la identidad de la BASE también se expone (y se agrega a `procedencia`, vía `basesCruda`/`mejor.baseGanadora`) — nunca una promoción con fila propia materializada. Ninguna fórmula ni importe cambia; `nochesPorGanadora` se calcula ANTES de mezclar las bases para no perder la correspondencia 1:1 índice↔noche.
     // #1-ter: `deduplicarProcedencia` cambia su clave de identidad de `temporadaGanadora` (nombre) a `temporadaId ?? \`nombre:${temporadaGanadora}\`` — dos vigencias DISTINTAS con el mismo nombre ya no colapsan en una sola entrada (perdiendo la segunda identidad de `procedencia`); solo cae al nombre sin id (dato legado). Ninguna fórmula ni importe cambia.
-    assert.equal(huella("lib/calc/paquetes.ts"), "4b2275bc9abd31a1");
+    // 353 (vigencia normal de tarifa restringida a días de la semana): `TemporadaRango` gana el campo OPCIONAL `dias_semana`
+    // (1=lunes…7=domingo, poblado por `toTemporadaRango` con `normDias`, igual patrón que `dias_promo`); `coberturaTemporada`
+    // trata una noche cuyo día de la semana no está en `dias_semana` como `"sin_rango"` (misma familia que "la vigencia no
+    // cubre esa fecha" — no es un blackout). NULL/ausente = todos los días: ninguna fórmula ni importe cambia para el dato
+    // existente. Mismo criterio que `regimen_restringido` (123): aplica en `coberturaTemporada`, antes de vigencia de compra.
+    // 353 (ronda 2 — «Desde» de porción terrestre): `buscarNocheMasBarata` ahora también bailea a null cuando alguna
+    // vigencia trae `dias_semana` (igual criterio que ya tenía para `gruposDe(t).length > 0`) — reusa el «desde» real de
+    // estadía completa (`desdeEstadiaReal`, lib/calc/desdeEstadia.ts) en vez de «noche más barata × noches», que para una
+    // vigencia con precios distintos por día sería un precio aproximado/incorrecto. Ninguna fórmula de importe cambia.
+    assert.equal(huella("lib/calc/paquetes.ts"), "5124dd466ceea0ce");
   });
   test("origen.ts y salidaDinamicaVigente.ts (#62) quedan intactos", () => {
     assert.equal(huella("lib/reservar/origen.ts"), "346a364394e5a31b");

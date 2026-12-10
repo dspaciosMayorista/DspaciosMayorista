@@ -1026,7 +1026,7 @@ export async function computarReserva(
       const admin = createAdminClient();
       numNochesVig = noches(meta.fecha_ida!, meta.fecha_regreso!);
       const [{ data: temps, error: tempsErr }, { data: tarRows, error: tarRowsErr }] = await Promise.all([
-        leerCompartida(lecturas, `admin:hotel_temporadas:${input.hotelId}`, () => admin.from("hotel_temporadas").select(`id, nombre, fecha_inicio, fecha_fin, prioridad, compra_inicio, compra_fin, tipo, descuento_valor, rangos, blackouts, min_noches, regimen_restringido, hotel_temporada_grupos(id, dias, activo), ${SELECT_PROMO_VIGENCIA}`).eq("hotel_id", input.hotelId).order("orden").order("id")),
+        leerCompartida(lecturas, `admin:hotel_temporadas:${input.hotelId}`, () => admin.from("hotel_temporadas").select(`id, nombre, fecha_inicio, fecha_fin, prioridad, compra_inicio, compra_fin, tipo, descuento_valor, rangos, blackouts, min_noches, regimen_restringido, dias_semana, hotel_temporada_grupos(id, dias, activo), ${SELECT_PROMO_VIGENCIA}`).eq("hotel_id", input.hotelId).order("orden").order("id")),
         // La tarifa neta SÍ depende del combo (categoría y régimen): se lee por combo, sin memo.
         admin.from("tarifa_hotel").select("tipo_habitacion, alimentacion, temporada, neto_sencilla, neto_doble, neto_triple, neto_multiple, neto_nino, neto_nino2, neto_infante, edad_infante_min, edad_infante_max, edad_nino_min, edad_nino_max, notas, precio_final_autoritativo, grupo_id, temporada_base").eq("hotel_id", input.hotelId).eq("tipo_habitacion", input.categoria).eq("alimentacion", input.regimen),
       ]);

@@ -46,12 +46,25 @@ describe("publicación por lotes — cableado en «Generar tarifario»", () => {
     assert.match(cuerpo, /\} catch \(e\) \{\s*\n\s*return await fallarTecnico\(e\);/);
   });
 
-  test("las filas exactas llevan neto_hotel del MOTOR; «desde» (porción) y la fila de infante sintética no (no verificables)", () => {
+  test("las filas exactas llevan neto_hotel del MOTOR SIN grupos activos (Bloqueo/Dinamico siempre; Porción solo con entrada conocida); con grupos, o en la fila de infante sintética, siempre null", () => {
     assert.match(cuerpo, /neto_hotel: netoHotelExacto,/);
-    // #43/#60 entrega 6: quinto argumento = entrada que justifica el «desde» (porción con grupos); neto_hotel sigue null en «desde».
-    assert.match(cuerpo, /publicarFila\(acom, costoHotel, procedencia, masBarato \? null : costoHotel, desdeReal\?\.desde\?\.justificacion\.entrada \?\? testigo\);/);
-    // #127 G1: la fila sintética de infante hereda el testigo vendible del «desde» (o no se publica si un cierre toca la ventana y no hay testigo); neto_hotel sigue null.
+    // 353 (ronda 4): `netoVerificable` exige la AUSENCIA de grupos activos (#43/#60) — con grupos, `ganadora` (SQL) no
+    // reconstruye el combo por `grupo_id` de cada noche, así que sigue en null tanto para Bloqueo/Dinamico (antes
+    // SIEMPRE `costoHotel`, sin mirar grupos) como para Porción. Sin grupos: Bloqueo/Dinamico (!masBarato) siempre
+    // verificable; Porción (masBarato) solo con `desdeReal` (entrada ganadora conocida).
+    assert.match(cuerpo, /const sinGruposActivos = !hotelConGrupos\(temporadas\);/);
+    assert.match(cuerpo, /const netoVerificable = sinGruposActivos && \(!masBarato \|\| desdeReal != null\);/);
+    assert.match(cuerpo, /publicarFila\(acom, costoHotel, procedencia, netoVerificable \? costoHotel : null, desdeReal\?\.desde\?\.justificacion\.entrada \?\? testigo\);/);
+    // #127 G1: la fila sintética de infante hereda el testigo vendible del «desde» (o no se publica si un cierre toca la ventana y no hay testigo); neto_hotel sigue null siempre (no es una estadía real).
     assert.match(cuerpo, /publicarFila\("infante", 0, procedenciaHab, null, testigoHab\);/);
+  });
+
+  test("componer el combo de la reserva SIEMPRE usa `costoHotel` (nunca `netoHotelExacto`) — decisión separada de la invalidación", () => {
+    // 353 (ronda 4): antes `if (componer && (netoHotelExacto != null || (acom === "infante" && !hayInfante)))` — tautológico dado
+    // que `componer` ya implica `!masBarato` (así que `netoHotelExacto` SIEMPRE era `costoHotel`, hasta que empezó a poder ser null
+    // por grupos activos, ajeno a si hay o no un neto real). Ahora depende SOLO de `componer`.
+    assert.match(cuerpo, /if \(componer\) \{\s*\n\s*const pub = filas\[filas\.length - 1\];\s*\n\s*\/\/[^\n]*\n\s*netosCombo\[acom\] = aMonedaOferta\(costoHotel, monedaHotelOrigen\);/);
+    assert.doesNotMatch(cuerpo, /if \(componer && \(netoHotelExacto/);
   });
 
   test("la pantalla usa el bucle reanudable: si todo está en la base solo CONSULTA (no recalcula), se detiene si se desmonta y ofrece «Continuar publicación» al reabrir", () => {
