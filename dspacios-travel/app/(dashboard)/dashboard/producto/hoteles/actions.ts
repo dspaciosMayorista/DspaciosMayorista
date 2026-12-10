@@ -20,6 +20,7 @@ import { validarCondicionPago, type CondicionPagoEntrada } from "@/lib/cotizacio
 import { validarFechasVigencia, fechasGuardadas, anioVigenteBogota, type FechasVigencia } from "@/lib/hoteles/validarFechasVigencia";
 import { mensajeBorrarVigenciaConGrupos } from "@/lib/hoteles/alcanceGrupos";
 import { validarCamposPromo, mensajePromo300, validarCombinacion, textoFamilias, type ColumnasPromo, type EleccionDias, type CombinacionEntrada } from "@/lib/hoteles/promocionesVigencia";
+import { validarDiasSemana } from "@/lib/hoteles/diasVigencia";
 import type { ReglaNocheGratis, UnidadMonto } from "@/lib/calc/promocionesGrupo";
 import { validarNinoGratis } from "@/lib/hoteles/ninoGratis";
 
@@ -367,6 +368,9 @@ export type TemporadaInput = {
   descuentoUnidad?: UnidadMonto | null;
   nocheGratisRegla?: ReglaNocheGratis | null;
   diasPromo?: EleccionDias;
+  // Días de la semana de la vigencia normal (migración 353): «todos» (default) o una lista
+  // explícita de 1 (lunes) a 7 (domingo). Ver lib/hoteles/diasVigencia.ts.
+  diasSemana?: EleccionDias;
 };
 
 // Valida y normaliza una lista de rangos (fin >= inicio). Devuelve [] si no hay.
@@ -389,6 +393,7 @@ function payloadTemporada(
   blackouts: RangoFechasInput[],
   condicion: { condicion_pago_tipo: string; condicion_pago_pct_inicial: number | null; condicion_pago_dias_saldo: number | null },
   promo: ColumnasPromo,
+  diasSemana: number[] | null,
 ) {
   const tipo = input.tipo ?? "tarifa";
   // fecha_inicio/fin = primer rango (compatibilidad y diagnóstico); el motor usa 'rangos' si hay.
@@ -404,6 +409,7 @@ function payloadTemporada(
     descuento_valor: (tipo === "descuento_pct" || tipo === "descuento_monto") ? Number(input.descuentoValor) || 0 : null,
     min_noches: Math.max(1, Math.trunc(Number(input.minNoches) || 1)),
     regimen_restringido: oNull(input.regimenRestringido ?? ""),
+    dias_semana: diasSemana,
     rangos: rangos as unknown as Json,
     blackouts: blackouts as unknown as Json,
     condicion_pago_tipo: condicion.condicion_pago_tipo,
@@ -420,6 +426,7 @@ function validarTemporada(input: TemporadaInput, previas?: FechasVigencia | null
   rangos: RangoFechasInput[];
   blackouts: RangoFechasInput[];
   condicion: { condicion_pago_tipo: string; condicion_pago_pct_inicial: number | null; condicion_pago_dias_saldo: number | null };
+  diasSemana: number[] | null;
 } | { ok: false; error: string } {
   if (!input.nombre.trim()) return { ok: false, error: "El nombre es obligatorio." };
   const fechas = validarFechasVigencia(
@@ -458,7 +465,9 @@ function validarTemporada(input: TemporadaInput, previas?: FechasVigencia | null
     "hotel",
   );
   if (!cp.ok) return { ok: false, error: cp.error };
-  return { ok: true, rangos: rr.rangos, blackouts: bb.rangos, condicion: cp.value };
+  const ds = validarDiasSemana(input.diasSemana);
+  if (!ds.ok) return ds;
+  return { ok: true, rangos: rr.rangos, blackouts: bb.rangos, condicion: cp.value, diasSemana: ds.dias };
 }
 
 export async function crearTemporada(input: TemporadaInput): Promise<Result> {
@@ -469,7 +478,7 @@ export async function crearTemporada(input: TemporadaInput): Promise<Result> {
   const sb = await createClient();
   const { data: creada, error } = await sb.from("hotel_temporadas").insert({
     hotel_id: input.hotelId,
-    ...payloadTemporada(input, v.rangos, v.blackouts, v.condicion, p.columnas),
+    ...payloadTemporada(input, v.rangos, v.blackouts, v.condicion, p.columnas, v.diasSemana),
   }).select("id").maybeSingle();
   if (error) return { ok: false, error: mensajePromo300(error.message) ?? sinPrefijoEmpate(error.message) };
   revalidatePath(`/dashboard/producto/hoteles/${input.hotelId}`);
@@ -520,7 +529,7 @@ export async function copiarTemporadasDesdeHotel(
   const { data: origen, error: e1 } = await sb
     .from("hotel_temporadas")
     .select(
-      "nombre, fecha_inicio, fecha_fin, prioridad, compra_inicio, compra_fin, tipo, descuento_valor, rangos, blackouts, orden, min_noches, regimen_restringido, condicion_pago_tipo, condicion_pago_pct_inicial, condicion_pago_dias_saldo, descuento_unidad, noche_gratis_regla, dias_promo, promo_base_id, promo_sigue_base, nino_gratis"
+      "nombre, fecha_inicio, fecha_fin, prioridad, compra_inicio, compra_fin, tipo, descuento_valor, rangos, blackouts, orden, min_noches, regimen_restringido, dias_semana, condicion_pago_tipo, condicion_pago_pct_inicial, condicion_pago_dias_saldo, descuento_unidad, noche_gratis_regla, dias_promo, promo_base_id, promo_sigue_base, nino_gratis"
     )
     .eq("hotel_id", hotelOrigen);
   if (e1) return { ok: false, error: e1.message };
@@ -645,7 +654,7 @@ export async function actualizarTemporada(id: number, input: TemporadaInput, com
   const hotelId = actual.hotel_id;
   const nombreViejo = actual.nombre?.trim() ?? "";
 
-  const payload = payloadTemporada(input, v.rangos, v.blackouts, v.condicion, p.columnas);
+  const payload = payloadTemporada(input, v.rangos, v.blackouts, v.condicion, p.columnas, v.diasSemana);
   if (combinacion) {
     const sinPermiso = await sinPermisoProducto(sb);
     if (sinPermiso) return { ok: false, error: sinPermiso };
@@ -658,7 +667,7 @@ export async function actualizarTemporada(id: number, input: TemporadaInput, com
     if (error) return { ok: false, error: mensajePromo300(error.message) ?? sinPrefijoEmpate(error.message) };
   } else {
     const { data: actualizada, error } = await sb.from("hotel_temporadas")
-      .update(payloadTemporada(input, v.rangos, v.blackouts, v.condicion, p.columnas))
+      .update(payload)
       .eq("id", id)
       .eq("hotel_id", hotelId)
       .select("hotel_id")

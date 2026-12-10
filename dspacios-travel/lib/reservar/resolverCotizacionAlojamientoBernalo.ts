@@ -21,7 +21,7 @@ import {
 import type { HabitacionOcupacion } from "@/lib/calc/ocupacionHabitacion";
 
 const COLUMNAS_HOTEL_TEMPORADAS =
-  "nombre, fecha_inicio, fecha_fin, prioridad, compra_inicio, compra_fin, tipo, descuento_valor, rangos, blackouts, min_noches, regimen_restringido";
+  "nombre, fecha_inicio, fecha_fin, prioridad, compra_inicio, compra_fin, tipo, descuento_valor, rangos, blackouts, min_noches, regimen_restringido, dias_semana";
 
 const COLUMNAS_HOTEL_TARIFAS_UNIDAD =
   "id, hotel_id, tarifa_id, version_tarifario, temporada, categoria, alimentacion, estado, fuente_documento, fuente_pagina, comision_pct, payload";

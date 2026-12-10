@@ -840,7 +840,10 @@ describe("HOTFIX — filas de servicio en generarTarifario declaran las 5 column
     // y la fila de infante con hotel $0); su `procedencia` sigue saliendo de `columnasProcedencia(resultado?.procedencia)`.
     assert.match(paquetesActions, /const procedencia = columnasProcedencia\(resultado\?\.procedencia\);/);
     // Entrega 6: quinto argumento = entrada que justifica el «desde» (porción con grupos). #127 G1: o el testigo vendible de un «desde» cuya ventana toca un cierre general.
-    assert.match(paquetesActions, /publicarFila\(acom, costoHotel, procedencia, masBarato \? null : costoHotel, desdeReal\?\.desde\?\.justificacion\.entrada \?\? testigo\);/);
+    // 353 (ronda 4): sin grupos activos, Bloqueo/Dinamico (!masBarato) siempre verificable; Porción (masBarato) solo con `desdeReal`. Con grupos activos, ninguno (el SQL no reconstruye el grupo de cada noche).
+    assert.match(paquetesActions, /const sinGruposActivos = !hotelConGrupos\(temporadas\);/);
+    assert.match(paquetesActions, /const netoVerificable = sinGruposActivos && \(!masBarato \|\| desdeReal != null\);/);
+    assert.match(paquetesActions, /publicarFila\(acom, costoHotel, procedencia, netoVerificable \? costoHotel : null, desdeReal\?\.desde\?\.justificacion\.entrada \?\? testigo\);/);
     const posPushHotel = paquetesActions.indexOf("filas.push({", paquetesActions.indexOf("const publicarFila = "));
     assert.notEqual(posPushHotel, -1, "no se encontró el push de la fila de hotel");
     const posCierre = paquetesActions.indexOf("});", posPushHotel);

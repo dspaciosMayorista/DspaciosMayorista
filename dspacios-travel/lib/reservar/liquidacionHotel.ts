@@ -156,6 +156,8 @@ export type FilaTemporadaHotelRaw = {
   tipo?: string | null; descuento_valor?: number | null;
   rangos?: unknown; blackouts?: unknown; min_noches?: number | null;
   regimen_restringido?: string | null;
+  // 353: días de la semana (1=lunes…7=domingo) que cubre esta vigencia, noche por noche. NULL/ausente = todos.
+  dias_semana?: unknown;
   condicion_pago_tipo?: string | null;
   condicion_pago_pct_inicial?: number | null;
   condicion_pago_dias_saldo?: number | null;

@@ -321,7 +321,7 @@ export async function buscarAlojamientosUnidadPorFechas(
     admin.from("hoteles").select("id, edad_infante_max, edad_nino_max, adults_only").in("id", idsAevaluar),
     admin
       .from("hotel_temporadas")
-      .select("hotel_id, nombre, fecha_inicio, fecha_fin, prioridad, compra_inicio, compra_fin, tipo, descuento_valor, rangos, blackouts, min_noches, regimen_restringido")
+      .select("hotel_id, nombre, fecha_inicio, fecha_fin, prioridad, compra_inicio, compra_fin, tipo, descuento_valor, rangos, blackouts, min_noches, regimen_restringido, dias_semana")
       .in("hotel_id", idsAevaluar),
     admin
       .from("hotel_tarifas_unidad")

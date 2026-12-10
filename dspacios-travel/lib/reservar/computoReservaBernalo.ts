@@ -431,7 +431,7 @@ export async function computarReservaBernalo(
   const [{ data: temporadasRaw, error: eTemp }, { data: tarifasRaw, error: eTar }] = await Promise.all([
     admin
       .from("hotel_temporadas")
-      .select("nombre, fecha_inicio, fecha_fin, prioridad, compra_inicio, compra_fin, tipo, descuento_valor, rangos, blackouts, min_noches, regimen_restringido")
+      .select("nombre, fecha_inicio, fecha_fin, prioridad, compra_inicio, compra_fin, tipo, descuento_valor, rangos, blackouts, min_noches, regimen_restringido, dias_semana")
       .eq("hotel_id", input.hotelId),
     admin
       .from("hotel_tarifas_unidad")

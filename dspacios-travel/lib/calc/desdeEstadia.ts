@@ -70,6 +70,13 @@ export function desdeEstadiaReal(
 export const hotelConGrupos = (temporadas: readonly { tipo?: string | null; grupos?: readonly unknown[] | null }[]): boolean =>
   temporadas.some((t) => (t.tipo ?? "tarifa") === "tarifa" && (t.grupos?.length ?? 0) > 0);
 
+/** 353: ¿alguna vigencia «tarifa» restringe sus `dias_semana` (días específicos, fuera de #43/#60)? Misma
+ * situación que `hotelConGrupos` — precios distintos por día de la semana — así que también usa el «desde»
+ * real de estadía completa (`desdeEstadiaReal`) en vez de «noche más barata × noches». Se evalúa aparte de
+ * `hotelConGrupos` (no se fusionan) para no tocar su contrato ya probado; el llamador combina ambas. */
+export const hotelConDiasRestringidos = (temporadas: readonly { tipo?: string | null; dias_semana?: readonly number[] | null }[]): boolean =>
+  temporadas.some((t) => (t.tipo ?? "tarifa") === "tarifa" && (t.dias_semana?.length ?? 0) > 0);
+
 /**
  * Presupuesto de UNA generación (todas las combinaciones de todos los hoteles del paquete): el límite por combinación no acota el total.
  * Topes: candidatas evaluadas y milisegundos acumulados. Agotado ⇒ las combinaciones restantes quedan SIN «desde» (falla cerrado) y se cuentan.

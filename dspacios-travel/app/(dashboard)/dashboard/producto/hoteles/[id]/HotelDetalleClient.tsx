@@ -29,6 +29,7 @@ import { textoDias, type GrupoCfg } from "@/lib/hoteles/alcanceGrupos";
 import { EleccionDiasControl, ReglasPromoPanel, type BaseParaReglas, type ReglaGuardada } from "./PromocionReglas";
 import { CombinacionEditor } from "./CombinacionPromo";
 import { validarCamposPromo, type EleccionDias } from "@/lib/hoteles/promocionesVigencia";
+import { validarDiasSemana, eleccionDesdeGuardado } from "@/lib/hoteles/diasVigencia";
 import {
   ETIQUETA_REGLA_NOCHE, ETIQUETA_UNIDAD, REGLAS_NOCHE_GRATIS, UNIDADES_MONTO, esReglaNocheGratis, esUnidadMonto,
   type ReglaNocheGratis, type UnidadMonto,
@@ -40,6 +41,8 @@ type Temporada = {
   prioridad?: number; compra_inicio?: string | null; compra_fin?: string | null;
   tipo?: string | null; descuento_valor?: number | null; min_noches?: number;
   rangos?: unknown; blackouts?: unknown; regimen_restringido?: string | null;
+  // 353: días de la semana (1=lunes…7=domingo) que cubre esta vigencia, noche por noche. NULL = todos.
+  dias_semana?: number[] | null;
   condicion_pago_tipo?: string | null; condicion_pago_pct_inicial?: number | null; condicion_pago_dias_saldo?: number | null;
   // #43/#60: grupos de días preparados (inactivos), incrustados en la misma lectura de vigencias.
   hotel_temporada_grupos?: GrupoCfg[] | null;
@@ -227,6 +230,8 @@ function TemporadasBox({ hotelId, temporadas, otrosHoteles, hoy, regimenes, mone
   const [tipo, setTipo] = useState("tarifa");
   const [descuento, setDescuento] = useState("");
   const [regimenRestringido, setRegimenRestringido] = useState("");
+  // 353: días de la semana de la vigencia normal de tarifa. Default «todos» al crear.
+  const [diasSemana, setDiasSemana] = useState<EleccionDias>("todos");
   const [rangosExtra, setRangosExtra] = useState<RangoFechas[]>([]);
   const [blackouts, setBlackouts] = useState<RangoFechas[]>([]);
   const [condicionPagoTipo, setCondicionPagoTipo] = useState("sin_condicion");
@@ -261,7 +266,7 @@ function TemporadasBox({ hotelId, temporadas, otrosHoteles, hoy, regimenes, mone
 
   function reset() {
     setEditId(null); setNombre(""); setIni(""); setFin(""); setPrioridad("1"); setMinNoches("1");
-    setCompraIni(""); setCompraFin(""); setTipo("tarifa"); setDescuento(""); setRegimenRestringido("");
+    setCompraIni(""); setCompraFin(""); setTipo("tarifa"); setDescuento(""); setRegimenRestringido(""); setDiasSemana("todos");
     setRangosExtra([]); setBlackouts([]); setCondicionPagoTipo("sin_condicion"); setCondicionPagoPct(""); setCondicionPagoDias("");
     setPrevias(null); setPideComb(null);
     setUnidad(""); setReglaNG(""); setDiasPromo(null); setGuardada(null);
@@ -284,6 +289,7 @@ function TemporadasBox({ hotelId, temporadas, otrosHoteles, hoy, regimenes, mone
     setTipo(t.tipo ?? "tarifa");
     setDescuento(t.descuento_valor != null ? String(t.descuento_valor) : "");
     setRegimenRestringido(t.regimen_restringido ?? "");
+    setDiasSemana(eleccionDesdeGuardado(t.dias_semana));
     // Inicializar SIEMPRE con lo guardado — nunca con el default "sin_condicion".
     setCondicionPagoTipo(t.condicion_pago_tipo ?? "sin_condicion");
     setCondicionPagoPct(pctInicialParaFormulario(t.condicion_pago_pct_inicial));
@@ -314,6 +320,10 @@ function TemporadasBox({ hotelId, temporadas, otrosHoteles, hoy, regimenes, mone
     };
     const vp = validarCamposPromo(campos, editId == null ? null : guardada);
     if (!vp.ok) { setErr(vp.error); return; }
+    // Días de la semana: solo la vigencia normal de tarifa los elige (ver el control en el formulario);
+    // en cualquier otro tipo no se envían (igual regla que diasPromo: el control queda oculto).
+    const dsVigencia = tipo === "tarifa" ? validarDiasSemana(diasSemana) : { ok: true as const, dias: null };
+    if (!dsVigencia.ok) { setErr(dsVigencia.error); return; }
     setErr(""); setAviso("");
     const payload = {
       hotelId, nombre, inicio: ini, fin,
@@ -322,6 +332,7 @@ function TemporadasBox({ hotelId, temporadas, otrosHoteles, hoy, regimenes, mone
       compraInicio: compraIni, compraFin: compraFin,
       tipo, descuentoValor: esDescuento ? Number(descuento) || 0 : null,
       regimenRestringido: regimenRestringido || null,
+      diasSemana: tipo === "tarifa" ? diasSemana : null,
       rangos: rangosExtra, blackouts,
       condicionPagoTipo,
       condicionPagoPctInicial: condicionPagoPct === "" ? null : Number(condicionPagoPct),
@@ -382,6 +393,9 @@ function TemporadasBox({ hotelId, temporadas, otrosHoteles, hoy, regimenes, mone
           {t.regimen_restringido && (
             <span className="rounded-full bg-gray-100 px-2 py-0.5 text-[10px] text-gray-500">solo {t.regimen_restringido}</span>
           )}
+          {t.dias_semana?.length ? (
+            <span className="rounded-full bg-gray-100 px-2 py-0.5 text-[10px] text-gray-500" data-dias-vigencia-chip>{textoDias(t.dias_semana)}</span>
+          ) : null}
           {t.condicion_pago_tipo === "pago_total" && (
             <span className="rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-medium text-amber-700">Pago total</span>
           )}
@@ -452,6 +466,8 @@ function TemporadasBox({ hotelId, temporadas, otrosHoteles, hoy, regimenes, mone
         cuándo está disponible para vender (si hoy está fuera, no aplica). Una promo descuenta la tarifa base de esas fechas.
         Usa <b>rangos adicionales</b> para una misma vigencia con varias fechas (ej. puentes) y <b>black-outs</b> para excluir fechas.
         El <b>régimen</b> deja la vigencia (o promo) restringida a uno solo, aunque el hotel tenga varios (vacío = todos).
+        En la vigencia normal de tarifa, <b>Días de la vigencia</b> aplica el precio solo a ciertos días de la semana
+        (de lunes a domingo); para un tramo con otro precio, crea otra vigencia con sus propios días.
       </p>
       {!editando && <CopiarDeHotel hotelId={hotelId} otrosHoteles={otrosHoteles} />}
       <div className="rounded-xl border border-gray-200 bg-white p-4">
@@ -510,6 +526,18 @@ function TemporadasBox({ hotelId, temporadas, otrosHoteles, hoy, regimenes, mone
             Esta vigencia queda automáticamente <b>No reembolsable</b> y <b>No endosable</b> (toda condición distinta de
             &quot;Sin condición especial&quot; lo es, sin selector aparte).
           </p>
+        )}
+        {tipo === "tarifa" && (
+          <div className="mt-3" data-dias-vigencia>
+            <label className={lbl}>Días de la vigencia</label>
+            <div className="mt-1">
+              <EleccionDiasControl nombre="dias-vigencia" valor={diasSemana} onChange={setDiasSemana} etiquetaTodos="Todos los días" />
+            </div>
+            <p className="mt-1 text-xs text-gray-500">
+              Se aplica a cada noche de la estadía. Si necesitas un precio distinto para otros días (ej. lunes a jueves
+              y viernes a domingo), crea otra vigencia normal con su propia selección de días.
+            </p>
+          </div>
         )}
         {tipo === "descuento_monto" && (
           <div className="mt-3 grid gap-3 sm:grid-cols-2" data-promo-monto>
