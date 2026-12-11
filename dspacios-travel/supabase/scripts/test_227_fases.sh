@@ -171,7 +171,23 @@ if correr "$AQUI/rollback_227_salida_vinculada_empaquetado.sql" > "$TMP/rb0.out"
 [ "$(uno "$DEFS_SQL")" = "$DEFS_227" ] && ok "F6.2 el rollback rechazado no cambió ninguna definición" || fallo "F6.2 el rollback rechazado dejó cambios"
 # F6.1b: también se NIEGA con lo que crea el cierre E/F/G. Una oferta cotizada es historia (no se borra de vuelta), así que se prueba
 # en una COPIA desechable de la base (marcada para su limpieza) y no en la principal.
-if $PSA -d postgres -c "create database $DB2 template $DB" >/dev/null 2>"$TMP/db2.err"; then
+# El clonado exige que NINGUNA sesión siga conectada a $DB en ese instante; el cierre de la conexión usada en F6.1 (vía $PSA -d "$DB")
+# puede no haberse liberado todavía en el backend (carrera de limpieza, más visible en CI que en local) y Postgres rechaza el clonado
+# con "is being accessed by other users". Reintenta con el mismo criterio de respaldo que la primera clonación (arriba de este script),
+# registrando en cada intento fallido SOLO pid/aplicación/estado (sin usuario ni datos) de lo que sigue conectado a $DB, para que quede
+# en el log de CI sin exponer credenciales.
+CREO_DB2=0
+j=1
+while :; do
+  if $PSA -d postgres -c "create database $DB2 template $DB" >/dev/null 2>"$TMP/db2.err"; then CREO_DB2=1; break; fi
+  if grep -q 'is being accessed by other users' "$TMP/db2.err"; then
+    $PSA -d postgres -t -A -F '|' -c "select pid, coalesce(application_name, '<sin nombre>'), state from pg_stat_activity where datname = '$DB'" 2>/dev/null \
+      | while IFS='|' read -r dpid dapp dstate; do echo "F6.1b intento $j: sesión aún conectada a $DB -- pid=$dpid aplicación=$dapp estado=$dstate" >&2; done
+  fi
+  [ "$j" -lt 8 ] || break
+  j=$((j + 1)); sleep 2
+done
+if [ "$CREO_DB2" = 1 ]; then
   $PSA -d postgres -c "comment on database $DB2 is '$MARCA'" >/dev/null
   PS2="docker exec -i -e PGPASSWORD=$PW $CT psql -h 127.0.0.1 -U $ROL_ADMIN -X -q -v ON_ERROR_STOP=1 -d $DB2"
   correr2() { docker exec -i -e PGPASSWORD="$PW" "$CT" psql -h 127.0.0.1 -U "$ROL_MIGRA" -d "$DB2" -X -q -t -A -v ON_ERROR_STOP=1 < "$1"; }
