@@ -64,7 +64,7 @@ describe("computo.ts (computarReserva) — guardia modelo_tarifario ANTES de lee
   const cuerpo = cuerpoFuncion(computo, "export async function computarReserva(");
 
   test("consulta hoteles.modelo_tarifario con el cliente recibido (sesión), no un cliente propio", () => {
-    assert.match(cuerpo, /\.from\("hoteles"\)\s*\.select\("modelo_tarifario"\)/);
+    assert.match(cuerpo, /\.from\("hoteles"\)\s*\.select\("modelo_tarifario(, tarifa_bajo_solicitud)?"\)/);
     assert.doesNotMatch(cuerpo, /createAdminClient\(\)[\s\S]{0,80}modelo_tarifario/);
   });
 
@@ -103,8 +103,10 @@ describe("paquetes/actions.ts (generarTarifario) — hoteles 'unidad' se EXCLUYE
   const cuerpo = cuerpoFuncion(paqueteActions, "export async function generarTarifario(paqueteId: number, opciones: OpcionesGenerar = {}): Promise<Result> {");
 
   test("selecciona modelo_tarifario del hotel junto con nombre/moneda", () => {
+    // O3: además las dos edades obligatorias del hotel (publicar exige la configuración de edades de todo hotel que acepta menores).
     // 226: además `adults_only` (un hotel Adults Only no publica fila de infante).
-    assert.match(cuerpo, /hoteles\(nombre, moneda, modelo_tarifario(, adults_only)?\)/);
+    // #43/#60 entrega 4: la misma lectura trae además la ocupación del hotel (hotel_acomodaciones).
+    assert.match(cuerpo, /hoteles\(nombre, moneda, modelo_tarifario(, adults_only)?(, edad_infante_max, edad_nino_max)?(, tarifa_bajo_solicitud)?(, hotel_acomodaciones\(acomodacion, pax_tarifa\))?\)/);
   });
 
   test("hotelIds (usado para consultar hotel_temporadas/tarifa_hotel) EXCLUYE los hoteles con modelo_tarifario === 'unidad'", () => {
@@ -188,11 +190,12 @@ describe("paquetes/actions.ts (generarTarifario) — hoteles 'unidad' se EXCLUYE
 
   test("P1-3: un error técnico consultando hotel_tarifas_unidad se propaga (fail-closed) — nunca se disfraza de catálogo Bernalo vacío", () => {
     // Migración 181 (ronda de auditoría, hallazgo P2): ya no retorna directo
-    // ni pasa por `fallar()` — es un `.message` CRUDO de Supabase, así que
+    // ni pasa por `fallar()` — es un error CRUDO de Supabase, así que
     // va por `fallarTecnico()` (marca el intento como fallido con un mensaje
     // SANEADO/estable, nunca el texto crudo de Postgres, y registra el
     // detalle real solo server-side). El caller sigue recibiendo `ok:false`.
-    assert.match(cuerpo, /if \(eTarifasBernalo\) return await fallarTecnico\(eTarifasBernalo\.message\);/);
+    // #352: fallarTecnico() recibe el error COMPLETO (no solo .message) para poder clasificarlo por SQLSTATE real.
+    assert.match(cuerpo, /if \(eTarifasBernalo\) return await fallarTecnico\(eTarifasBernalo\);/);
   });
 
   // P2 (hallazgo confirmado, validación final): el motor Bernalo no soporta
@@ -400,7 +403,7 @@ describe("paquetes/actions.ts (generarTarifario) — P3: prevalidación de diná
     // hotelIds ya excluye los hoteles unidad (ver su propia declaración) —
     // con al menos un hotel persona, hotelIds.length sería >= 1 y la
     // condición evalúa false sin tocar el resto del AND.
-    assert.match(cuerpo, /const hotelIds = hoteles\s*\n\s*\.filter\(\(h\) => \(h\.hoteles as unknown as \{ modelo_tarifario\?: string \| null \} \| null\)\?\.modelo_tarifario !== "unidad"\)/);
+    assert.match(cuerpo, /const hotelIds = hoteles\s*\n\s*\.filter\(\(h\) => \(h\.hoteles as unknown as \{ modelo_tarifario\?: string \| null \} \| null\)\?\.modelo_tarifario !== "unidad"( && !marcaSolicitud\(h\))?\)/);
   });
 
   test("la condición exige tipo === 'dinamico' explícitamente — bloqueo y porción terrestre nunca pasan por esta guardia (su disponibilidad unidad sigue decidida por hotelesBernaloValidos, más abajo)", () => {

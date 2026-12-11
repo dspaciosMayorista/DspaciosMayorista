@@ -23,10 +23,13 @@ import type { ResumenHotelUI } from "./comparativaAcciones";
 //   - resume importes por opción para listados y documentos (sin $0 ficticio).
 // ─────────────────────────────────────────────────────────────────────────
 import { marcar } from "@/lib/calc/paquetes";
+import { parseHora } from "@/lib/calc/trasladoFranjas";
+import { formatHora24 } from "@/lib/utils";
 import { sugerirIncluye } from "@/lib/cotizacion/incluye";
 import { repartoPorPersona, type RepartoTarifa } from "@/lib/contrato/repartoTarifa";
 import { etiquetaIata } from "@/lib/iata";
 import { notaVueloManual, tramosVueloManual, validarServicioManual } from "@/lib/cart/servicioManual";
+import { esLineaNinoGratis } from "@/lib/reservar/ninoGratisLinea";
 import { hoyBogota, resolverVigenciaCotizacion } from "@/lib/cotizacion/vigencia";
 import type { CotizacionManualInput, ServicioManual } from "@/app/(dashboard)/dashboard/cotizaciones/manual-actions";
 
@@ -327,6 +330,11 @@ export function construirComparativaManual(
   if (input.aliadoId != null && (tipoAsesor === "interno" || !Number.isInteger(input.aliadoId) || input.aliadoId <= 0)) {
     return { ok: false, error: "El aliado solo aplica a una venta de agencia o freelance." };
   }
+  // #35: una comparativa B2B NUEVA exige un aliado verificable del catálogo (por id, nunca por texto libre).
+  // La guarda de la pantalla no basta: la acción se puede invocar sin ella. Las históricas no se tocan.
+  if (tipoAsesor !== "interno" && input.aliadoId == null) {
+    return { ok: false, error: "Elige el aliado del catálogo (no se admite texto libre en una comparativa)." };
+  }
   const asesor = tipoAsesor === "interno" ? input.asesorInterno : tipoAsesor === "agencia" ? input.agenciaNombre : input.freelanceNombre;
   const canal = tipoAsesor === "interno" ? "B2C" : "B2B";
   const clienteNombre = `${input.cliente.nombres ?? ""} ${input.cliente.apellidos ?? ""}`.trim();
@@ -585,7 +593,7 @@ export function resumenDeOpcion(raw: unknown): ResumenHotelUI {
   const servicios = Array.isArray(r.servicios) ? (r.servicios as Array<Record<string, unknown>>).map((s) => ({ nombre: String(s.nombre ?? ""), precio: s.precio == null ? null : Number(s.precio) })).filter((s) => s.nombre) : undefined;
   const items = Array.isArray(r.items) ? (r.items as Array<Record<string, unknown>>).map((i) => ({ descripcion: String(i.descripcion ?? ""), valor: Number(i.valor) || 0 })).filter((i) => i.descripcion) : undefined;
   const vuelos = Array.isArray(r.vuelos)
-    ? (r.vuelos as Array<Record<string, unknown>>).map((v) => ({ tramo: String(v.tramo ?? ""), origen: v.origen == null ? null : String(v.origen), destino: v.destino == null ? null : String(v.destino), fecha: v.fecha == null ? null : String(v.fecha), hora: typeof v.hora === "string" && /^([01]\d|2[0-3]):[0-5]\d$/.test(v.hora) ? v.hora : null, nota: String(v.nota ?? "") })).filter((v) => v.tramo)
+    ? (r.vuelos as Array<Record<string, unknown>>).map((v) => ({ tramo: String(v.tramo ?? ""), origen: v.origen == null ? null : String(v.origen), destino: v.destino == null ? null : String(v.destino), fecha: v.fecha == null ? null : String(v.fecha), hora: typeof v.hora === "string" && parseHora(v.hora) != null ? formatHora24(v.hora) : null, nota: String(v.nota ?? "") })).filter((v) => v.tramo)
     : undefined;
   return { plan: typeof r.plan_nombre === "string" ? r.plan_nombre : null, servicios, vuelos, items, incluye: typeof r.incluye === "string" ? r.incluye : null, noIncluye: typeof r.noIncluye === "string" ? r.noIncluye : null };
 }
@@ -928,13 +936,15 @@ export function tarifaVisibleOpcion(resumen: unknown, plantilla: unknown, totalO
     return { etiqueta: Number(r.ninos) > 0 ? "Tarifa por adulto" : "Tarifa por persona", cantidad, total: valor, reparto, soloHotel: false };
   }
   const lineas = (detalle && Array.isArray(detalle.items) ? (detalle.items as unknown[]) : []).filter(obj);
-  const hab = lineas.filter((i) => i.modo_precio !== "total" && Number(i.adultos) > 0 && typeof i.descripcion === "string" && !i.descripcion.startsWith("Servicio · "));
+  const hab = lineas.filter((i) => i.modo_precio !== "total" && Number(i.adultos) > 0 && !esLineaNinoGratis(i.descripcion) && typeof i.descripcion === "string" && !i.descripcion.startsWith("Servicio · "));
   if (!hab.length) return null;
   const tarifa = Number(hab[0].tarifa_adulto);
   if (!(tarifa > 0) || hab.some((i) => Number(i.tarifa_adulto) !== tarifa)) return null;
   const cantidad = hab.reduce((s, i) => s + Number(i.adultos), 0);
   const menores = lineas.filter((i) => i.modo_precio !== "total" && Number(i.adultos) === 0 && Number(i.ninos) > 0);
-  const sumaHotel = tarifa * cantidad + menores.reduce((s, i) => s + Number(i.ninos) * Number(i.tarifa_nino), 0);
+  // #125: el niño gratis reduce lo que se cobra de alojamiento (línea firmada, no es un adulto): entra a la suma del hotel.
+  const sumaHotel = tarifa * cantidad + menores.reduce((s, i) => s + Number(i.ninos) * Number(i.tarifa_nino), 0)
+    + lineas.filter((i) => esLineaNinoGratis(i.descripcion)).reduce((s, i) => s + Number(i.adultos) * Number(i.tarifa_adulto), 0);
   const soloHotel = Math.round(sumaHotel * 100) !== Math.round(Number(totalOpcion) * 100);
   return { etiqueta: menores.length ? "Tarifa por adulto" : "Tarifa por persona", cantidad, total: tarifa * cantidad, reparto: { exacto: true, tarifa }, soloHotel };
 }

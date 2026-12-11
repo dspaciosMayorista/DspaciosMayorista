@@ -1,6 +1,8 @@
 import { createAdminClient } from "@/lib/supabase/admin";
 import { notFound } from "next/navigation";
 import { ContratoDocumento } from "@/components/contrato/ContratoDocumento";
+import { CotizacionManualDocumento } from "@/components/contrato/CotizacionManualDocumento";
+import { esSnapshotManual, itemsDeManual } from "@/lib/paqueteDinamico/documentoPublico";
 import { PrintButton } from "@/components/contrato/PrintButton";
 import type {
   Venta,
@@ -15,9 +17,12 @@ import { tituloDocumento } from "@/lib/utils/tituloDocumento";
 import { paginaPublicaComparativa } from "@/lib/cotizacion/comparativaDocumento";
 import { netoTotalExigibleDeDetalle } from "@/lib/cotizacion/asistidaB2B";
 import type { SnapshotPaquete } from "@/lib/cotizacion/tarifaPaquete";
-import { snapshotDelDocumentoPublico } from "@/lib/cotizacion/paqueteSnapshotDocumento";
+import { snapshotDelDocumentoPublico, terminosNetoAjusteDelDocumentoPublico } from "@/lib/cotizacion/paqueteSnapshotDocumento";
 import { cargarAgenciaDeCotizacion } from "@/lib/cotizacion/agenciaCotizacion";
+import { logoParaDocumentoPorToken, type AdminLogo } from "@/lib/aliados/logoServidor";
 import { abiertaConSalidaPasada, hoyBogota, MENSAJE_SALIDA_PASADA } from "@/lib/cotizacion/vigencia";
+import { SolicitudPendiente, type DatosSolicitudHotel } from "@/components/cotizacion/SolicitudPendiente";
+import { estaPendienteTarifa } from "@/lib/reservar/solicitudHotel";
 
 export const dynamic = "force-dynamic";
 
@@ -50,6 +55,8 @@ type Detalle = {
   tituloPaquete?: string | null;
   // Cobertura de cada adicional y su NETO, derivados al cotizar (sin comisión ni plan). Ausente en cotizaciones anteriores: sin él no se reparte por pasajero.
   paqueteSnapshot?: SnapshotPaquete | null;
+  // #94/#52: resumen de precios congelado al cotizar (se valida contra el acuerdo dentro del documento).
+  resumenPrecios?: unknown;
 };
 
 // Vista pública (sin login) de una cotización, por token imposible de adivinar.
@@ -77,17 +84,31 @@ export default async function CotizacionPublicaPage({ params }: { params: Promis
     .maybeSingle();
 
   if (!cot || !cot.detalle) notFound();
+  // #120: una solicitud pendiente de tarifa solo muestra su pedido, sin ningún importe.
+  if (estaPendienteTarifa(cot.estado))
+    return <SolicitudPendiente codigo={cot.codigo} datos={(cot.detalle as { solicitudHotel?: DatosSolicitudHotel }).solicitudHotel ?? null} />;
   const d = cot.detalle as unknown as Detalle;
+  // #82: una cotización MANUAL (incluida la de un paquete dinámico) guarda ítems `{descripcion, cantidad, tarifa_unit, valor}`; `ContratoDocumento` espera los del
+  // tarifario (`adultos`, `tarifa_adulto`…) y con ellos mostraba «$ NaN». Se distingue por la forma del snapshot (la consulta de arriba no cambia ni lee el payload).
+  const itemsSnap = ((d as unknown as { items?: Record<string, unknown>[] }).items ?? []);
+  const esManual = esSnapshotManual(itemsSnap);
   // #102: venta B2B asistida en NETO ⇒ el enlace público muestra solo el total exigible (nunca el PVP original ni la comisión). Sale de
   // `detalle.b2bExterno`, el único dato externo-seguro del plan; el `payload` (datos personales y términos internos) solo se relee en el servidor, abajo, para derivar el resumen de reparto; nunca llega al documento.
   const netoTotalExigible = netoTotalExigibleDeDetalle(d.b2bExterno);
   // Reparto por pasajero: el del detalle o, en cotizaciones anteriores, el derivado en el servidor del payload congelado (a la página solo llega el resumen).
   const paqueteSnapshot = await snapshotDelDocumentoPublico(sb, token, d);
+  // (ronda dic-2026, 4ª vuelta): términos congelados del plan B2B, releídos del `payload` SOLO en el servidor
+  // y únicamente por el mismo `share_token` (mismo criterio que `paqueteSnapshot`, arriba) — para trasladar el
+  // efecto del ajuste de redondeo (#120) con la MISMA liquidación que calculó `netoTotalExigible`. El payload
+  // nunca llega al documento; `ContratoDocumento` solo usa esto para calcular importes, nunca los imprime.
+  const terminosNetoAjuste = await terminosNetoAjusteDelDocumentoPublico(sb, token);
   // RNT, NIT y cuenta de pago de la agencia dueña de la cotización (el tenant sale de la fila hallada por el token, no de la URL).
   const agenciaRes = await cargarAgenciaDeCotizacion(sb, cot.tenant);
   // Falla explícita (no se imprime el RNT de otra agencia): error técnico, fila ausente o sin RNT en Minorista.
   if (!agenciaRes.ok) throw new Error(agenciaRes.mensaje);
   const agencia = agenciaRes.agencia;
+  // #32: logo del aliado dueño de la cotización (solo si la cotización es de un aliado que TIENE logo). El emisor legal (`agencia`) no cambia.
+  const logoAliado = await logoParaDocumentoPorToken(sb as unknown as AdminLogo, token);
 
   return (
     <div className="min-h-screen bg-gray-100 py-6">
@@ -103,6 +124,20 @@ export default async function CotizacionPublicaPage({ params }: { params: Promis
 
       <div className="mx-auto max-w-3xl px-4 print:max-w-none print:px-0">
         <div className="overflow-hidden rounded-xl shadow-sm print:rounded-none print:shadow-none">
+          {esManual ? (
+            <CotizacionManualDocumento
+              codigo={cot.codigo ?? ""}
+              venta={(d.venta ?? {}) as Parameters<typeof CotizacionManualDocumento>[0]["venta"]}
+              items={itemsDeManual(itemsSnap)}
+              cliente={{}}
+              incluye={d.incluye ?? null}
+              noIncluye={d.noIncluye ?? null}
+              vigenciaHasta={cot.vigencia_hasta}
+              fechaEmision={(d.venta as { fecha_emision?: string } | undefined)?.fecha_emision ?? null}
+              agencia={agencia}
+              logoAliado={logoAliado}
+            />
+          ) : (
           <ContratoDocumento
             venta={d.venta}
             pasajeros={d.pasajeros ?? []}
@@ -116,12 +151,16 @@ export default async function CotizacionPublicaPage({ params }: { params: Promis
             codigo={cot.codigo}
             vigenciaHasta={cot.vigencia_hasta}
             netoTotalExigible={netoTotalExigible}
+            terminosNetoAjuste={terminosNetoAjuste}
             agencia={agencia}
+            logoAliado={logoAliado}
             incluye={d.incluye ?? null}
             noIncluye={d.noIncluye ?? null}
             tituloPaquete={d.tituloPaquete ?? null}
+            resumenPrecios={d.resumenPrecios ?? null}
             paqueteSnapshot={paqueteSnapshot}
           />
+          )}
         </div>
       </div>
 

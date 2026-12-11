@@ -6,6 +6,9 @@ import type { AcomConfig } from "@/lib/acomodaciones";
 import { tramosDeJson } from "@/lib/tarifario/disponibilidadServicios";
 import { trasladosPorAlcance } from "@/lib/servicios/alcanceContexto";
 import { mensajePaqueteNoDisponibleOperador, tarifarioFallido } from "@/lib/reservar/tarifarioNoVendible";
+import { cargarCierresHoteles, MENSAJE_HOTEL_CERRADO } from "@/lib/tarifario/cierresHotel";
+import { filaCerradaPorCierre } from "@/lib/tarifario/vigencia";
+import { hoyISO } from "@/lib/calc/paquetes";
 
 export const dynamic = "force-dynamic";
 
@@ -60,6 +63,29 @@ export default async function NuevaReservaPage({
         </div>
       );
     }
+    // #127: un enlace/carrito abierto ANTES de un cierre general del hotel no debe ofrecer esa estadía. La fila publicada es una caché: se comprueba contra la base (una lectura por página).
+    // Un fallo de lectura no equivale a «sin cierres»: se muestra no disponible.
+    {
+      const rc = await cargarCierresHoteles(createAdminClient(), [hotelId], hoyISO());
+      if (!rc.error) {
+        const cierres = rc.porHotel.get(hotelId);
+        for (let i = filas.length - 1; i >= 0; i--) {
+          const f = filas[i];
+          // Estadía fija (bloqueo/dinámico) o ventana «desde» (porción: ahí la fecha real se re-liquida en vivo): misma regla que la vitrina.
+          if (filaCerradaPorCierre({ modulo, categoria: f.categoria, acomodacion: f.acomodacion, fecha_ida: f.fecha_ida, fecha_regreso: f.fecha_regreso, noches: f.noches }, cierres)) filas.splice(i, 1);
+        }
+      }
+      if (rc.error || !filas.length) {
+        return (
+          <div className="mx-auto max-w-3xl p-8">
+            <Link href="/tarifario" className="text-sm text-gray-400 hover:text-gray-600">← Tarifario</Link>
+            <p role="alert" data-testid="hotel-cerrado" className="mt-4 rounded-lg bg-amber-50 px-4 py-3 text-sm text-amber-700">
+              {rc.error ? "No se pudo validar la disponibilidad del hotel. Intenta de nuevo." : MENSAJE_HOTEL_CERRADO}
+            </p>
+          </div>
+        );
+      }
+    }
     // Edades y pax del hotel (para validar pasajeros ↔ acomodación).
     const { data: hotelRow } = await sb
       .from("hoteles")
@@ -75,8 +101,9 @@ export default async function NuevaReservaPage({
       fechaRegreso: filas[0].fecha_regreso,
       noches: filas[0].noches,
       bloqueoLabel: filas[0].bloqueo_label,
-      edadInfanteMax: hotelRow?.edad_infante_max ?? 2,
-      edadNinoMax: hotelRow?.edad_nino_max ?? 10,
+      // O3: sin valores inventados — si el hotel no tiene configuradas las edades, el formulario lo advierte y el servidor rechaza los menores.
+      edadInfanteMax: hotelRow?.edad_infante_max ?? null,
+      edadNinoMax: hotelRow?.edad_nino_max ?? null,
       paxMinHotel: hotelRow?.pax_min ?? null,
       paxMaxHotel: hotelRow?.pax_max ?? null,
       petFriendly: hotelRow?.pet_friendly ?? false,
@@ -116,7 +143,7 @@ export default async function NuevaReservaPage({
       hotelNombre: m?.paquete_nombre ?? "Servicios",
       destino: m?.destino_nombre ?? "",
       fechaIda: null, fechaRegreso: null, noches: null, bloqueoLabel: null,
-      edadInfanteMax: 2, edadNinoMax: 10, paxMinHotel: null, paxMaxHotel: null,
+      edadInfanteMax: null, edadNinoMax: null, paxMinHotel: null, paxMaxHotel: null,
       petFriendly: false, petNota: null,
     };
   }

@@ -34,6 +34,11 @@ const REGIMEN = "PAE";
 const R = 1_130_000;
 const F = 80_500;
 const TABLAS_DE_CUPOS = ["cupos_por_bloqueo", "sillas", "bloqueos_vuelo"];
+// #1 (identidad de vigencia): el id REAL de la `hotel_temporadas` de prueba de abajo — la procedencia de
+// cada fila publicada debe apuntar a este id para que `computarReserva` la acepte.
+const TEMPORADA_ID = 1;
+const PROCEDENCIA_VIGENTE: { temporada: string; temporada_id: number | null; es_promocion: boolean; precio_final_autoritativo: boolean }[] =
+  [{ temporada: "Base", temporada_id: TEMPORADA_ID, es_promocion: false, precio_final_autoritativo: false }];
 
 function espiar(c: ClienteFalso, log: string[]): ClienteFalso {
   return {
@@ -83,18 +88,33 @@ function tablasSesion(): TablasFalsas {
       nino_nota: null, pet_costo_neto: 0, pet_costo_desc: null, pet_nota: null, adults_only: false, pet_friendly: false,
     }],
     armado_paquetes: [paquete()],
+    // #1 (identidad de vigencia): `procedencia_temporadas` apunta al id (TEMPORADA_ID) de la `hotel_temporadas`
+    // real de abajo — `computarReserva` ya no acepta una fila cuya identidad no se pueda verificar (misma
+    // regla que pruebas/salidaDinamicaFlujos62.test.ts).
     tarifario_resultado_publicable: [
       { paquete_id: PAQUETE_ID, hotel_id: HOTEL_ID, categoria: CAT, regimen: REGIMEN, salida_id: SALIDA_ID, empaquetado_id: null, bloqueo_id: null,
-        acomodacion: "doble", precio_pvp: 1_680_000, precio_pvp_menor2: null, hotel_nombre: "Hotel Dinámico", destino_nombre: "CARTAGENA", fecha_ida: IDA, fecha_regreso: REG, moneda: "COP" },
+        acomodacion: "doble", precio_pvp: 1_680_000, precio_pvp_menor2: null, hotel_nombre: "Hotel Dinámico", destino_nombre: "CARTAGENA", fecha_ida: IDA, fecha_regreso: REG, moneda: "COP",
+        procedencia_temporadas: PROCEDENCIA_VIGENTE },
       { paquete_id: PAQUETE_ID, hotel_id: HOTEL_ID, categoria: CAT, regimen: REGIMEN, salida_id: SALIDA_ID, empaquetado_id: null, bloqueo_id: null,
-        acomodacion: "infante", precio_pvp: 1_230_000, precio_pvp_menor2: 130_500, hotel_nombre: "Hotel Dinámico", destino_nombre: "CARTAGENA", fecha_ida: IDA, fecha_regreso: REG, moneda: "COP" },
+        acomodacion: "infante", precio_pvp: 1_230_000, precio_pvp_menor2: 130_500, hotel_nombre: "Hotel Dinámico", destino_nombre: "CARTAGENA", fecha_ida: IDA, fecha_regreso: REG, moneda: "COP",
+        procedencia_temporadas: PROCEDENCIA_VIGENTE },
     ],
     hotel_acomodaciones: [{ hotel_id: HOTEL_ID, acomodacion: "doble", pax_tarifa: 2, pax_max: 4, adt_min: 1, adt_max: 2, chd_min: 0, chd_max: 2, inf_min: 0, inf_max: 2 }],
   };
 }
-function tablasAdmin(o: { salidas?: FilaFalsa[]; fuentes?: FilaFalsa[]; paquete?: FilaFalsa; servicios?: FilaFalsa[]; evidencia?: FilaFalsa[]; vigencias?: FilaFalsa[] } = {}): TablasFalsas {
+function tablasAdmin(o: { salidas?: FilaFalsa[]; fuentes?: FilaFalsa[]; paquete?: FilaFalsa; servicios?: FilaFalsa[]; evidencia?: FilaFalsa[]; vigencias?: FilaFalsa[]; procedenciaDoble?: FilaFalsa["procedencia_temporadas"] } = {}): TablasFalsas {
+  const sesion = tablasSesion();
+  // #1 (identidad de vigencia): una prueba puede pedir una publicación SIN procedencia verificable (ausente,
+  // vacía, o sin `temporada_id`) para confirmar que se rechaza ANTES de leer precio. `hasOwnProperty` (no
+  // `=== undefined`): el caso "ausente" pasa `procedenciaDoble: undefined` A PROPÓSITO, así que comparar
+  // contra `undefined` lo confundiría con "sin override" y la fila seguiría con su procedencia vigente.
+  const pideOverride = Object.prototype.hasOwnProperty.call(o, "procedenciaDoble");
+  const tarifarioPublicable = !pideOverride
+    ? sesion.tarifario_resultado_publicable
+    : sesion.tarifario_resultado_publicable.map((f) => f.acomodacion === "doble" ? { ...f, procedencia_temporadas: o.procedenciaDoble } : f);
   return {
-    ...tablasSesion(),
+    ...sesion,
+    tarifario_resultado_publicable: tarifarioPublicable,
     armado_paquetes: [paquete(o.paquete)],
     salidas_dinamicas: o.salidas ?? [salidaVinculada()],
     empaquetados: o.fuentes ?? [fuente()],
@@ -141,7 +161,9 @@ function input(over: Record<string, unknown> = {}) {
 async function cotizar(admin: TablasFalsas, over: Record<string, unknown> = {}, conError?: string) {
   const logSb: string[] = [];
   const logAdmin: string[] = [];
-  const sb = espiar(crearClienteFalso(tablasSesion()), logSb);
+  // `tarifario_resultado_publicable` se lee con la sesión (no con el admin) — un override de procedencia
+  // (`tablasAdmin({ procedenciaDoble })`) debe llegar a ESTE cliente, nunca quedarse solo en el admin.
+  const sb = espiar(crearClienteFalso({ ...tablasSesion(), tarifario_resultado_publicable: admin.tarifario_resultado_publicable }), logSb);
   let ad = espiar(crearClienteFalso(admin), logAdmin);
   if (conError) ad = conErrorEn(ad, conError);
   adminActual = ad;
@@ -226,8 +248,28 @@ describe("computarReserva() · una vinculada que ya no es elegible se RECHAZA an
   });
 });
 
+describe("computarReserva() · #1 (identidad de vigencia): una publicación SIN procedencia verificable se RECHAZA antes de leer precio", () => {
+  const REGENERA_PROCEDENCIA = /No se pudo verificar la vigencia exacta de esta tarifa.*Regenera el tarifario/i;
+  for (const [nombre, procedenciaDoble] of [
+    ["ausente (publicación anterior a este control)", undefined],
+    ["vacía ([])", []],
+    ["con un elemento sin temporada_id", [{ temporada: "Base", temporada_id: null, es_promocion: false, precio_final_autoritativo: false }]],
+    ["apuntando a una temporada que ya no existe (id 999, ninguna hotel_temporadas real la tiene)", [{ temporada: "Base", temporada_id: 999, es_promocion: false, precio_final_autoritativo: false }]],
+  ] as [string, { temporada: string; temporada_id: number | null; es_promocion: boolean; precio_final_autoritativo: boolean }[] | undefined][]) {
+    test(`procedencia_temporadas ${nombre}: se rechaza, nunca se cotiza con un precio que ya no se puede verificar`, async () => {
+      const { r } = await cotizar(tablasAdmin({ procedenciaDoble }));
+      assert.equal(r.ok, false, "debe rechazar");
+      assert.match(msg(r), REGENERA_PROCEDENCIA);
+    });
+  }
+  test("con la procedencia vigente (caso de control): SÍ cotiza — confirma que el fixture base es válido", async () => {
+    const { r } = await cotizar(tablasAdmin());
+    assert.equal(r.ok, true, msg(r));
+  });
+});
+
 describe("computarReserva() · salida MANUAL", () => {
-  test("de un paquete de siempre: sin oferta 63, BNC de siempre (impuesto fijo × pax)", async () => {
+  test("de un paquete de siempre, impuesto_tipo = tiquete: BNC = valor_tiquete de ESTA salida × pax (no el fijo)", async () => {
     const { r } = await cotizar(tablasAdmin({
       salidas: [salidaVinculada({ empaquetado_id: null, valor_tiquete: 400 })],
       paquete: { modo_oferta: "legacy", trm_oferta: null, impuesto_tipo: "tiquete" },
@@ -235,9 +277,18 @@ describe("computarReserva() · salida MANUAL", () => {
     assert.equal(r.ok, true, msg(r));
     if (r.ok) {
       assert.equal(r.data.oferta63 ?? null, null);
-      // Comportamiento histórico: lee el impuesto fijo del paquete con la SESIÓN (100.000) × pax (2) e ignora impuesto_tipo.
-      assert.equal(r.data.impuestoTotal, 200_000);
+      // Fix: antes esta rama ignoraba `impuesto_tipo` y SIEMPRE leía `impuesto_fijo` (100.000 × 2 = 200.000), aun en
+      // modo tiquete. Ahora lee `valor_tiquete` de la MISMA salida que se está cotizando (400 × 2 pax = 800).
+      assert.equal(r.data.impuestoTotal, 800);
     }
+  });
+  test("de un paquete de siempre, impuesto_tipo = fijo: BNC sigue siendo el importe fijo del paquete × pax", async () => {
+    const { r } = await cotizar(tablasAdmin({
+      salidas: [salidaVinculada({ empaquetado_id: null, valor_tiquete: 400 })],
+      paquete: { modo_oferta: "legacy", trm_oferta: null, impuesto_tipo: "fijo", impuesto_fijo: 100_000 },
+    }));
+    assert.equal(r.ok, true, msg(r));
+    if (r.ok) assert.equal(r.data.impuestoTotal, 200_000);
   });
   test("de un paquete en modo 63: oferta con el tiquete y el fee ya en COP (USD × TRM, centavos exactos)", async () => {
     const { r } = await cotizar(tablasAdmin({
@@ -268,11 +319,17 @@ describe("computarReserva() · fila publicada antigua o desactualizada (migraci�
     assert.ok([...logSb, ...logAdmin].every((l) => !/insert|upsert|rpc/i.test(l) || /select/i.test(l)), "ninguna escritura");
   });
 
-  test("fila antigua con servicio incluido y la FECHA hoy DESCUBIERTA: la fila lo traía horneado, la composición viva lo omite → se rechaza (no se cobra su PVP viejo)", async () => {
+  test("fila antigua con servicio incluido y la FECHA hoy DESCUBIERTA (sin vigencia ni base): la composición viva ya no puede cobrarlo → se rechaza con qué configurar (no se cobra su PVP viejo)", async () => {
     const { r } = await cotizar(tablasAdmin({ servicios: [incluido], vigencias: SIN_VIGENCIA_EN_LA_FECHA, evidencia: [{ paquete_id: PAQUETE_ID, fecha_ida: IDA, generacion: 3, regla: 1, servicios_incluidos: [900] }] }));
     assert.equal(r.ok, false);
-    assert.match(msg(r), REGENERA);
-    assert.match(msg(r), /ya no coinciden/);
+    assert.match(msg(r), /Crea una vigencia con tarifa o configura la tarifa base en Producto → Servicios/);
+  });
+  test("fila antigua con servicio incluido, fecha DESCUBIERTA pero CON base: el servicio se cobra con la base (mismo neto que la fila horneada) y se cotiza", async () => {
+    const t = tablasAdmin({ servicios: [incluido], vigencias: SIN_VIGENCIA_EN_LA_FECHA, evidencia: [{ paquete_id: PAQUETE_ID, fecha_ida: IDA, generacion: 3, regla: 1, servicios_incluidos: [900] }] });
+    t.servicios_adicionales = [{ id: 900, nombre: "Tour", moneda: "USD", precio_persona: 10, precio_infante: 0 }];
+    const { r } = await cotizar(t);
+    assert.equal(r.ok, true, msg(r));
+    if (r.ok) assert.deepEqual(r.data.serviciosIncluidos.map((x) => x.servicioId), [900]);
   });
 
   test("evidencia de una generación ANTERIOR a la publicada: se rechaza", async () => {
@@ -299,10 +356,10 @@ describe("computarReserva() · fila publicada antigua o desactualizada (migraci�
     if (r.ok) assert.deepEqual(r.data.serviciosIncluidos.map((x) => x.servicioId), [900]);
   });
 
-  test("fila REGENERADA en una fecha descubierta (el servicio se omitió al publicar): se cotiza SIN el servicio — sin PVP, costo ni CxP del servicio", async () => {
+  test("fila REGENERADA en una fecha descubierta SIN base: la reserva se rechaza con qué configurar (no se cotiza sin el servicio en silencio)", async () => {
     const { r } = await cotizar(tablasAdmin({ servicios: [incluido], vigencias: SIN_VIGENCIA_EN_LA_FECHA, evidencia: [{ paquete_id: PAQUETE_ID, fecha_ida: IDA, generacion: 3, regla: 1, servicios_incluidos: [] }] }));
-    assert.equal(r.ok, true, msg(r));
-    if (r.ok) assert.deepEqual(r.data.serviciosIncluidos, []);
+    assert.equal(r.ok, false);
+    assert.match(msg(r), /Crea una vigencia con tarifa o configura la tarifa base en Producto → Servicios/);
   });
 
   test("falta la tabla de evidencia (migración 258 sin aplicar): se rechaza con mensaje claro (no se vende lo que no se puede acreditar)", async () => {

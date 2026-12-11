@@ -58,6 +58,13 @@ export type EntradaNeto = {
   reconoceRecobro: boolean;
   /** Fracción de comisión del aliado (0.12 = 12 %); 4 decimales como la columna. */
   pct: number;
+  /**
+   * #97 (migración 286): true = regla nueva (el recobro sale de la base solo si la participación monetaria final es > 0). false/ausente = regla de siempre (decide la casilla).
+   * Debe reflejar `public.p97_regla_neto_activa()` (para cotizaciones posteriores al corte definitivo): la vista previa tiene que coincidir con lo que sella la base.
+   */
+  reglaParticipacion?: boolean;
+  /** (351) Decide el redondeo de la comisión ORDINARIA: USD al centavo, el resto (o ausente) al peso — espejo de `p50_priv.calcular`/`c.moneda`. */
+  moneda?: string | null;
 };
 
 export type FilaNeto = { orden: number; servicioId: number | null; tipo: string; pvp: bigint; descuento: bigint; neto: bigint };
@@ -124,14 +131,21 @@ export function repartir(total: bigint, pesos: bigint[]): bigint[] {
 }
 
 /**
- * Comisión ordinaria: round(base × pct) a la unidad de moneda, en centavos (mitad hacia arriba).
+ * Comisión ordinaria: round(base × pct), en centavos (mitad hacia arriba). (351) Currency-aware: en
+ * USD redondea al CENTAVO; en cualquier otra moneda (o ausente, default histórico) sigue redondeando a
+ * la unidad entera (el peso) — espejo exacto de `p97_priv.redondear_ordinaria`/`p50_priv.calcular`.
  * Todo en enteros: el único flotante es `pct` (4 decimales), que se pasa a puntos base con Math.round
  * (exacto para los 10 001 valores posibles); el producto base × bp y el redondeo son BigInt, como el
  * `round(numeric)` de SQL. Nunca se redondea un producto en coma flotante.
  */
-export function comisionOrdinaria(baseCent: bigint, pct: number): bigint {
+export function comisionOrdinaria(baseCent: bigint, pct: number, moneda?: string | null): bigint {
   const bp = BigInt(Math.round(pct * 10000)); // pct con 4 decimales, igual que numeric(5,4)
-  const den = BigInt(1000000); // 100 (centavos) × 10 000 (bp)
+  if (moneda === "USD") {
+    // baseCent ya está en centavos: base × bp / 10 000 da centavos directo (redondeo al centavo).
+    const den = BigInt(10000);
+    return (baseCent * bp + den / BigInt(2)) / den;
+  }
+  const den = BigInt(1000000); // 100 (centavos) × 10 000 (bp) — redondea a la unidad entera de moneda (el peso)
   const unidades = (baseCent * bp + den / BigInt(2)) / den;
   return unidades * BigInt(100);
 }
@@ -160,12 +174,15 @@ export function calcularNetoHija(e: EntradaNeto): ResultadoNeto {
     if (s.tipo !== "aereo") { pesos.push(aCentavos(s.valor)); pos.push(i); }
   });
   if (ninos > B0) { pesos.push(ninos); pos.push(-1); }
-  if (!e.reconoceRecobro && recobro > B0) { pesos.push(recobro); pos.push(-2); }
+  // #97 (migración 286): con la regla nueva el recobro sale de la base y del reparto SOLO si la participación monetaria final del aliado es > 0; la casilla sola no decide.
+  // Sin ella (antes de activar o histórico) decide la casilla, como siempre. Espejo de p50_priv.calcular.
+  const participacion = e.reconoceRecobro ? recAli : B0;
+  const excluyeRecobro = e.reglaParticipacion === true ? participacion > B0 : e.reconoceRecobro;
+  if (!excluyeRecobro && recobro > B0) { pesos.push(recobro); pos.push(-2); }
   const sumaPesos = pesos.reduce((a, b) => a + b, B0);
 
-  const base = max0(precio - tiquetes - (e.reconoceRecobro ? recobro : B0));
-  const ordinaria = sumaPesos > B0 && e.pct > 0 ? comisionOrdinaria(base, e.pct) : B0;
-  const participacion = e.reconoceRecobro ? recAli : B0;
+  const base = max0(precio - tiquetes - (excluyeRecobro ? recobro : B0));
+  const ordinaria = sumaPesos > B0 && e.pct > 0 ? comisionOrdinaria(base, e.pct, e.moneda) : B0;
   const descuento = ordinaria + participacion;
   const neto = precio - descuento;
 

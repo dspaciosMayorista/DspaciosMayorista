@@ -1,6 +1,7 @@
 "use server";
 
 import { createClient } from "@/lib/supabase/server";
+import { validarNochesViaje, validarNochesAlEditar, validarFechasViaje, validarFechasAlEditar } from "@/lib/reglas/duracionViaje";
 import { revalidatePath } from "next/cache";
 import type { Database, Json } from "@/types/database";
 import { columnasProcedencia } from "@/lib/tarifario/procedenciaTarifario";
@@ -13,6 +14,8 @@ import { leerPublicacionPendiente, publicacionPorLotesActiva, puertoSupabase, ty
 import {
   noches as calcNoches,
   liquidarHotelNochesConTemporadas,
+  promosAplicadas,
+  soloBases,
   liquidarHotelMasBaratoConTemporada,
   marcar,
   aporteVuelo,
@@ -23,7 +26,15 @@ import {
   toTemporadaRango,
   type TemporadaRango,
 } from "@/lib/calc/paquetes";
+import { crearPresupuestoDesde, hotelConGrupos } from "@/lib/calc/desdeEstadia";
+import { cargarCierresHoteles, resolverCierresEstadia, subventanasEntradaVendible, sumarDiasISO, testigoDesde, ventanaSinEntradaVendible, ventanaTocadaPorCierre, type CierreHotel } from "@/lib/tarifario/cierresHotel";
+import { validarEdadesGeneralesHotel } from "@/lib/calc/reglaEdadTarifa";
+import { basesPromoDeFilas, claveFilaTarifa, clavesPrecioFinal, netosDeColumna } from "@/lib/calc/netosPorTemporada";
+import { SELECT_PROMO_VIGENCIA } from "@/lib/calc/promocionesGrupo";
+import { PAX_TARIFA_DEFAULT, type AcomRoom } from "@/lib/acomodaciones";
 import { hoyBogota } from "@/lib/reservar/origen";
+import { claveComposicion, guardarComposicionesTarifario, origenClaveDeFila, type ComposicionCombo } from "@/lib/tarifario/composicionTarifario";
+import { createAdminClient } from "@/lib/supabase/admin";
 import { seleccionarSalidasVigentes } from "@/lib/reservar/salidaDinamicaVigente";
 import {
   MODO_OFERTA_63,
@@ -61,8 +72,8 @@ import { construirSetParesPublicados, todosLosParesConfiguradosPublicados, prime
 
 import type { ResultadoLote } from "@/lib/paquetes/seleccionMasiva";
 import { aplicaPvpInfanteFijo, pvpInfanteFijoValido } from "@/lib/paquetes/pvpInfanteFijo";
-import { mensajeTrasladoIncluido, trasladosPorAlcance } from "@/lib/servicios/alcanceContexto";
-import { incluidoEnEstadia, incluidoSeOmite, referenciaPublicacion, serviciosSinPrecioInfanteVigencias, type VigenciasServicio } from "@/lib/calc/servicioVigencias";
+import { clasificarRegeneracion, debeMarcarAutomatico, debeMarcarFalloInicioAutomatico, ejecutarAcotado, parseAntesIniciarGeneracion, CONCURRENCIA_REGENERACION, type ResultadoRegeneracionHotel } from "@/lib/tarifario/regeneracionHotel";
+import { incluidoPorUnidades, netoTotalPersona, tramosDeUnidades, incluidoSeOmite, referenciaPublicacion, serviciosSinPrecioInfanteVigencias, type VigenciasServicio } from "@/lib/calc/servicioVigencias";
 import { presentarIncluye } from "@/lib/tarifario/incluyePorSalida";
 import { REGLA_COMPOSICION_PUBLICADA } from "@/lib/reservar/composicionPublicada";
 import { lineasDeTexto } from "@/lib/tarifario/descripcionPaquete";
@@ -256,6 +267,8 @@ export async function crearPaquete(c: PaqueteConfig): Promise<Result> {
   // 234: un paquete NUEVO nace con la moneda de publicación ELEGIDA (COP o USD), también en el modo con conversión por TRM. Aquí no hay valor por
   // defecto: la interpretación histórica de NULL como COP aplica solo al LEER paquetes anteriores (y a actualizar uno que ya existe).
   if (!monedaPublicacionValida90(c.monedaPublicacion)) return { ok: false, error: "Elige la moneda de publicación del paquete (COP o USD)." };
+  const vNoches = validarNochesViaje(Number(c.noches) || 3); // entrega L: estadía máxima del viaje
+  if (!vNoches.ok) return vNoches;
   const sb = await createClient();
   // #67: se valida la configuración aérea ANTES de crear nada.
   const entradaAerea = entradaDestinosAereos(c);
@@ -293,6 +306,10 @@ export async function actualizarPaquete(id: number, c: PaqueteConfig): Promise<R
   const oferta = validarModoOfertaPaquete(c);
   if (!oferta.ok) return oferta;
   const sb = await createClient();
+  // Entrega L: si cambian las noches, respetan la estadía máxima (un paquete antiguo que ya tenía más se conserva hasta que el dueño decida).
+  { const { data: previo } = await sb.from("armado_paquetes").select("noches").eq("id", id).maybeSingle();
+    const vNoches = validarNochesAlEditar(Number(c.noches) || 3, (previo as { noches?: number | null } | null)?.noches ?? null);
+    if (!vNoches.ok) return vNoches; }
   // #67: configuración aérea. Primero se valida TODO sin escribir (país
   // comparable, alternativas activas, y que ningún vuelo ya vinculado quede
   // incompatible: hay que desvincularlo explícitamente, nunca se borra solo);
@@ -696,17 +713,6 @@ export async function setHotelFiltros(
   };
 }
 
-// 262: mensaje si alguno de estos servicios es un traslado por alcance (no puede ir incluido); null si ninguno. Falla cerrado ante un error técnico de lectura.
-async function trasladosIncluidos(sb: Awaited<ReturnType<typeof createClient>>, ids: number[]): Promise<string | null> {
-  if (!ids.length) return null;
-  const t = await trasladosPorAlcance(sb, ids);
-  if (!t.ok) return "No se pudo validar el tipo del servicio. Intenta de nuevo.";
-  if (!t.ids.length) return null;
-  const { data } = await sb.from("servicios_adicionales").select("id, nombre").in("id", t.ids);
-  const nombre = (data ?? [])[0]?.nombre ?? `#${t.ids[0]}`;
-  return mensajeTrasladoIncluido(nombre);
-}
-
 // ── Adición de servicio (con check) + modo de cobro (persona/grupo) ────────
 export async function setServicio(
   paqueteId: number,
@@ -716,10 +722,6 @@ export async function setServicio(
   incluido = false
 ): Promise<Result> {
   const sb = await createClient();
-  if (checked && incluido) {
-    const t = await trasladosIncluidos(sb, [servicioId]);
-    if (t) return { ok: false, error: t };
-  }
   if (!checked) {
     const { error } = await sb.from("armado_servicios").delete().eq("paquete_id", paqueteId).eq("servicio_id", servicioId);
     if (error) return { ok: false, error: error.message };
@@ -751,10 +753,6 @@ export async function setServicios(paqueteId: number, items: ServicioLoteItem[],
   if (lista.length > 500) return { ok: false, error: "Son demasiados servicios en una sola operación (máximo 500)." };
   const sb = await createClient();
   const ids = lista.map((x) => x.servicioId);
-  if (checked) {
-    const t = await trasladosIncluidos(sb, lista.filter((x) => x.incluido).map((x) => x.servicioId));
-    if (t) return { ok: false, error: t };
-  }
   if (!checked) {
     const { error, count } = await sb
       .from("armado_servicios")
@@ -788,6 +786,19 @@ export async function setServicios(paqueteId: number, items: ServicioLoteItem[],
 const MENSAJE_ERROR_TECNICO_TARIFARIO =
   "No se pudo generar el tarifario por un error técnico. Se registró el detalle en los registros del servidor para revisión.";
 
+// #352: deriva un texto legible de un error DESCONOCIDO (string, Error, PostgrestError, o cualquier otra cosa) — SOLO
+// para el log server-side de `fallarTecnico`; nunca se persiste ni se devuelve al caller (eso siempre es
+// MENSAJE_ERROR_TECNICO_TARIFARIO). Aceptar `unknown` en vez de forzar `.message` en cada call site es lo que permite
+// que `fallarTecnico` reciba el error COMPLETO (con su `.code`) para clasificarlo por SQLSTATE real.
+function mensajeDeError(error: unknown): string {
+  if (typeof error === "string") return error;
+  if (error instanceof Error) return error.message;
+  if (typeof error === "object" && error !== null && "message" in error && typeof (error as { message?: unknown }).message === "string") {
+    return (error as { message: string }).message;
+  }
+  return String(error);
+}
+
 export async function generarTarifario(paqueteId: number, opciones: OpcionesGenerar = {}): Promise<Result> {
   const inicioAccion = opciones.inicioMs ?? Date.now();   // la ventana de la petición (maxDuration) se cuenta desde aquí
   const sb = await createClient();
@@ -797,6 +808,17 @@ export async function generarTarifario(paqueteId: number, opciones: OpcionesGene
   // sin texto de Postgres, sin datos de personas. Nunca lanza: si la medición fallara, el intento sigue igual. Ver lib/tarifario/cronometroGeneracion.ts.
   const cron = crearCronometro();
   const med: { generacion: number | null; filas: readonly { modulo?: unknown }[] | null } = { generacion: null, filas: null };
+  // #43/#60 entrega 6: «desde» de porción por estadía real (solo hoteles con grupos), acotado para TODA la generación (no solo por combinación).
+  const presupuestoDesde = crearPresupuestoDesde();
+  // Medición del «desde» por estadía real de TODA la generación (solo si hubo hoteles con grupos). Excedidas = sin «desde», falla cerrado.
+  const medirDesde = () => {
+    try {
+      const rd = presupuestoDesde.resumen();
+      if (rd.combinaciones === 0) return;
+      const lineaDesde = `generarTarifario: desde_estadia paquete_id=${paqueteId} generacion=${med.generacion ?? "-"} combinaciones=${rd.combinaciones} con_precio=${rd.conPrecio} sin_estadia=${rd.sinEstadia} excedidas=${rd.excedidas} candidatas=${rd.candidatas} evaluadas=${rd.evaluadas} ms=${rd.ms}`;
+      if (rd.excedidas > 0) console.warn(lineaDesde); else console.info(lineaDesde);
+    } catch { /* la medición nunca debe afectar la generación */ }
+  };
   const medir = (resultado: ResultadoGeneracion) => {
     try {
       const { etapa, msEtapa, msTotal } = cron.actual();
@@ -808,6 +830,7 @@ export async function generarTarifario(paqueteId: number, opciones: OpcionesGene
       else if (resultado === "descartado" || resultado === "fallo_negocio") console.warn(linea);
       else console.error(linea);
     } catch { /* la medición nunca debe afectar la generación */ }
+    medirDesde();
   };
 
   // ── Publicación atómica (migración 181) — token de generación capturado
@@ -839,12 +862,46 @@ export async function generarTarifario(paqueteId: number, opciones: OpcionesGene
   } else {
   const { data: genRows, error: eGen } = await sb.rpc("iniciar_generacion_tarifario", { p_paquete_id: paqueteId });
   if (eGen || !genRows || !genRows.length) {
-    medir(esTimeoutPostgres(eGen) ? "timeout" : "fallo_tecnico");
+    const esTransitorio = esTimeoutPostgres(eGen);
+    medir(esTransitorio ? "timeout" : "fallo_tecnico");
     // Todavía NO existe ningún token/generación — `marcar_generacion_fallida`
-    // no aplica (no hay nada que marcar). El `.message` crudo (incluido el
-    // caso "paquete no encontrado", que sale del mismo `raise exception` de
-    // la función) nunca se devuelve ni se persiste — solo se registra.
+    // no aplica (no hay nada que marcar, ni generación/revisión que capturar
+    // para su candado). El `.message` crudo (incluido el caso "paquete no
+    // encontrado", que sale del mismo `raise exception` de la función) nunca
+    // se devuelve ni se persiste — solo se registra.
     if (eGen) console.error(`generarTarifario: iniciar_generacion_tarifario falló (paquete_id=${paqueteId}): ${eGen.message}`);
+    // #352: aun sin token, el paquete sigue IDENTIFICADO (paqueteId) — si esto
+    // es una regeneración EN SEGUNDO PLANO y el fallo es DEFINITIVO (nunca un
+    // timeout/bloqueo temporal/deadlock, ninguno de los tres es definitivo: el
+    // UPDATE de iniciar_generacion_tarifario pudo haber comprometido en el
+    // servidor aunque la respuesta nunca llegó, así que no se afirma un fallo
+    // sobre algo ambiguo), el aviso persistente no debe quedarse ciego a un
+    // fallo tan temprano. Sin token que capturar ANTES de este intento (y sin
+    // leer nada antes de iniciar_generacion_tarifario — esa invariante de la
+    // ronda 3 de auditoría no se toca), el candado vive de lo que la MISMA
+    // llamada ya observó DENTRO de su propia operación SQL: `eGen.details`
+    // trae "antes=<generación>,<revisión>" (adjuntado por iniciar_generacion_
+    // tarifario, nunca leído aparte por este archivo). `marcar_fallo_inicio_
+    // automatico` solo actúa si la generación Y la revisión VIGENTES siguen
+    // siendo esas — así nunca pisa una generación posterior, esté en curso, ya
+    // publicada, o simplemente invalidada por un cambio de fuente distinto que
+    // dejó el paquete en 'pendiente' sin relación con este intento. Nunca se
+    // llama en el camino manual, y no hay reintento alrededor de esta llamada
+    // puntual — cada fallo suyo ya es terminal para este intento.
+    const antesIniciar = parseAntesIniciarGeneracion(eGen?.details);
+    if (debeMarcarFalloInicioAutomatico({ segundoPlano: !!opciones.segundoPlano, esTransitorio, antes: antesIniciar })) {
+      try {
+        const { error: eMarcar } = await sb.rpc("marcar_fallo_inicio_automatico", {
+          p_paquete_id: paqueteId,
+          p_error: MENSAJE_ERROR_TECNICO_TARIFARIO,
+          p_generacion_observada: antesIniciar!.generacion,
+          p_revision_observada: antesIniciar!.revision,
+        });
+        if (eMarcar) console.error(`generarTarifario: marcar_fallo_inicio_automatico falló (paquete_id=${paqueteId}): ${eMarcar.message}`);
+      } catch (err) {
+        console.error(`generarTarifario: marcar_fallo_inicio_automatico lanzó una excepción (paquete_id=${paqueteId}):`, err);
+      }
+    }
     return { ok: false, error: MENSAJE_ERROR_TECNICO_TARIFARIO };
   }
   generacion = genRows[0].generacion;
@@ -861,13 +918,26 @@ export async function generarTarifario(paqueteId: number, opciones: OpcionesGene
   // revisión de fuente ya avanzó cuando este intento falla, el RPC se
   // abstiene de tocar `tarifario_estado`/`tarifario_error` — un fallo VIEJO
   // nunca debe pisar el estado de un intento más nuevo.
-  const marcarFallo = async (mensajePersistido: string) => {
+  const marcarFallo = async (mensajePersistido: string, automatico: boolean) => {
     try {
       const { error: eMarcar } = await sb.rpc("marcar_generacion_fallida", {
         p_paquete_id: paqueteId,
         p_generacion: generacion,
         p_revision_capturada: revisionCapturada,
         p_error: mensajePersistido.slice(0, 2000),
+        // #352: `automatico` ya refleja el candado completo — `debeMarcarAutomatico` en lib/tarifario/regeneracionHotel.ts
+        // (segundoPlano Y no transitorio). `segundoPlano` es la señal exacta de "nadie en pantalla pidió esto" (hotel/
+        // bloqueo/servicio/vuelo/salida editados → regeneración en segundo plano) — nunca el click manual de «Generar
+        // tarifario» ni su reanudación (`continuarPublicacionTarifario`, que NO pasa `segundoPlano`). Para un fallo
+        // TÉCNICO (`fallarTecnico`) además exige que NO sea un SQLSTATE transitorio (57014/55P03/40P01): ninguno de los
+        // tres es un fallo DEFINITIVO de este intento, así que ninguno debe armar el aviso — aunque sí marca
+        // `tarifario_estado='fallido'` igual (el comportamiento OPERATIVO del intento no cambia). El RPC usa
+        // `automatico` SOLO para subir `tarifario_fallo_automatico` (con OR, nunca lo baja un fallo que llegue con
+        // automatico=false — así un aviso previo por un fallo DEFINITIVO sin resolver sobrevive intacto a uno
+        // transitorio o manual posterior) — alimenta el aviso persistente del listado. NUNCA oculta nada por su
+        // cuenta: lo que ya estaba publicado sigue tal cual lo dejaron tarifario_evaluar_ocultar/tarifario_invalidar al
+        // momento del CAMBIO (260/181), no al momento de este fallo.
+        p_automatico: automatico,
       });
       if (eMarcar) {
         console.error(
@@ -883,19 +953,30 @@ export async function generarTarifario(paqueteId: number, opciones: OpcionesGene
   };
   // Errores de NEGOCIO: mensajes ya escritos por ESTE archivo (nunca texto
   // crudo de Postgres/Supabase) — estables y seguros por construcción, se
-  // persisten en `tarifario_error` y se devuelven al caller tal cual.
+  // persisten en `tarifario_error` y se devuelven al caller tal cual. No hay
+  // noción de "transitorio" para un rechazo de negocio (nunca hubo ninguna
+  // escritura ambigua en la base) — el candado sigue siendo solo `segundoPlano`.
   const fallar = async (mensaje: string): Promise<Result> => {
     medir("fallo_negocio");
-    await marcarFallo(mensaje);
+    await marcarFallo(mensaje, !!opciones.segundoPlano);
     return { ok: false, error: mensaje };
   };
-  // Errores TÉCNICOS: el `.message` crudo de una consulta/RPC de Supabase se
-  // registra SOLO server-side; lo que se guarda/devuelve es el mensaje FIJO
-  // de módulo (ver arriba) — nunca el texto interno de Postgres.
-  const fallarTecnico = async (detalleCrudo: string): Promise<Result> => {
-    console.error(`generarTarifario: error técnico (paquete_id=${paqueteId}, generacion=${generacion}): ${detalleCrudo}`);
-    medir(esTimeoutPostgres(detalleCrudo) ? "timeout" : "fallo_tecnico");
-    await marcarFallo(MENSAJE_ERROR_TECNICO_TARIFARIO);
+  // Errores TÉCNICOS de la fase AUTORITATIVA (después del token): el detalle crudo de una consulta/RPC de Supabase se
+  // registra SOLO server-side; lo que se guarda/devuelve es el mensaje FIJO de módulo (ver arriba) — nunca el texto
+  // interno de Postgres. #352: recibe el error COMPLETO (`unknown`, no solo `.message`) para poder clasificarlo por su
+  // SQLSTATE real vía `esTimeoutPostgres` — un timeout 57014, un bloqueo temporal 55P03 o un deadlock 40P01 en esta fase
+  // NUNCA debe armar el aviso persistente (`tarifario_fallo_automatico`), aunque sea una regeneración en segundo plano:
+  // ninguno es un fallo DEFINITIVO de este intento, solo contención pasajera — el mismo criterio que ya aplica al fallo
+  // DEFINITIVO al INICIAR (`debeMarcarFalloInicioAutomatico`). El comportamiento OPERATIVO del intento no cambia en
+  // nada: sigue marcando `tarifario_estado='fallido'` con el mismo mensaje fijo y devolviendo el mismo error al
+  // caller — lo único que cambia es si esa marca también sube la bandera automática; un aviso previo (de un fallo
+  // DEFINITIVO anterior sin resolver) permanece intacto hasta que una regeneración publique bien.
+  const fallarTecnico = async (error: unknown, contexto?: string): Promise<Result> => {
+    const detalleCrudo = mensajeDeError(error);
+    console.error(`generarTarifario: error técnico (paquete_id=${paqueteId}, generacion=${generacion})${contexto ? ` [${contexto}]` : ""}: ${detalleCrudo}`);
+    const esTransitorio = esTimeoutPostgres(error);
+    medir(esTransitorio ? "timeout" : "fallo_tecnico");
+    await marcarFallo(MENSAJE_ERROR_TECNICO_TARIFARIO, debeMarcarAutomatico({ segundoPlano: !!opciones.segundoPlano, esTransitorio }));
     return { ok: false, error: MENSAJE_ERROR_TECNICO_TARIFARIO };
   };
 
@@ -906,7 +987,7 @@ export async function generarTarifario(paqueteId: number, opciones: OpcionesGene
     .select("*, destinos(nombre)")
     .eq("id", paqueteId)
     .single();
-  if (ePq) return await fallarTecnico(ePq.message);
+  if (ePq) return await fallarTecnico(ePq);
   if (!pq) return await fallar("Paquete no encontrado.");
 
   const pctMk = Number(pq.pct_mk) || 0;
@@ -950,20 +1031,34 @@ export async function generarTarifario(paqueteId: number, opciones: OpcionesGene
       .eq("paquete_id", paqueteId),
     sb
       .from("armado_hoteles")
-      .select("hotel_id, categorias, regimenes, hoteles(nombre, moneda, modelo_tarifario, adults_only)")
+      .select("hotel_id, categorias, regimenes, hoteles(nombre, moneda, modelo_tarifario, adults_only, edad_infante_max, edad_nino_max, tarifa_bajo_solicitud, hotel_acomodaciones(acomodacion, pax_tarifa))")
       .eq("paquete_id", paqueteId),
     sb
       .from("armado_servicios")
       .select("servicio_id, modo, incluido, servicios_adicionales(nombre, categoria, precio_persona, precio_infante, liquidacion, descripcion, recargo_individual, moneda)")
       .eq("paquete_id", paqueteId),
   ]);
-  if (eVuelosSel) return await fallarTecnico(eVuelosSel.message);
-  if (eEmpaquetadosSel) return await fallarTecnico(eEmpaquetadosSel.message);
-  if (eHotelesSel) return await fallarTecnico(eHotelesSel.message);
-  if (eServiciosSel) return await fallarTecnico(eServiciosSel.message);
+  if (eVuelosSel) return await fallarTecnico(eVuelosSel);
+  if (eEmpaquetadosSel) return await fallarTecnico(eEmpaquetadosSel);
+  if (eHotelesSel) return await fallarTecnico(eHotelesSel);
+  if (eServiciosSel) return await fallarTecnico(eServiciosSel);
 
-  // Vigencias de cada servicio seleccionado. SIN «GENERAL»: ni el precio base del servicio ni los rangos GENERAL se usan como respaldo (siguen en la base, solo
-  // como dato histórico). Todo precio publicado sale de una vigencia y, por grupo, de un rango de ESA vigencia — la misma regla con la que luego se cotiza.
+  // O3: publicar el tarifario de un hotel que acepta menores exige su configuración de edades completa y válida (Adults Only exento). Los contratos y cotizaciones
+  // históricos NO se tocan; el motivo nombra el hotel y el campo para que Producto lo complete antes de publicar.
+  {
+    const sinEdades = (hotelesSel ?? []).flatMap((h) => {
+      const m = h.hoteles as unknown as { nombre?: string | null; adults_only?: boolean | null; edad_infante_max?: number | null; edad_nino_max?: number | null } | null;
+      if (!m || m.adults_only === true) return [];
+      const g = validarEdadesGeneralesHotel({ infanteMax: m.edad_infante_max ?? null, ninoMax: m.edad_nino_max ?? null });
+      return g.ok ? [] : [`«${m.nombre ?? `hotel #${h.hotel_id}`}» (${[...g.faltantes.map((x) => `falta «${x}»`), ...g.invalidos].join("; ")})`];
+    });
+    if (sinEdades.length) {
+      return await fallar(`No se puede publicar el tarifario: ${sinEdades.length === 1 ? "este hotel acepta menores y no tiene" : "estos hoteles aceptan menores y no tienen"} completa su configuración de edades de infantes y niños — ${sinEdades.join(", ")}. Complétala en Producto → Hoteles → Configuración del hotel (o márcalo como Adults Only si no admite menores) y vuelve a generar.`);
+    }
+  }
+
+  // Vigencias de cada servicio seleccionado. La tarifa base (precio_persona/precio_infante y rangos GENERAL) NO sustituye a una vigencia: solo respalda a un traslado
+  // INCLUIDO sin ninguna vigencia para la fecha (incluidoEnEstadia). Todo lo demás se publica desde una vigencia y, por grupo, desde un rango de ESA vigencia — la misma regla con la que luego se cotiza.
   cron.etapa("lectura_grupos_servicio");
   const servicioIds = (serviciosSel ?? []).map((s) => s.servicio_id);
   const vigenciasPorServicio = new Map<number, VigenciasServicio>();
@@ -972,14 +1067,11 @@ export async function generarTarifario(paqueteId: number, opciones: OpcionesGene
       sb as unknown as Parameters<typeof cargarVigenciasServicios>[0],
       (serviciosSel ?? []).map((x) => ({ id: x.servicio_id, nombre: (x.servicios_adicionales as unknown as { nombre?: string | null } | null)?.nombre ?? `#${x.servicio_id}` })),
     );
-    if (!rv.ok) return await fallarTecnico(rv.error);
+    // #352: `rv.error` ya es un mensaje crudo (nunca el fijo de módulo); `rv.code` es el SQLSTATE agregado en
+    // cargarVigenciasServicios SOLO para que fallarTecnico() clasifique transitorio/definitivo — el objeto se arma
+    // aquí para no perderlo (rv.error solo no lo trae).
+    if (!rv.ok) return await fallarTecnico({ message: rv.error, code: rv.code }, "vigencias_servicios");
     for (const [k, v] of rv.porServicio) vigenciasPorServicio.set(k, v);
-    // 262: un traslado por alcance no se hornea en el hotel. Se detiene ANTES de calcular nada, con el motivo, en vez de «publicar» sin filas.
-    for (const s of serviciosSel ?? []) {
-      if (!(s as { incluido?: boolean }).incluido || !vigenciasPorServicio.get(s.servicio_id)?.usaAlcance) continue;
-      const nombre = (s.servicios_adicionales as unknown as { nombre?: string | null } | null)?.nombre ?? `#${s.servicio_id}`;
-      return await fallar(mensajeTrasladoIncluido(nombre));
-    }
   }
   // Disponibilidad por fecha (migración 256). Un servicio sin vigencia ya NO tumba la generación del paquete:
   //   · incluido sin vigencia/rango/precio en una estadía → esa salida/estadía NO se publica (las cubiertas sí); jamás se publica omitiéndolo.
@@ -1025,8 +1117,12 @@ export async function generarTarifario(paqueteId: number, opciones: OpcionesGene
   const hotelesBernaloExcluidos = hotelesBernaloFilas.map(
     (h) => (h.hoteles as unknown as { nombre?: string | null } | null)?.nombre ?? `#${h.hotel_id}`
   );
+  // #120: un hotel «bajo solicitud» no se tarifa aquí (aunque luego se le carguen tarifas, mientras el vínculo siga así se ignoran): no genera filas ni error,
+  // y los demás hoteles del paquete se publican y se venden con normalidad. Su oferta se descubre aparte (lib/tarifario/datosSolicitud.ts).
+  const marcaSolicitud = (h: (typeof hoteles)[number]) => (h.hoteles as unknown as { tarifa_bajo_solicitud?: boolean | null } | null)?.tarifa_bajo_solicitud === true;
+  const hotelesSolicitud = hoteles.filter(marcaSolicitud);
   const hotelIds = hoteles
-    .filter((h) => (h.hoteles as unknown as { modelo_tarifario?: string | null } | null)?.modelo_tarifario !== "unidad")
+    .filter((h) => (h.hoteles as unknown as { modelo_tarifario?: string | null } | null)?.modelo_tarifario !== "unidad" && !marcaSolicitud(h))
     .map((h) => h.hotel_id);
 
   // P3 (hallazgo confirmado, validación final): un paquete "dinamico" cuyo
@@ -1099,7 +1195,7 @@ export async function generarTarifario(paqueteId: number, opciones: OpcionesGene
     // Un error TÉCNICO acá no debe hacer que el paquete parezca "sin
     // hoteles Bernalo disponibles" en silencio — se propaga como cualquier
     // otro error de esta función.
-    if (eTarifasBernalo) return await fallarTecnico(eTarifasBernalo.message);
+    if (eTarifasBernalo) return await fallarTecnico(eTarifasBernalo);
     const filasPorHotelBernalo = new Map<number, { categoria: string | null; alimentacion: string | null }[]>();
     for (const t of tarifasPublicadasBernalo ?? []) {
       const arr = filasPorHotelBernalo.get(t.hotel_id) ?? [];
@@ -1131,7 +1227,7 @@ export async function generarTarifario(paqueteId: number, opciones: OpcionesGene
   const tarifasPorHotel = new Map<number, TarifaRow[]>();
   if (hotelIds.length) {
     const [{ data: temps }, { data: tarifas }] = await Promise.all([
-      sb.from("hotel_temporadas").select("hotel_id, nombre, fecha_inicio, fecha_fin, prioridad, compra_inicio, compra_fin, tipo, descuento_valor, rangos, blackouts, regimen_restringido").in("hotel_id", hotelIds).order("orden").order("id"),
+      sb.from("hotel_temporadas").select(`hotel_id, id, nombre, fecha_inicio, fecha_fin, prioridad, compra_inicio, compra_fin, tipo, descuento_valor, rangos, blackouts, regimen_restringido, hotel_temporada_grupos(id, dias, activo), ${SELECT_PROMO_VIGENCIA}`).in("hotel_id", hotelIds).order("orden").order("id"),
       sb.from("tarifa_hotel").select("*").in("hotel_id", hotelIds),
     ]);
     for (const t of temps ?? []) {
@@ -1147,9 +1243,22 @@ export async function generarTarifario(paqueteId: number, opciones: OpcionesGene
     }
   }
 
+  // #127: cierres GENERALES del hotel (`hotel_blackouts`), una sola lectura para todos los hoteles del paquete. Distinto de `hotel_temporadas.blackouts`
+  // (exclusión de UNA vigencia, ya dentro de `temporadas`): el cierre general gana sobre toda vigencia. Un error de lectura NO significa «sin cierres»:
+  // la generación falla cerrada (no publica ofertas que quizá estén cerradas).
+  let cierresPorHotel = new Map<number, CierreHotel[]>();
+  if (hotelIds.length) {
+    // Cliente de SESIÓN (como el resto de lecturas de la generación; el generador no usa service-role): la RLS de `hotel_blackouts` deja leer a todo usuario autenticado.
+    const rc = await cargarCierresHoteles(sb, hotelIds, hoyBogota(new Date()));
+    if (rc.error) return await fallarTecnico(rc.error, "hotel_blackouts");
+    cierresPorHotel = rc.porHotel;
+  }
+
   // `neto_hotel` NO es columna de tarifario_resultado: viaja en el payload y la base lo guarda aparte (tarifario_resultado_neto, migración 260) para la invalidación exacta.
   type ResultadoInsert = Database["public"]["Tables"]["tarifario_resultado"]["Insert"] & { neto_hotel?: number | null };
   const filas: ResultadoInsert[] = [];
+  // Composición (hotel, vuelo, servicios incluidos, markup, redondeo) por estadía × hotel × categoría × régimen: se guarda en privado ANTES de publicar (migración 273).
+  const composicionesCombos: ComposicionCombo[] = [];
   med.filas = filas; // la medición cuenta las filas en el momento de registrar (no copia ni modifica el arreglo)
 
   // Servicios INCLUIDOS se hornean por persona en la tarifa del hotel.
@@ -1157,15 +1266,16 @@ export async function generarTarifario(paqueteId: number, opciones: OpcionesGene
   // `sinAsistencia`: omite la categoría asistencia (no cuenta como cargo para el PVP fijo del infante).
   // Ventana de la estadía que se está publicando (la fija `filasHoteles`): los incluidos se hornean con LA vigencia de esa estadía; si la estadía cae en dos
   // vigencias, o en ninguna, el precio horneado sería ambiguo o inexistente y la generación falla con un mensaje legible.
-  let ventanaEstadia: { desde: string; hasta: string } | null = null;
-  const incluidoCache = new Map<string, ReturnType<typeof incluidoEnEstadia>>();
+  let ventanaEstadia: { desde: string; hasta: string; numNoches: number } | null = null;
+  const incluidoCache = new Map<string, ReturnType<typeof incluidoPorUnidades>>();
   function resolverIncluido(s: (typeof servicios)[number]) {
     const sv = vigenciasPorServicio.get(s.servicio_id);
     if (!sv || !ventanaEstadia) return null;
     const modo = (s.modo as string) === "grupo" ? "grupo" : "persona";
-    const k = `${s.servicio_id}|${modo}|${ventanaEstadia.desde}|${ventanaEstadia.hasta}`;
+    const liq = (s.servicios_adicionales as unknown as { liquidacion: string | null } | null)?.liquidacion ?? sv.liquidacion ?? null;
+    const k = `${s.servicio_id}|${modo}|${ventanaEstadia.desde}|${ventanaEstadia.hasta}|${ventanaEstadia.numNoches}|${liq}`;
     let r = incluidoCache.get(k);
-    if (!r) { r = incluidoEnEstadia(sv, modo, ventanaEstadia.desde, ventanaEstadia.hasta); incluidoCache.set(k, r); }
+    if (!r) { r = incluidoPorUnidades({ ...sv, liquidacion: liq }, modo, ventanaEstadia.desde, ventanaEstadia.hasta, ventanaEstadia.numNoches); incluidoCache.set(k, r); }
     return r;
   }
   function incluidoVigente(s: (typeof servicios)[number]) {
@@ -1197,7 +1307,7 @@ export async function generarTarifario(paqueteId: number, opciones: OpcionesGene
       if (!inc || inc.netoPersona == null) continue;
       if (sinAsistencia && srv?.categoria === "asistencia") continue;
       // Cobro amarrado a la duración: por noche × noches, por día × (noches+1).
-      total += marcar(aMonedaOferta(inc.netoPersona, svcMoneda(s)), pctMk) * factorLiquidacion(srv?.liquidacion ?? null, numNoches);
+      total += marcar(aMonedaOferta(netoTotalPersona(inc, factorLiquidacion(srv?.liquidacion ?? null, numNoches)), svcMoneda(s)), pctMk);
     }
     return total;
   }
@@ -1212,10 +1322,31 @@ export async function generarTarifario(paqueteId: number, opciones: OpcionesGene
       const inc = incluidoVigente(s);
       if (!inc || inc.netoPersona == null) continue;
       if (sinAsistencia && srv?.categoria === "asistencia") continue;
-      const neto = inc.netoInfante ?? inc.netoPersona;
-      total += marcar(aMonedaOferta(neto, svcMoneda(s)), pctMk) * factorLiquidacion(srv?.liquidacion ?? null, numNoches);
+      total += marcar(aMonedaOferta(netoTotalPersona(inc, factorLiquidacion(srv?.liquidacion ?? null, numNoches), true), svcMoneda(s)), pctMk);
     }
     return total;
+  }
+
+  let vueloNetoSiguiente: number | null = null;
+  // Servicios incluidos por persona de la estadía con su neto (misma conversión y mismo factor que `aporteServiciosIncluidos`): insumo de la composición, no entra al precio.
+  function detalleServiciosIncluidos(numNoches: number): { nombre: string; neto: number; netoMenor: number; tramos?: ReturnType<typeof tramosDeUnidades>; origen?: { monto: number; montoMenor: number; moneda: string } }[] {
+    const out: { nombre: string; neto: number; netoMenor: number; tramos?: ReturnType<typeof tramosDeUnidades>; origen?: { monto: number; montoMenor: number; moneda: string } }[] = [];
+    for (const s of servicios) {
+      if (!(s.incluido as boolean)) continue;
+      const srv = s.servicios_adicionales as unknown as { liquidacion: string | null; nombre?: string | null } | null;
+      const inc = incluidoVigente(s);
+      if (!inc || inc.netoPersona == null) continue;
+      const f = factorLiquidacion(srv?.liquidacion ?? null, numNoches);
+      const convertido = modo63 && svcMoneda(s) !== paqueteMoneda;
+      const totAdulto = netoTotalPersona(inc, f), totMenor = netoTotalPersona(inc, f, true);
+      const tramos = tramosDeUnidades(inc.unidades);
+      out.push({
+        nombre: srv?.nombre ?? `#${s.servicio_id}`, neto: aMonedaOferta(totAdulto, svcMoneda(s)), netoMenor: aMonedaOferta(totMenor, svcMoneda(s)),
+        ...(tramos ? { tramos } : {}),
+        ...(convertido ? { origen: { monto: totAdulto, montoMenor: totMenor, moneda: svcMoneda(s) } } : {}),
+      });
+    }
+    return out;
   }
 
   // Genera las filas de hotel para una estadía (fechaIda + numNoches).
@@ -1246,9 +1377,12 @@ export async function generarTarifario(paqueteId: number, opciones: OpcionesGene
     // MK ni TA (migración 226). 0 en porción terrestre (sin vuelo).
     feeInfante = 0,
   ) {
+    // Costo del tiquete por persona de esta estadía (lo fija quien llama justo antes; solo alimenta la composición, no el precio). Se consume aquí para no arrastrarlo a otra llamada.
+    const vueloNeto = vueloNetoSiguiente;
+    vueloNetoSiguiente = null;
     if (numNoches <= 0) return;
     // Fecha fija: la vigencia del día de ida (así cotiza la reserva). Ventana "desde" (porción): TODA la ventana debe caer en una sola vigencia.
-    ventanaEstadia = { desde: fechaIda, hasta: masBarato && fechaRegreso ? fechaRegreso : fechaIda };
+    ventanaEstadia = { desde: fechaIda, hasta: masBarato && fechaRegreso ? fechaRegreso : fechaIda, numNoches };
     // Disponibilidad: un incluido SIN tarifa vigente en esta fecha se omite de ESTA estadía (no se hornea en el PVP; la reserva, el costo y la CxP tampoco lo cuentan) y
     // el hotel se publica igual. Un error de configuración (franjas, vigencias ambiguas, lectura) sí impide publicar la estadía.
     estadiasEvaluadas++;
@@ -1261,14 +1395,25 @@ export async function generarTarifario(paqueteId: number, opciones: OpcionesGene
     }
     const aporteServ = aporteServiciosIncluidos(numNoches); // solo servicios incluidos
     const aporteServMenor = aporteServiciosIncluidosMenor(numNoches);
+    // Composición solo cuando es EXACTA: estadía fija (no «desde»), sin conversión de moneda y con los servicios reproduciendo el aporte horneado.
+    const serviciosComp = detalleServiciosIncluidos(numNoches);
+    const serviciosCuadran = Math.abs(serviciosComp.reduce((t, x) => t + marcar(x.neto, pctMk), 0) - aporteServ) < 0.01
+      && Math.abs(serviciosComp.reduce((t, x) => t + marcar(x.netoMenor, pctMk), 0) - aporteServMenor) < 0.01;
+    const componer = !masBarato && serviciosCuadran;
     // PVP fijo del infante (clase del hotel): ver lib/paquetes/pvpInfanteFijo.ts. Cada ruta decide por SUS cargos: el menor de 2 paga el
     // fee de infante y el precio de infante de los servicios; el de 2+ paga el vuelo y los servicios de adulto.
     const grupoIncluido = servicios.some((s) => (s.incluido as boolean) && s.modo === "grupo" && !idsOmitidos.has(s.servicio_id));
     const fijoMayor2 = aplicaPvpInfanteFijo(fijoInfante, { vuelo: aporteVueloVal, servicios: aporteServiciosIncluidos(numNoches, true), grupoIncluido, menorDeDos: false }) ? fijoInfante : null;
     const fijoMenor2 = aplicaPvpInfanteFijo(fijoInfante, { vuelo: feeInfante, servicios: aporteServiciosIncluidosMenor(numNoches, true), grupoIncluido, menorDeDos: true }) ? fijoInfante : null;
     for (const h of hoteles) {
-      const hotelMeta = h.hoteles as unknown as { nombre: string; moneda?: string | null; adults_only?: boolean | null } | null;
+      const hotelMeta = h.hoteles as unknown as { nombre: string; moneda?: string | null; adults_only?: boolean | null; hotel_acomodaciones?: { acomodacion: string; pax_tarifa: number | null }[] | null } | null;
       const hotelAdultsOnly = hotelMeta?.adults_only === true;
+      // #43/#60 entrega 4: ocupantes tarifados por habitación (configuración del hotel, misma lectura; sin fila = valor por defecto de la reserva).
+      const ocupantesDe = (a: string): number | undefined => {
+        if (!(a in PAX_TARIFA_DEFAULT)) return undefined; // niños e infantes no son ocupantes tarifados
+        const cfg = hotelMeta?.hotel_acomodaciones?.find((x) => x.acomodacion === a)?.pax_tarifa;
+        return cfg != null ? Number(cfg) : PAX_TARIFA_DEFAULT[a as AcomRoom];
+      };
       const hotelNombre = hotelMeta?.nombre ?? null;
       const monedaHotelOrigen = (hotelMeta?.moneda ?? "COP") === "USD" ? "USD" : "COP";
       // Moneda de PUBLICACIÓN: la del hotel de siempre; en modo 63 la ELEGIDA del paquete
@@ -1278,6 +1423,11 @@ export async function generarTarifario(paqueteId: number, opciones: OpcionesGene
       const filtroReg = (h.regimenes as string[] | null) ?? null;
       const temporadas = temporadasPorHotel.get(h.hotel_id) ?? [];
       const tarifas = tarifasPorHotel.get(h.hotel_id) ?? [];
+      // #127: cierres generales de ESTE hotel. Estadía fija: se resuelven una vez; un cierre total omite el hotel en esta estadía y uno parcial omite cada
+      // categoría/acomodación cerrada. «Desde» (ventana): solo compiten las entradas vendibles (ver `subventanasEntradaVendible`).
+      const cierresHotel = cierresPorHotel.get(h.hotel_id) ?? [];
+      const cierreEstadia = masBarato ? null : resolverCierresEstadia(cierresHotel, fechaIda, numNoches);
+      if (cierreEstadia?.totalCerrado) continue;
       // Agrupa por (categoría, régimen) -> (temporada -> fila de tarifa)
       const combos = new Map<string, Map<string, TarifaRow>>();
       for (const r of tarifas) {
@@ -1285,7 +1435,7 @@ export async function generarTarifario(paqueteId: number, opciones: OpcionesGene
         const reg = (r.alimentacion as string) ?? "";
         const key = `${cat}|||${reg}`;
         if (!combos.has(key)) combos.set(key, new Map());
-        combos.get(key)!.set((r.temporada as string) ?? "", r);
+        combos.get(key)!.set(claveFilaTarifa(r), r); // #43/#60: nombre, o nombre + grupo de días
       }
       for (const [key, tempMap] of combos) {
         const [categoria, regimen] = key.split("|||");
@@ -1297,11 +1447,17 @@ export async function generarTarifario(paqueteId: number, opciones: OpcionesGene
         // suplemento propio se recalcule desde su temporada base al congelar
         // el PVP del tarifario. Vacío en combos legacy/sin promociones.
         const precioFinalTemporadas = new Set<string>();
-        for (const [temp, row] of tempMap) if (row.precio_final_autoritativo === true) precioFinalTemporadas.add(temp);
+        for (const k of clavesPrecioFinal(tempMap)) precioFinalTemporadas.add(k);
+        const basePromoPorClave = basesPromoDeFilas(tempMap);
         let hayHabitacion = false;
         let hayInfante = false;
+        let testigoHab: string | null = null; // #127 G1: testigo del primer precio de habitación publicado (lo hereda la fila sintética de infante)
+        const netosCombo: Record<string, number> = {};
+        const pvpsCombo: Record<string, { pvp: number; pvpMenor2: number | null }> = {};
+        const netosOrigenCombo: Record<string, { monto: number; moneda: string }> = {};
+        const promocionesCombo: Record<string, { nombres: string[]; netoSinPromocion: number | null }> = {};
         let procedenciaHab: ReturnType<typeof columnasProcedencia> | null = null;
-        const publicarFila = (acom: Acomodacion, costoHotel: number, procedencia: ReturnType<typeof columnasProcedencia>, netoHotelExacto: number | null = null) => {
+        const publicarFila = (acom: Acomodacion, costoHotel: number, procedencia: ReturnType<typeof columnasProcedencia>, netoHotelExacto: number | null = null, desdeEntrada: string | null = null) => {
           const esRoom = acom !== "nino" && acom !== "nino2" && acom !== "infante";
           const aporteHotel = marcar(aMonedaOferta(costoHotel, monedaHotelOrigen), pctMk); // hotel siempre con mk (en modo 63: neto × TRM primero)
           const precioMenor2Normal = esRoom ? null : redondearCentavos63(precioMenorDeDos({ aporteHotel, aporteServiciosMenor: aporteServMenor, feeInfante, moneda: monedaHotel }));
@@ -1354,24 +1510,51 @@ export async function generarTarifario(paqueteId: number, opciones: OpcionesGene
             precio_final_autoritativo: procedencia.precio_final_autoritativo,
             procedencia_temporadas: procedencia.procedencia_temporadas as unknown as Json,
             procedencia_mixta: procedencia.procedencia_mixta,
+            // Entrega 6 (302): entrada de la estadía que justifica el «desde» (porción de un hotel con grupos). Sin justificación: no se envía (null).
+            ...(desdeEntrada ? { desde_entrada: desdeEntrada } : {}),
           });
+          // Componible: neto exacto de una estadía fija, o la fila de infante sintética (hotel $0 conocido, aún sin fila de infante en el combo).
+          if (componer && (netoHotelExacto != null || (acom === "infante" && !hayInfante))) {
+            const pub = filas[filas.length - 1];
+            // Neto en la moneda de la OFERTA (con TRM si hubo conversión), igual que el que se marcó para el precio; el importe de origen se conserva aparte.
+            netosCombo[acom] = aMonedaOferta(costoHotel, monedaHotelOrigen);
+            if (modo63 && monedaHotelOrigen !== paqueteMoneda) netosOrigenCombo[acom] = { monto: costoHotel, moneda: monedaHotelOrigen };
+            pvpsCombo[acom] = { pvp: Number(pub.precio_pvp), pvpMenor2: pub.precio_pvp_menor2 == null ? null : Number(pub.precio_pvp_menor2) };
+          }
         };
         for (const acom of ACOMODACIONES) {
+          if (cierreEstadia?.cerrada(categoria, acom)) continue;
           const col = COL_NETO[acom];
-          const netoPorTemporada: Record<string, number | null> = {};
-          for (const [temp, row] of tempMap) {
-            const v = row[col];
-            netoPorTemporada[temp] = v == null ? null : Number(v);
-          }
+          const netoPorTemporada = netosDeColumna(tempMap, col);
           // Procedencia REAL del precio ganador (migración 180) — SIEMPRE
           // sale de la MISMA búsqueda que produce el total, nunca se infiere
           // después de `fecha_ida` (en `masBarato` el precio ganador puede
           // venir de CUALQUIER noche de la ventana, no necesariamente la de
           // entrada — ese era exactamente el defecto confirmado).
-          const resultado = masBarato
-            ? liquidarHotelMasBaratoConTemporada({ desde: fechaIda, hasta: fechaRegreso ?? fechaIda, numNoches, temporadas, netoPorTemporada, regimen, precioFinalTemporadas })
-            : liquidarHotelNochesConTemporadas({ fechaIda, numNoches, temporadas, netoPorTemporada, regimen, precioFinalTemporadas });
+          // Entrega 6: un hotel CON grupos publica la estadía completa más económica realmente vendible (con su entrada); sin grupos, como siempre.
+          // #127: la ventana «desde» se evalúa SOLO sobre entradas vendibles: sin cierre general que aplique es UNA ventana (la de siempre); con cierre, una por tramo vendible y gana la más barata.
+          const hastaVentana = fechaRegreso ?? fechaIda;
+          const tramos = (hasta: string): [string, string][] => (cierresHotel.length ? subventanasEntradaVendible(cierresHotel, categoria, acom, fechaIda, hasta, numNoches) : [[fechaIda, hasta]]);
+          const desdeReal = masBarato && hotelConGrupos(temporadas)
+            ? tramos(sumarDiasISO(hastaVentana, -numNoches)).map(([d, h]) => presupuestoDesde.calcular({ desde: d, hasta: sumarDiasISO(h, numNoches), numNoches, temporadas, netoPorTemporada, regimen, precioFinalTemporadas, basePromoPorClave, acomodacion: acom, ocupantes: ocupantesDe(acom) }))
+                .reduce<ReturnType<typeof presupuestoDesde.calcular> | null>((m, r) => (m == null || (r.desde && (!m.desde || r.desde.total < m.desde.total)) ? r : m), null) ?? { desde: null, medicion: { candidatas: 0, evaluadas: 0, vendibles: 0, ms: 0, resultado: "sin_estadia" as const } }
+            : null;
+          const resultado = desdeReal
+            ? (desdeReal.desde ? { total: desdeReal.desde.total, procedencia: desdeReal.desde.procedencia } : null)
+            : masBarato
+            ? tramos(hastaVentana).map(([d, h]) => liquidarHotelMasBaratoConTemporada({ desde: d, hasta: h, numNoches, temporadas, netoPorTemporada, regimen, precioFinalTemporadas, basePromoPorClave, acomodacion: acom, ocupantes: ocupantesDe(acom) }))
+                .reduce<ReturnType<typeof liquidarHotelMasBaratoConTemporada>>((m, r) => (r && (!m || r.total < m.total) ? r : m), null)
+            : liquidarHotelNochesConTemporadas({ fechaIda, numNoches, temporadas, netoPorTemporada, regimen, precioFinalTemporadas, basePromoPorClave, acomodacion: acom, ocupantes: ocupantesDe(acom) });
+          // #127 G1: un «desde» cuya ventana toca un cierre aplicable se publica CON su testigo vendible (la entrada cuyo precio es exactamente el publicado); sin testigo no se publica
+          // (jamás un precio que nadie puede comprar). Sin cierre que toque la ventana nada cambia (sin testigo, como siempre).
+          let testigo: string | null = null;
+          let sinTestigo = false;
+          if (masBarato && !desdeReal && resultado && ventanaTocadaPorCierre(cierresHotel, categoria, acom, fechaIda, hastaVentana, numNoches)) {
+            testigo = testigoDesde(tramos(hastaVentana), (e) => liquidarHotelMasBaratoConTemporada({ desde: e, hasta: e, numNoches, temporadas, netoPorTemporada, regimen, precioFinalTemporadas, basePromoPorClave, acomodacion: acom, ocupantes: ocupantesDe(acom) })?.total ?? null, resultado.total);
+            sinTestigo = testigo == null;
+          }
           const costoHotel = resultado?.total ?? null;
+          if (sinTestigo) continue;
           // Procedencia deduplicada de TODAS las noches que aportaron al
           // total (nunca solo el checkin) — ver lib/tarifario/procedenciaTarifario.ts.
           const procedencia = columnasProcedencia(resultado?.procedencia);
@@ -1380,16 +1563,39 @@ export async function generarTarifario(paqueteId: number, opciones: OpcionesGene
           const esRoom = acom !== "nino" && acom !== "nino2" && acom !== "infante";
           if (costoHotel == null) continue;
           if (esRoom && costoHotel <= 0) continue;
-          if (esRoom) { hayHabitacion = true; procedenciaHab = procedenciaHab ?? procedencia; }
+          if (esRoom) { hayHabitacion = true; procedenciaHab = procedenciaHab ?? procedencia; testigoHab = testigoHab ?? testigo; }
           if (acom === "infante") hayInfante = true;
-          publicarFila(acom, costoHotel, procedencia, masBarato ? null : costoHotel);
+          publicarFila(acom, costoHotel, procedencia, masBarato ? null : costoHotel, desdeReal?.desde?.justificacion.entrada ?? testigo);
+          // Entrega 5: la reserva decide la precedencia promoción / EBB / Long Stay con la fecha REAL de compra; para eso guarda qué
+          // promociones aplicaron y el neto sin ellas (la estadía es concreta: no aplica al «desde» de la ventana).
+          if (componer && !masBarato && resultado && netosCombo[acom] != null) {
+            const nombres = promosAplicadas(resultado.procedencia, temporadas).map((p) => p.nombre);
+            if (nombres.length) {
+              const rb = liquidarHotelNochesConTemporadas({ fechaIda, numNoches, temporadas: soloBases(temporadas), netoPorTemporada, regimen, precioFinalTemporadas, basePromoPorClave, acomodacion: acom, ocupantes: ocupantesDe(acom) });
+              promocionesCombo[acom] = { nombres, netoSinPromocion: rb ? aMonedaOferta(rb.total, monedaHotelOrigen) : null };
+            }
+          }
         }
         // Infante (migración 226): un hotel sin tarifa de infante para este combo NO
         // deja al menor de 2 años gratis en silencio — se publica la fila con hotel
         // $0 para que el fee de infante del vuelo y los servicios con su precio de
         // infante se cobren igual. Solo si el combo tiene alguna habitación publicada
         // y el hotel acepta niños (Adults Only no publica infante).
-        if (hayHabitacion && !hayInfante && !hotelAdultsOnly && procedenciaHab) publicarFila("infante", 0, procedenciaHab);
+        // #127: la fila sintética de infante tampoco se publica si el cierre general cierra esa clase (estadía fija) o no queda ninguna entrada vendible (ventana).
+        const infanteCerrado = masBarato ? ventanaSinEntradaVendible(cierresHotel, categoria, "infante", fechaIda, fechaRegreso ?? fechaIda, numNoches) : !!cierreEstadia?.cerrada(categoria, "infante");
+        const infanteSinTestigo = masBarato && testigoHab == null && ventanaTocadaPorCierre(cierresHotel, categoria, "infante", fechaIda, fechaRegreso ?? fechaIda, numNoches);
+        if (hayHabitacion && !hayInfante && !hotelAdultsOnly && procedenciaHab && !infanteCerrado && !infanteSinTestigo) publicarFila("infante", 0, procedenciaHab, null, testigoHab);
+        if (componer && Object.keys(netosCombo).length) {
+          composicionesCombos.push({
+            clave: claveComposicion({ ...origenClaveDeFila(bloqueoId, empaquetadoId, salidaId), hotelId: h.hotel_id as number, categoria, regimen, fechaIda, noches: numNoches }),
+            base: {
+              pctMk, impuesto, vuelo: aporteVueloVal, vueloNeto, feeInfante, servicios: serviciosComp, netos: netosCombo, pvps: pvpsCombo,
+              trm: modo63 ? trm63 : null, ...(Object.keys(netosOrigenCombo).length ? { netosOrigen: netosOrigenCombo } : {}),
+              fijo: { mayor2: fijoMayor2 != null, menor2: fijoMenor2 != null },
+              ...(Object.keys(promocionesCombo).length ? { promociones: promocionesCombo } : {}),
+            },
+          });
+        }
       }
     }
   }
@@ -1407,7 +1613,9 @@ export async function generarTarifario(paqueteId: number, opciones: OpcionesGene
   let excluidosPorDestinoAereo = 0;
   if (tipo === "bloqueo" && ((vuelosSel?.length ?? 0) + (empaquetadosSel?.length ?? 0)) > 0) {
     const efAereo = await resolverDestinosAereosPaquete(sb, paqueteId);
-    if (!efAereo.ok) return await fallarTecnico(efAereo.error);
+    // #352: `.error` sigue siendo el mensaje público fijo (MENSAJES.tecnico, destinosAereos67.ts); `.code` es el
+    // SQLSTATE de la lectura que falló — solo para clasificar transitorio/definitivo en fallarTecnico().
+    if (!efAereo.ok) return await fallarTecnico({ message: efAereo.error, code: efAereo.code }, "destinos_aereos");
     if (!efAereo.efectivos.ok) return await fallar(`Bloqueo: ${efAereo.efectivos.error}`);
     const permitidos = efAereo.efectivos.ids;
     const fuentesAereas = [
@@ -1415,7 +1623,7 @@ export async function generarTarifario(paqueteId: number, opciones: OpcionesGene
       ...(empaquetadosSel ?? []).map((v) => ({ tipo: "empaquetado" as const, id: v.empaquetado_id })),
     ];
     const infoAerea = await leerInfoFuentes(sb, fuentesAereas);
-    if (!infoAerea.ok) return await fallarTecnico(infoAerea.error);
+    if (!infoAerea.ok) return await fallarTecnico({ message: infoAerea.error, code: infoAerea.code }, "info_aerea");
     permiteDestinoAereo = (t, id) => motivoRechazoFuente(permitidos, infoAerea.info.get(`${t}:${id}`) ?? null) === null;
     excluidosPorDestinoAereo = fuentesAereas.filter((f) => !permiteDestinoAereo(f.tipo, f.id)).length;
   }
@@ -1481,7 +1689,7 @@ export async function generarTarifario(paqueteId: number, opciones: OpcionesGene
   const { data: salidasRaw, error: eSalidas } = tipo === "dinamico"
     ? await sb.from("salidas_dinamicas").select("*").eq("paquete_id", paqueteId).order("fecha_ida")
     : { data: null, error: null };
-  if (eSalidas) return await fallarTecnico(eSalidas.message);
+  if (eSalidas) return await fallarTecnico(eSalidas);
   const { vigentes: salidas, descartadas: salidasDescartadas } = seleccionarSalidasVigentes(salidasRaw ?? []);
 
   // #63 — salidas VINCULADAS a un vuelo de Empaquetados sin record. Se leen sus
@@ -1505,14 +1713,14 @@ export async function generarTarifario(paqueteId: number, opciones: OpcionesGene
       .from("empaquetados")
       .select("id, activo, record, compra_inicio, compra_fin, fecha_ida, fecha_regreso, ruta, aerolinea, destino_id, moneda, tarifa_para_empaquetar, fee_infante")
       .in("id", idsFuente);
-    if (eFuentes) return await fallarTecnico(eFuentes.message);
+    if (eFuentes) return await fallarTecnico(eFuentes);
     for (const fr of (fuentesRows ?? []) as unknown as (FuenteEmpaquetado63 & { id: number })[]) fuentes63.set(fr.id, fr);
     const efAerea63 = await resolverDestinosAereosPaquete(sb, paqueteId);
-    if (!efAerea63.ok) return await fallarTecnico(efAerea63.error);
+    if (!efAerea63.ok) return await fallarTecnico({ message: efAerea63.error, code: efAerea63.code }, "destinos_aereos_63");
     if (!efAerea63.efectivos.ok) return await fallar(`Dinámico: ${efAerea63.efectivos.error}`);
     const permitidos63 = efAerea63.efectivos.ids;
     const infoAerea63 = await leerInfoFuentes(sb, idsFuente.map((id) => ({ tipo: "empaquetado" as const, id })));
-    if (!infoAerea63.ok) return await fallarTecnico(infoAerea63.error);
+    if (!infoAerea63.ok) return await fallarTecnico({ message: infoAerea63.error, code: infoAerea63.code }, "info_aerea_63");
     permiteVinculada63 = (id) => motivoRechazoFuente(permitidos63, infoAerea63.info.get(`empaquetado:${id}`) ?? null) === null;
   }
 
@@ -1583,6 +1791,7 @@ export async function generarTarifario(paqueteId: number, opciones: OpcionesGene
       // Etiqueta pública del vuelo: solo la ruta (el record/PNR es interno y
       // NO debe aparecer en el tarifario que ven clientes B2C/B2B).
       const label = b.ruta || "";
+      vueloNetoSiguiente = costoTiquete;
       filasHoteles(b.fecha_ida!, numNoches, aporteVueloVal, impuesto, "bloqueo", b.id, label, b.fecha_regreso, false, null, null, Number(b.fee_infante) || 0);
     }
     // MÓDULO BLOQUEOS (Sistema): una liquidación por empaquetado — MISMA
@@ -1608,6 +1817,7 @@ export async function generarTarifario(paqueteId: number, opciones: OpcionesGene
       // Mismo criterio de privacidad que un bloqueo negociado: solo la ruta
       // en el label público, nunca el record/PNR.
       const label = e.ruta || "";
+      vueloNetoSiguiente = costoTiquete;
       filasHoteles(e.fecha_ida!, numNoches, aporteVueloVal, impuesto, "bloqueo", null, label, e.fecha_regreso, false, null, e.id, Number(e.fee_infante) || 0);
     }
   } else if (tipo === "porcion_terrestre" && pq.fecha_viaje_inicio) {
@@ -1648,6 +1858,7 @@ export async function generarTarifario(paqueteId: number, opciones: OpcionesGene
         const taOferta = aMoneda63(Number(sal.ta) || 0, monedaManual, paqueteMoneda, trm63);
         const impuestoManual = pq.impuesto_tipo === "tiquete" ? tiqueteOferta : Number(pq.impuesto_fijo) || 0;
         const etiquetaManual = etiquetaSalidaVinculada63(sal);
+        vueloNetoSiguiente = tiqueteOferta;
         filasHoteles(fIda, numNoches, aporteVuelo(tiqueteOferta, sal.aplica_mk as boolean, pctMk, taOferta), impuestoManual, "dinamico", null, etiquetaManual, fReg, false, sal.id as number, null, feeAMoneda63(Number(sal.fee_infante) || 0, monedaManual, paqueteMoneda, trm63));
         continue;
       }
@@ -1656,6 +1867,7 @@ export async function generarTarifario(paqueteId: number, opciones: OpcionesGene
       const impuesto = pq.impuesto_tipo === "tiquete" ? costoTiquete : Number(pq.impuesto_fijo) || 0;
       // Etiqueta pública de la salida: ruta + fecha (NO hay record/PNR).
       const label = `${sal.ruta || ""}${sal.ruta && fIda ? " · " : ""}${fIda ? fIda.split("-").reverse().join("/") : ""}`.trim();
+      vueloNetoSiguiente = costoTiquete;
       filasHoteles(fIda, numNoches, aporteVueloVal, impuesto, "dinamico", null, label || (sal.ruta ?? "Salida"), fReg, false, sal.id as number, null, Number(sal.fee_infante) || 0);
     }
   }
@@ -1757,7 +1969,7 @@ export async function generarTarifario(paqueteId: number, opciones: OpcionesGene
   // El caso "dinamico 100% Bernalo" ya se rechazó ARRIBA, antes de pedir la
   // generación (ver el comentario junto a `hotelIds`/`hotelesBernaloFilas`
   // al inicio de la función) — nunca puede llegar aquí.
-  if (!filas.length && !hayOmisiones && (tipo === "bloqueo" || tipo === "porcion_terrestre") && hotelesBernaloValidos.length === 0) {
+  if (!filas.length && !hayOmisiones && (tipo === "bloqueo" || tipo === "porcion_terrestre") && hotelesBernaloValidos.length === 0 && hotelesSolicitud.length === 0) {
     return await fallar(
       "No se generaron tarifas. Revisa que el hotel tenga temporadas y tarifas netas que cubran el rango de fechas del viaje."
     );
@@ -1773,6 +1985,16 @@ export async function generarTarifario(paqueteId: number, opciones: OpcionesGene
   // llama al publicador VIGENTE (el de la 226, sin copiar su cuerpo) y guarda la
   // TRM/modo/fuentes de ESA publicación en la misma transacción. El resto de los
   // paquetes sigue por el publicador de siempre, sin cambios.
+  // Composición del precio (privada, mejor esfuerzo): se guarda con la generación ANTES de publicarla; la cotización solo la usa si es la de la generación publicada.
+  if (composicionesCombos.length && process.env.SUPABASE_SERVICE_ROLE_KEY) {
+    try {
+      const adminComp = createAdminClient();
+      const { data: pubComp } = await adminComp.from("armado_paquetes").select("tarifario_generacion_publicada").eq("id", paqueteId).maybeSingle();
+      await guardarComposicionesTarifario(adminComp, { paqueteId, generacion, vigente: pubComp?.tarifario_generacion_publicada != null ? Number(pubComp.tarifario_generacion_publicada) : null, combos: composicionesCombos });
+    } catch {
+      console.error(`composicion_tarifario: no se guardó (paquete ${paqueteId})`); // nunca impide publicar el tarifario
+    }
+  }
   cron.etapa("publicar");
   // Mismo contenido, menos bytes (sin claves null: el servidor trata clave ausente = null). Ver lib/tarifario/filasPublicacion.ts.
   const filasPublicar = compactarFilasPublicacion(filas);
@@ -1802,6 +2024,9 @@ export async function generarTarifario(paqueteId: number, opciones: OpcionesGene
     try {
       const rp = await publicarPorLotes(puertoSupabase(sb as unknown as RpcCliente), {
         paqueteId, generacion, revision: revisionCapturada, moneda: paqueteMoneda as "COP" | "USD", filas: filasPublicar, inicioMs: inicioAccion,
+        // #352: misma señal que `marcarFallo` — si esta publicación por lotes termina fallando definitivamente EN LA COLA (sin
+        // esta petición ni el navegador), el manifiesto es lo único que le queda a la cola para saber si el trabajo era automático.
+        automatico: !!opciones.segundoPlano,
         composicion: composicionDeManifiesto(composicionPorFecha), regla: REGLA_COMPOSICION_PUBLICADA, modo: modo63 ? MODO_OFERTA_63 : null, trm: modo63 ? trm63 : null,
         // El diagnóstico de disponibilidad (256) y la composición (258) viajan en el manifiesto: la activación los escribe junto con el puntero (sin paso posterior que pueda perderse).
         diagnostico: diagnostico || null,
@@ -1823,7 +2048,7 @@ export async function generarTarifario(paqueteId: number, opciones: OpcionesGene
         return await fallarTecnico(`publicación por lotes rechazada: ${rp.motivo}`);
       }
     } catch (e) {
-      return await fallarTecnico(e instanceof Error ? e.message : String(e));
+      return await fallarTecnico(e);
     }
     if (retornoLotes) return retornoLotes;
   }
@@ -1846,7 +2071,7 @@ export async function generarTarifario(paqueteId: number, opciones: OpcionesGene
         p_moneda: paqueteMoneda,
         p_filas: filasPublicar as unknown as Json,
       });
-  if (ePublicar) return await fallarTecnico(ePublicar.message);
+  if (ePublicar) return await fallarTecnico(ePublicar);
   if (!publicado) {
     // Generación o revisión de fuente superadas DURANTE este cálculo — NUNCA
     // se trata como éxito engañoso: alguien más ya pidió (o ya publicó) una
@@ -2003,11 +2228,68 @@ export async function paquetesConTarifarioAnteriorAInfante(): Promise<
   }
 }
 
+// #352 — Paquetes ACTIVOS cuya regeneración EN SEGUNDO PLANO (hotel/bloqueo/servicio/vuelo/salida editados, ver `enSegundoPlano()`)
+// falló de forma DEFINITIVA, directo o a través de la cola de la 260: `tarifario_fallo_automatico=true` (columna que solo sube,
+// con OR, `marcar_generacion_fallida` cuando el llamador pasa `p_automatico`, o la cola cuando el manifiesto original era
+// automático — migración 352). El filtro es SOLO esta bandera, nunca `tarifario_estado`: un reintento (manual o automático) EN
+// CURSO pone el estado en 'recalculando' (181), no en 'fallido' — si se exigiera 'fallido' el aviso desaparecería mientras ese
+// reintento corre, aunque nada se haya resuelto todavía, y el pedido explícito es que el aviso SOBREVIVA a un reintento manual en
+// curso o que también falla. Deliberadamente NO entran aquí: una tarea en curso (ninguna ruta de fallo DEFINITIVO se alcanza
+// mientras algo sigue en curso), un vencimiento normal de vigencia (no toca esta columna ni `tarifario_estado`, ver
+// lib/tarifario/vigencia.ts) ni un fallo EXCLUSIVAMENTE manual (ninguna de sus rutas pasa `p_automatico`/`origen_automatico`, así
+// que nunca sube la bandera — y un fallo manual posterior a uno automático tampoco la baja, solo sube con OR). Se limpia sola en
+// cuanto el paquete vuelve a publicar bien (trigger `tarifario_fallo_automatico_reset_trg` apaga la columna al volver
+// `tarifario_estado` a 'listo', sin importar qué camino lo puso ahí). Tabla pequeña (armado_paquetes): sin paginar, igual criterio
+// de "solo lectura, nunca regenera nada" que `paquetesConTarifarioAnteriorAInfante`.
+export async function paquetesConRegeneracionAutomaticaFallida(): Promise<
+  { ok: true; paquetes: { id: number; nombre: string; motivo: string }[] } | { ok: false }
+> {
+  try {
+    const sb = await createClient();
+    // #352: filtra SOLO por la bandera — nunca por tarifario_estado. Un reintento (manual o automático) EN CURSO pone el estado en
+    // 'recalculando' (181, iniciar_generacion_tarifario), no en 'fallido'; exigir 'fallido' aquí haría desaparecer el aviso
+    // mientras ese reintento corre, aunque todavía no se haya resuelto nada. La bandera es la única fuente de verdad: solo la sube
+    // un fallo automático (con OR, nunca la baja un fallo manual) y solo la apaga el trigger cuando de verdad se publica bien.
+    const { data, error } = await sb
+      .from("armado_paquetes")
+      .select("id, nombre, tarifario_error")
+      .eq("activo", true)
+      .eq("tarifario_fallo_automatico", true)
+      .order("id");
+    if (error) return { ok: false };
+    return {
+      ok: true,
+      paquetes: ((data ?? []) as { id: number; nombre: string | null; tarifario_error: string | null }[]).map((p) => ({
+        id: p.id,
+        nombre: p.nombre ?? `Paquete #${p.id}`,
+        motivo: (p.tarifario_error ?? "").trim() || "Error desconocido.",
+      })),
+    };
+  } catch {
+    return { ok: false };
+  }
+}
+
 // ── AUTO-RECÁLCULO ─────────────────────────────────────────────────────────
 // Regenera el tarifario de TODOS los paquetes activos que usan un hotel. Se
 // llama tras editar tarifas/vigencias del hotel para que el tarifario (y el PVP
 // que lee Reservar) se actualice solo, sin volver a "Generar" a mano. No lanza:
 // un fallo de un paquete no debe tumbar el guardado de la tarifa.
+/** Paquetes ACTIVOS que usan el hotel (sin duplicados). `error` = no se pudo consultar (nunca se confunde con «ninguno»). */
+async function paquetesActivosDeHotel(sb: Awaited<ReturnType<typeof createClient>>, hotelId: number): Promise<{ ids: number[]; error: string | null }> {
+  const { data: pkgs, error } = await sb
+    .from("armado_hoteles")
+    .select("paquete_id, armado_paquetes!inner(activo)")
+    .eq("hotel_id", hotelId);
+  if (error) return { ids: [], error: error.message };
+  return {
+    ids: [...new Set((pkgs ?? [])
+      .filter((p) => (p.armado_paquetes as unknown as { activo: boolean } | null)?.activo)
+      .map((p) => p.paquete_id))],
+    error: null,
+  };
+}
+
 export async function regenerarTarifariosDeHotel(hotelId: number, inicioMs?: number): Promise<void> {
   if (!hotelId) return;
   try {
@@ -2044,7 +2326,8 @@ export async function regenerarTarifariosDeHotel(hotelId: number, inicioMs?: num
     // red) Y la promesa CUMPLIDA con `{ ok: false, error }` — `generarTarifario`
     // nunca lanza por un error de negocio, lo devuelve como valor resuelto, así
     // que un `status === "rejected"` a secas se lo pierde por completo.
-    const resultados = await Promise.allSettled(ids.map((id) => generarTarifario(id, enSegundoPlano(inicioMs))));
+    // #43/#60: ACOTADO (CONCURRENCIA_REGENERACION a la vez), no todos en paralelo: cada generación tiene su presupuesto y lanzarlas todas juntas lo multiplicaba.
+    const resultados = await ejecutarAcotado(ids, CONCURRENCIA_REGENERACION, (id) => generarTarifario(id, enSegundoPlano(inicioMs)));
     resultados.forEach((r, i) => {
       if (r.status === "rejected") {
         console.error(`regenerarTarifariosDeHotel: falló generarTarifario(paquete_id=${ids[i]}) para hotel_id=${hotelId}:`, r.reason);
@@ -2061,6 +2344,27 @@ export async function regenerarTarifariosDeHotel(hotelId: number, inicioMs?: num
   }
 }
 
+/** Igual que `regenerarTarifariosDeHotel`, pero ACOTADO y con resultado (venta por grupos, 3c): como mucho
+ *  `concurrencia` paquetes a la vez (no todos en paralelo) y devuelve cuántos quedaron publicados, en curso o fallidos,
+ *  para que la pantalla nunca diga «todo actualizado» si algo falló. Sigue sin lanzar. */
+export async function regenerarTarifariosDeHotelAcotado(hotelId: number, inicioMs: number = Date.now(), concurrencia = CONCURRENCIA_REGENERACION): Promise<ResultadoRegeneracionHotel> {
+  if (!hotelId) return { paquetes: 0, actualizados: 0, enCurso: 0, fallidos: [] };
+  try {
+    const sb = await createClient();
+    const { ids, error } = await paquetesActivosDeHotel(sb, hotelId);
+    if (error) {
+      console.error(`regenerarTarifariosDeHotelAcotado: no se pudo consultar armado_hoteles para hotel_id=${hotelId}: ${error}`);
+      return { paquetes: null, actualizados: 0, enCurso: 0, fallidos: [] };
+    }
+    const r = clasificarRegeneracion(ids, await ejecutarAcotado(ids, concurrencia, (id) => generarTarifario(id, enSegundoPlano(inicioMs))));
+    for (const x of r.fallidos) console.error(`regenerarTarifariosDeHotelAcotado: paquete_id=${x.paqueteId} hotel_id=${hotelId}: ${x.error}`);
+    return r;
+  } catch (err) {
+    console.error(`regenerarTarifariosDeHotelAcotado: fallo técnico para hotel_id=${hotelId}:`, err);
+    return { paquetes: null, actualizados: 0, enCurso: 0, fallidos: [] };
+  }
+}
+
 // Regenera el tarifario de los paquetes activos que usan un BLOQUEO aéreo. Se
 // llama tras editar/eliminar el bloqueo (tarifa de empaquetar, fechas, ruta).
 export async function regenerarTarifariosDeBloqueo(bloqueoId: number, inicioMs?: number): Promise<void> {
@@ -2074,7 +2378,7 @@ export async function regenerarTarifariosDeBloqueo(bloqueoId: number, inicioMs?:
     const ids = [...new Set((pkgs ?? [])
       .filter((p) => (p.armado_paquetes as unknown as { activo: boolean } | null)?.activo)
       .map((p) => p.paquete_id))];
-    await Promise.allSettled(ids.map((id) => generarTarifario(id, enSegundoPlano(inicioMs))));
+    await ejecutarAcotado(ids, CONCURRENCIA_REGENERACION, (id) => generarTarifario(id, enSegundoPlano(inicioMs))); // acotado (#43/#60)
   } catch { /* best-effort */ }
 }
 
@@ -2091,7 +2395,7 @@ export async function regenerarTarifariosDeServicio(servicioId: number, inicioMs
     const ids = [...new Set((pkgs ?? [])
       .filter((p) => (p.armado_paquetes as unknown as { activo: boolean } | null)?.activo)
       .map((p) => p.paquete_id))];
-    await Promise.allSettled(ids.map((id) => generarTarifario(id, enSegundoPlano(inicioMs))));
+    await ejecutarAcotado(ids, CONCURRENCIA_REGENERACION, (id) => generarTarifario(id, enSegundoPlano(inicioMs))); // acotado (#43/#60)
   } catch { /* best-effort */ }
 }
 
@@ -2144,6 +2448,8 @@ function salidaRow(paqueteId: number, input: SalidaDinamicaInput) {
 export async function crearSalidaDinamica(paqueteId: number, input: SalidaDinamicaInput): Promise<Result> {
   const sb = await createClient();
   if (!input.fechaIda) return { ok: false, error: "La fecha de ida es obligatoria." };
+  const vNoches = validarFechasViaje(input.fechaIda, input.fechaRegreso); // entrega L
+  if (!vNoches.ok) return vNoches;
   const { error } = await sb.from("salidas_dinamicas").insert(salidaRow(paqueteId, input));
   if (error) return { ok: false, error: error.message };
   revalidatePath(`/dashboard/paquetes/${paqueteId}`);
@@ -2154,7 +2460,9 @@ export async function crearSalidaDinamica(paqueteId: number, input: SalidaDinami
 export async function actualizarSalidaDinamica(id: number, input: SalidaDinamicaInput): Promise<Result> {
   const sb = await createClient();
   if (!input.fechaIda) return { ok: false, error: "La fecha de ida es obligatoria." };
-  const { data: prev } = await sb.from("salidas_dinamicas").select("paquete_id, empaquetado_id").eq("id", id).maybeSingle();
+  const { data: prev } = await sb.from("salidas_dinamicas").select("paquete_id, empaquetado_id, fecha_ida, fecha_regreso").eq("id", id).maybeSingle();
+  const vNoches = validarFechasAlEditar(input.fechaIda, input.fechaRegreso, prev?.fecha_ida, prev?.fecha_regreso); // entrega L
+  if (!vNoches.ok) return vNoches;
   // #63: una salida vinculada guarda una COPIA de su fuente; editar esos campos a mano
   // la dejaría distinta del vuelo real. Se actualiza solo desde la fuente.
   if ((prev as { empaquetado_id?: number | null } | null)?.empaquetado_id != null) {

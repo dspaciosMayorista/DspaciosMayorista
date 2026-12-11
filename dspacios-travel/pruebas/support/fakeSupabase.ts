@@ -18,10 +18,11 @@ export type TablasFalsas = Record<string, FilaFalsa[]>;
 // referencia el `id` de `tablaEmbebida`. Ej.: joins.armado_hoteles.hoteles = "hotel_id".
 export type JoinsFalsos = Record<string, Record<string, string>>;
 
-type Filtro = { col: string; op: "eq" | "in"; val: unknown };
+type Filtro = { col: string; op: "eq" | "in" | "gte"; val: unknown };
 
 function coincideFiltro(row: FilaFalsa, f: Filtro): boolean {
   if (f.op === "eq") return row[f.col] === f.val;
+  if (f.op === "gte") return row[f.col] != null && (row[f.col] as string) >= (f.val as string); // #127: el cargador de cierres generales lee `fecha_fin >= hoy`
   return Array.isArray(f.val) && (f.val as unknown[]).includes(row[f.col]);
 }
 
@@ -46,7 +47,9 @@ export type QueryBuilderFalso = {
   select(cols: string): QueryBuilderFalso;
   eq(col: string, val: unknown): QueryBuilderFalso;
   in(col: string, vals: unknown[]): QueryBuilderFalso;
+  gte(col: string, val: unknown): QueryBuilderFalso;
   order(): QueryBuilderFalso;
+  range(desde: number, hasta: number): QueryBuilderFalso;
   maybeSingle(): Promise<{ data: FilaFalsa | null; error: { message: string } | null }>;
   // Thenable: `await builder` sin `.maybeSingle()` se comporta como
   // `{data: FilaFalsa[], error: null}` (el patrón de select que devuelve
@@ -73,6 +76,7 @@ export function crearClienteFalso(
   function from(tabla: string): QueryBuilderFalso {
     const filtros: Filtro[] = [];
     let selectStr = "*";
+    let rango: [number, number] | null = null; // .range(desde, hasta) inclusivo, como PostgREST (lecturas paginadas)
     function ejecutar(): FilaFalsa[] {
       const base = tablas[tabla];
       if (base === undefined) {
@@ -99,14 +103,17 @@ export function crearClienteFalso(
       select(cols: string) { selectStr = cols; return builder; },
       eq(col: string, val: unknown) { filtros.push({ col, op: "eq", val }); return builder; },
       in(col: string, vals: unknown[]) { filtros.push({ col, op: "in", val: vals }); return builder; },
+      gte(col: string, val: unknown) { filtros.push({ col, op: "gte", val }); return builder; },
       order() { return builder; },
+      range(desde: number, hasta: number) { rango = [desde, hasta]; return builder; },
       async maybeSingle() {
         const filas = ejecutar();
         if (filas.length > 1) return { data: null, error: { message: `maybeSingle(): ${filas.length} filas coincidieron en "${tabla}", se esperaba 0 o 1.` } };
         return { data: filas[0] ?? null, error: null };
       },
       then(onfulfilled, onrejected) {
-        return Promise.resolve({ data: ejecutar(), error: null as null }).then(onfulfilled, onrejected);
+        const filas = ejecutar();
+        return Promise.resolve({ data: rango ? filas.slice(rango[0], rango[1] + 1) : filas, error: null as null }).then(onfulfilled, onrejected);
       },
     };
     return builder;

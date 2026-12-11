@@ -45,6 +45,8 @@ const STUB_RESERVAR_ACTIONS = pathToFileURL(join(AQUI, "stubs", "reservarActions
 // importadas por checkout/page.tsx como "./actions" (pruebas/carritoMonedaCheckout.react.ts).
 const STUB_CHECKOUT_ACTIONS = pathToFileURL(join(AQUI, "stubs", "checkoutActionsStub.mjs")).href;
 const STUB_BUSQUEDA_UNIDAD_ACTIONS = pathToFileURL(join(AQUI, "stubs", "busquedaUnidadActionsStub.mjs")).href;
+// `SolicitudHotelCard.tsx` (#120, hotel bajo solicitud) importa sus Server Actions reales "./solicitudHotelActions" (terminan en "next/headers").
+const STUB_SOLICITUD_HOTEL_ACTIONS = pathToFileURL(join(AQUI, "stubs", "solicitudHotelActionsStub.mjs")).href;
 // `PasajerosContratoClient.tsx` (migración 188, CRM) importa su Server
 // Action real "./actions" (relativa, dentro de su propia carpeta) — "use
 // server" que termina en "next/headers". Se redirige solo cuando el import
@@ -54,6 +56,11 @@ const STUB_PASAJEROS_CONTRATO_ACTIONS = pathToFileURL(join(AQUI, "stubs", "pasaj
 // (termina en "next/headers") — se redirige solo cuando el import parte de ESE
 // archivo (mismo patrón que pasajerosContratoActions arriba).
 const STUB_ELIMINAR_DESTINO_ACTIONS = pathToFileURL(join(AQUI, "stubs", "eliminarDestinoActionsStub.mjs")).href;
+const STUB_COTIZAR_TARJETA = pathToFileURL(join(AQUI, "stubs", "cotizarTarjetaActionsStub.mjs")).href;
+const STUB_REGLAS_DESCUENTO_ACTIONS = pathToFileURL(join(AQUI, "stubs", "reglasDescuentoActionsStub.mjs")).href;
+const STUB_GRUPOS_DIAS_ACTIONS = pathToFileURL(join(AQUI, "stubs", "gruposDiasActionsStub.mjs")).href;
+// #43/#60 entrega 4: "../actions" desde PromocionReglas.tsx (Server Action real -> next/headers).
+const STUB_PROMOCION_REGLAS_ACTIONS = pathToFileURL(join(AQUI, "stubs", "promocionReglasActionsStub.mjs")).href;
 // Server Actions de pagos / proveedores / difusión, importadas por su alias
 // "@/..." — mismas razones que las anteriores (terminan en "next/headers").
 const STUB_PAGOS_ACTIONS = pathToFileURL(join(AQUI, "stubs", "pagosActionsStub.mjs")).href;
@@ -95,9 +102,11 @@ const STUB_EMPAQUETADOS_ACTIONS = pathToFileURL(join(AQUI, "stubs", "empaquetado
 // La Server Action REAL de vuelos (pruebas/vuelosOperacionesActions.react.ts)
 // importa "../paquetes/actions" (motor de tarifarios completo) -> stub.
 const STUB_PAQUETES_ACTIONS = pathToFileURL(join(AQUI, "stubs", "paquetesActionsStub.mjs")).href;
+const STUB_PAQUETE_TOTAL_ACTIONS = pathToFileURL(join(AQUI, "stubs", "paqueteTotalActionsStub.mjs")).href;
 const STUB_SUPABASE_SERVER = pathToFileURL(join(AQUI, "stubs", "supabaseServerStub.mjs")).href;
 const STUB_NEXT_CACHE = pathToFileURL(join(AQUI, "stubs", "nextCacheStub.mjs")).href;
 const STUB_ASIENTOS = pathToFileURL(join(AQUI, "stubs", "asientosStub.mjs")).href;
+const STUB_PAGO_COMPLETO = pathToFileURL(join(AQUI, "stubs", "pagoCompletoStub.mjs")).href;
 const STUB_ASEGURAR_CXP = pathToFileURL(join(AQUI, "stubs", "asegurarCxpStub.mjs")).href;
 // Módulos CSS ("*.module.css", o cualquier ".css") — ver cssModuleStub.mjs.
 // Se revisa ANTES que la resolución genérica de "@/*" de abajo: esa
@@ -116,8 +125,16 @@ const STUB_SUPABASE_CLIENT = pathToFileURL(join(AQUI, "stubs", "supabaseClientSt
 const STUB_CONTEXTO_AGENCIA = pathToFileURL(join(AQUI, "stubs", "contextoAgenciaStub.mjs")).href;
 const STUB_CONTEXTO_SESION = pathToFileURL(join(AQUI, "stubs", "contextoSesionStub.mjs")).href;
 const STUB_SUPABASE_ADMIN = pathToFileURL(join(AQUI, "stubs", "supabaseAdminStub.mjs")).href;
+// Resumen B2B (Dashboard → Ventas): `ResumenB2BModal.tsx` importa su Server
+// Action real "./resumenB2BActions" (termina en "next/headers") -> stub configurable.
+const STUB_RESUMEN_B2B_ACTIONS = pathToFileURL(join(AQUI, "stubs", "resumenB2BActionsStub.mjs")).href;
+
+// PG_ACCIONES_REALES=1 (recorridos «formulario real → acciones reales → Postgres», p. ej. cotizacionAsistidaB2B102.pg.ts R20): el checkout y la conversión usan sus Server Actions REALES.
+const ACCIONES_REALES = process.env.PG_ACCIONES_REALES === "1";
 
 export async function resolve(specifier, context, nextResolve) {
+  // Con acciones reales, "next/headers" (sin mapa de exports para ESM plano) se resuelve a su archivo para que la prueba lo reemplace con `mock.module` (como hace aliasLoader.mjs).
+  if (ACCIONES_REALES && specifier === "next/headers") return nextResolve("next/headers.js", context);
   // #5 D8/D9: la compuerta de catálogos globales y el contexto de sesión (server-only).
   if (specifier === "@/lib/auth/contextoAgencia") {
     return { url: STUB_CONTEXTO_AGENCIA, shortCircuit: true };
@@ -134,7 +151,7 @@ export async function resolve(specifier, context, nextResolve) {
   if (specifier === "next/link") {
     return { url: STUB_NEXT_LINK, shortCircuit: true };
   }
-  if (specifier === "@/app/(dashboard)/dashboard/reservar/actions") {
+  if (!ACCIONES_REALES && specifier === "@/app/(dashboard)/dashboard/reservar/actions") {
     return { url: STUB_RESERVAR_ACTIONS, shortCircuit: true };
   }
   // Vista previa de la conversión del carrito (pruebas/convertirCarritoVinculos.react.ts):
@@ -148,14 +165,17 @@ export async function resolve(specifier, context, nextResolve) {
   if (specifier === "@/lib/reservar/buscarPasajero") {
     return { url: STUB_BUSCAR_PASAJERO, shortCircuit: true };
   }
+  if (specifier === "./solicitudHotelActions" && context.parentURL?.endsWith("SolicitudHotelCard.tsx")) {
+    return { url: STUB_SOLICITUD_HOTEL_ACTIONS, shortCircuit: true };
+  }
   if (specifier === "./busquedaUnidadActions" && context.parentURL?.endsWith("BuscadorBooking.tsx")) {
     return { url: STUB_BUSQUEDA_UNIDAD_ACTIONS, shortCircuit: true };
   }
-  if (specifier === "./actions" && context.parentURL?.endsWith("/tarifario/checkout/page.tsx")) {
+  if (!ACCIONES_REALES && specifier === "./actions" && (context.parentURL?.endsWith("/tarifario/checkout/page.tsx") || context.parentURL?.endsWith("/tarifario/checkout/CoberturaServicios.tsx"))) {
     return { url: STUB_CHECKOUT_ACTIONS, shortCircuit: true };
   }
   // La comparativa se importa de forma dinámica con el alias (`await import("@/app/tarifario/checkout/actions")`): mismo stub.
-  if (specifier === "@/app/tarifario/checkout/actions" && context.parentURL?.endsWith("/tarifario/checkout/page.tsx")) {
+  if (!ACCIONES_REALES && specifier === "@/app/tarifario/checkout/actions" && context.parentURL?.endsWith("/tarifario/checkout/page.tsx")) {
     return { url: STUB_CHECKOUT_ACTIONS, shortCircuit: true };
   }
   if (specifier === "./actions" && context.parentURL?.endsWith("PasajerosContratoClient.tsx")) {
@@ -173,17 +193,45 @@ export async function resolve(specifier, context, nextResolve) {
   if (specifier === "./actions" && context.parentURL?.endsWith("/producto/destinos/DestinosLista.tsx")) {
     return { url: STUB_DESTINOS_ACTIONS, shortCircuit: true };
   }
+  if (specifier === "./cotizarTarjetaActions" && (context.parentURL?.endsWith("/TarjetaHotelFechas.tsx") || context.parentURL?.endsWith("/cotizacionSalidaModal.ts"))) {
+    return { url: STUB_COTIZAR_TARJETA, shortCircuit: true };
+  }
+  if (specifier === "../actions" && (context.parentURL?.endsWith("/PromocionReglas.tsx") || context.parentURL?.endsWith("/HotelPromociones.tsx"))) {
+    return { url: STUB_PROMOCION_REGLAS_ACTIONS, shortCircuit: true };
+  }
+  if (specifier === "./grupos-actions" && context.parentURL?.endsWith("GruposDiasPanel.tsx")) {
+    return { url: STUB_GRUPOS_DIAS_ACTIONS, shortCircuit: true };
+  }
+  if (specifier === "./reglas-descuento-actions" && context.parentURL?.endsWith("HotelPromociones.tsx")) {
+    return { url: STUB_REGLAS_DESCUENTO_ACTIONS, shortCircuit: true };
+  }
   if (specifier === "./actions" && context.parentURL?.endsWith("EliminarDestinoBtn.tsx")) {
     return { url: STUB_ELIMINAR_DESTINO_ACTIONS, shortCircuit: true };
   }
   if (specifier === "./actions" && (context.parentURL?.endsWith("/servicios/ServiciosClient.tsx") || context.parentURL?.endsWith("/servicios/ServicioFotoCell.tsx") || context.parentURL?.endsWith("/servicios/Alcance262.tsx"))) {
     return { url: STUB_SERVICIOS_ACTIONS, shortCircuit: true };
   }
+  // #86: la campana de avisos (PortalShell / layout del dashboard) importa una Server Action que arrastra next/headers; en estas pruebas solo se renderiza.
+  if (specifier === "@/lib/avisos/actions" && context.parentURL?.endsWith("/components/avisos/CampanaAvisos.tsx")) {
+    return { url: pathToFileURL(join(AQUI, "stubs", "avisosActionsStub.mjs")).href, shortCircuit: true };
+  }
+  // #86: las pantallas de soportes de pago importan sus Server Actions (next/cache + Supabase); renderizadas en pruebas no se invocan.
+  if ((specifier === "@/app/portal/b2b/cartera/soportes-actions" && context.parentURL?.endsWith("/components/portal/SoportesPago.tsx")) ||
+      (specifier === "./soportes-actions" && context.parentURL?.endsWith("/SoportesPagoInterno.tsx"))) {
+    return { url: pathToFileURL(join(AQUI, "stubs", "soportesActionsStub.mjs")).href, shortCircuit: true };
+  }
+  // O-3 (325): el panel de preparación de contrato del portal importa sus Server Actions; renderizado en pruebas no se invocan.
+  if (specifier === "@/app/portal/b2b/cotizaciones/preparacion-actions" && context.parentURL?.endsWith("/components/portal/PanelPreparacionContrato.tsx")) {
+    return { url: pathToFileURL(join(AQUI, "stubs", "preparacionActionsStub.mjs")).href, shortCircuit: true };
+  }
   if (specifier === "@/lib/supabase/client" && context.parentURL?.endsWith("/servicios/ServicioFotoCell.tsx")) {
     return { url: STUB_SUPABASE_CLIENT, shortCircuit: true };
   }
   if (specifier === "./actions" && context.parentURL?.endsWith("ProveedoresClient.tsx")) {
     return { url: STUB_PROVEEDORES_ACTIONS, shortCircuit: true };
+  }
+  if (specifier === "./resumenB2BActions" && context.parentURL?.endsWith("ResumenB2BModal.tsx")) {
+    return { url: STUB_RESUMEN_B2B_ACTIONS, shortCircuit: true };
   }
   if (specifier === "./actions" && context.parentURL?.endsWith("DifusionClient.tsx")) {
     return { url: STUB_DIFUSION_ACTIONS, shortCircuit: true };
@@ -200,8 +248,8 @@ export async function resolve(specifier, context, nextResolve) {
   // Documentos por URL (migración 193, pruebas/documentosLegacyNombre.react.ts):
   // los cargadores REALES de estado de cuenta/plan/recibo y cuenta de cobro,
   // contra una base simulada en memoria.
-  // 65: con PG65_POSTGREST (recorrido de integración, supabase/scripts/test_65_portal_b2b.sh) NO se sustituye el cliente: la prueba aporta clientes REALES contra PostgREST.
-  if (!process.env.PG65_POSTGREST && (specifier === "@/lib/supabase/server" || specifier === "@/lib/supabase/admin") &&
+  // 65 y 86: con PG65_POSTGREST / PG281A_POSTGREST (recorridos de integración, supabase/scripts/test_65_portal_b2b.sh y test_281_acciones.sh) NO se sustituye el cliente: la prueba aporta clientes REALES contra PostgREST.
+  if (!ACCIONES_REALES && !process.env.PG65_POSTGREST && !process.env.PG281A_POSTGREST && (specifier === "@/lib/supabase/server" || specifier === "@/lib/supabase/admin") &&
       (context.parentURL?.endsWith("/lib/cuenta/estado.ts") ||
        context.parentURL?.endsWith("/lib/finanzas/comisionResolver.ts") ||
        // Listado del portal B2B y su columna de comisión (#38, pruebas/comisionPortalB2B.react.ts).
@@ -223,12 +271,23 @@ export async function resolve(specifier, context, nextResolve) {
        context.parentURL?.endsWith("/dashboard/usuarios/actions.ts") ||
        // #107: acciones por lote del armado (setServicios, desvincularSalidasEmpaquetados63).
        context.parentURL?.endsWith("/dashboard/paquetes/actions.ts") ||
-       context.parentURL?.endsWith("/portal/b2b/agentes/actions.ts"))) {
+       context.parentURL?.endsWith("/portal/b2b/agentes/actions.ts") ||
+       // #78: «Solicitar contrato» (botón del portal) importa su acción, que revalida la pestaña.
+       context.parentURL?.endsWith("/portal/b2b/cotizaciones/actions.ts") ||
+       // #32: el editor de logo del catálogo interno (aliados) importa su acción de servidor.
+       context.parentURL?.endsWith("/dashboard/aliados/logo-actions.ts"))) {
     return { url: specifier === "next/cache" ? STUB_NEXT_CACHE : STUB_SUPABASE_SERVER, shortCircuit: true };
   }
   if ((specifier === "../empaquetados-actions" || specifier === "../../empaquetados-actions") &&
       (context.parentURL?.endsWith("/NuevoEmpaquetadoForm.tsx") || context.parentURL?.endsWith("/EditarEmpaquetadoForm.tsx"))) {
     return { url: STUB_EMPAQUETADOS_ACTIONS, shortCircuit: true };
+  }
+  if (specifier === "./actions" &&
+      (context.parentURL?.endsWith("/dashboard/usuarios/UsuariosClient.tsx") || context.parentURL?.endsWith("/dashboard/usuarios/AliadoB2BForm.tsx") || context.parentURL?.endsWith("/dashboard/usuarios/EditarUsuarioDialog.tsx"))) {
+    return { url: pathToFileURL(join(AQUI, "stubs", "usuariosActionsStub.mjs")).href, shortCircuit: true };
+  }
+  if (specifier === "./vigencia-actions" && context.parentURL?.endsWith("/AvisoContratoCambio.tsx")) {
+    return { url: pathToFileURL(join(AQUI, "stubs", "vigenciaActionsStub.mjs")).href, shortCircuit: true };
   }
   if (specifier === "./actions" && context.parentURL?.endsWith("PagosList.tsx")) {
     return { url: STUB_PAGOS_ACTIONS, shortCircuit: true };
@@ -251,7 +310,8 @@ export async function resolve(specifier, context, nextResolve) {
       context.parentURL?.endsWith("/NuevoBloqueoForm.tsx") ||
       context.parentURL?.endsWith("/NuevoEmpaquetadoForm.tsx") ||
       context.parentURL?.endsWith("/EditarEmpaquetadoForm.tsx") ||
-      context.parentURL?.endsWith("PasajeroAcciones.tsx") || context.parentURL?.endsWith("/servicios/ServiciosClient.tsx"))
+      context.parentURL?.endsWith("PasajeroAcciones.tsx") || context.parentURL?.endsWith("/servicios/ServiciosClient.tsx") ||
+      context.parentURL?.endsWith("/TarjetaHotelFechas.tsx"))
   ) {
     return { url: STUB_DATE_INPUT, shortCircuit: true };
   }
@@ -260,16 +320,30 @@ export async function resolve(specifier, context, nextResolve) {
     (context.parentURL?.endsWith("DifusionClient.tsx") || context.parentURL?.endsWith("/servicios/ServiciosClient.tsx") || context.parentURL?.endsWith("/servicios/ServicioFotoCell.tsx") || context.parentURL?.endsWith("/servicios/Alcance262.tsx") || context.parentURL?.endsWith("EditarBloqueoForm.tsx") || context.parentURL?.endsWith("/NuevoBloqueoForm.tsx") ||
       context.parentURL?.endsWith("/NuevoEmpaquetadoForm.tsx") || context.parentURL?.endsWith("/EditarEmpaquetadoForm.tsx") ||
       context.parentURL?.endsWith("/login/LoginClient.tsx") ||
+      // Edición de Mi perfil (#25, pruebas/portalPerfilEditor25.react.ts).
+      context.parentURL?.endsWith("/perfil/PerfilEditor.tsx") ||
+      // Firma del aliado y aceptación de la cuenta de cobro (#98, pruebas/cuentaCobro98.react.ts).
+      context.parentURL?.endsWith("/components/portal/AceptarCuenta.tsx") || context.parentURL?.endsWith("/components/portal/FirmaAliado.tsx") ||
+      // Logo del aliado (#32): lo monta el catálogo interno de Aliados (pruebas/cotizacionAsistidaB2B102.documentos.react.ts) y el perfil del portal.
+      context.parentURL?.endsWith("/components/portal/LogoAliado.tsx") ||
+      // Aviso de contrato eliminado/reemplazado (#75, pruebas/avisoContratoCambio75.react.ts).
+      context.parentURL?.endsWith("/AvisoContratoCambio.tsx") ||
       // Botón de salir que importa el portal B2B (pruebas/comisionPortalB2B.react.ts).
       context.parentURL?.endsWith("/LogoutButton.tsx") ||
       // Vista previa de la conversión del carrito (pruebas/convertirCarritoVinculos.react.ts).
       context.parentURL?.endsWith("/ConvertirCarritoBtn.tsx") ||
       // Panel del carrito (pruebas/carritoMonedaCheckout.react.ts).
       context.parentURL?.endsWith("/tarifario/CartDrawer.tsx") ||
+      // Pestaña «Dinámicos» del tarifario público (#82): redirige con router.push tras cotizar.
+      context.parentURL?.endsWith("/tarifario/PorDinamicos.tsx") ||
       // Checkout público (pruebas/recorridoComparativa64.react.ts): al abrir la comparativa corrige la URL con router.replace.
       context.parentURL?.endsWith("/tarifario/checkout/page.tsx") ||
       // Facturación (#49, pruebas/tablasMoviles49.react.ts).
-      context.parentURL?.endsWith("FacturacionClient.tsx"))
+      context.parentURL?.endsWith("FacturacionClient.tsx") ||
+      // Promociones del hotel (#90, pruebas/reglasDescuentoCarga90.react.ts).
+      context.parentURL?.endsWith("/HotelPromociones.tsx") ||
+      // Montaje del paquete dinámico (#82, pruebas/selectoresDin82.react.ts).
+      context.parentURL?.endsWith("/paquetes/total/PaqueteTotalForm.tsx"))
   ) {
     return { url: STUB_NEXT_NAVIGATION, shortCircuit: true };
   }
@@ -298,9 +372,16 @@ export async function resolve(specifier, context, nextResolve) {
        context.parentURL?.endsWith("/dashboard/vuelos/actions.ts"))) {
     return { url: STUB_NEXT_CACHE, shortCircuit: true };
   }
+  if (specifier === "./actions" && context.parentURL?.endsWith("/paquetes/total/PaqueteTotalForm.tsx")) {
+    return { url: STUB_PAQUETE_TOTAL_ACTIONS, shortCircuit: true };
+  }
   if (specifier === "../paquetes/actions" && context.parentURL?.endsWith("/dashboard/vuelos/actions.ts")) {
     return { url: STUB_PAQUETES_ACTIONS, shortCircuit: true };
   }
+  // #53 (307): «pago completo» para el acceso de aliados a vouchers (server-only + cliente admin) → stub que falla cerrado.
+  // SOLO en las pruebas React aisladas: con PG_ACCIONES_REALES=1 (acciones reales → PostgREST → Postgres) rige el módulo REAL, para que la prueba ejerza la compuerta de pago de verdad
+  // (el stub negaba siempre y ocultaba el acceso pagado; hallazgo F1 de la auditoría integrada). Mismo patrón que el resto de stubs de acciones de este archivo.
+  if (!ACCIONES_REALES && specifier === "@/lib/voucher/pagoCompleto") return { url: STUB_PAGO_COMPLETO, shortCircuit: true };
   if (specifier === "@/lib/contabilidad/asientos" &&
       (context.parentURL?.endsWith("dashboard/pagos/actions.ts") || context.parentURL?.endsWith("/gestion-actions.ts"))) {
     return { url: STUB_ASIENTOS, shortCircuit: true };

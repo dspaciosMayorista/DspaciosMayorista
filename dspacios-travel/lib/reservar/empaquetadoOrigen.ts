@@ -58,6 +58,19 @@ import {
 
 export type ProveedorVuelo = { nombre: string | null; aplica_retencion: boolean | null; pct_retencion: number | null } | null;
 
+// BNC (#120, modo "tiquete"): valor crudo de una columna numérica — `null` si vino NULL, una cadena vacía o
+// solo espacios (`Number("")`/`Number("   ")` da 0, que confundiría un dato ausente con un cero real), un valor
+// no numérico, o un número NEGATIVO (una tarifa aérea nunca es negativa; tratarla como "ausente" aquí, no como
+// $0, evita que una venta B2B la cobre o descuente mal en silencio). Un `0` real — número o cadena "0" — se
+// conserva como `0`, explícito y válido.
+function crudoNumerico(v: unknown): number | null {
+  if (v == null) return null;
+  if (typeof v === "string" && v.trim() === "") return null;
+  const n = Number(v);
+  if (!Number.isFinite(n) || n < 0) return null;
+  return n;
+}
+
 export type DatosVueloOrigen = {
   aerolinea: string | null;
   record: string | null;
@@ -77,6 +90,12 @@ export type DatosVueloOrigen = {
   // Reventa (informativa en este flujo) — bloqueo/salida no tienen un
   // campo "neto" separado, así que aquí queda igual a costo_neto.
   tarifa_para_empaquetar: number;
+  // BNC (#120, modo "tiquete"): valor CRUDO de la columna, antes de la coerción `Number(...) || 0` de arriba —
+  // `null` cuando la columna vino NULL o no numérica (ausente/inválida), nunca cuando vino $0 explícito (ese
+  // sigue siendo `0`, distinto de `null`). `tarifa_para_empaquetar` colapsa ambos casos a `0` a propósito para
+  // todo lo demás (costeo/CxP, donde $0 y "sin dato" se tratan igual); la BNC de una venta B2B en modo tiquete
+  // sí necesita distinguirlos — ver `lib/reservar/computo.ts`.
+  tarifa_para_empaquetar_cruda: number | null;
   fee_infante: number;
   /**
    * 230: moneda de ORIGEN de costo_neto / tarifa_para_empaquetar / fee_infante cuando la fuente la tiene (Empaquetado, salida).
@@ -115,6 +134,7 @@ export async function datosVueloBloqueo(sb: ClienteSb, bloqueoId: number): Promi
       // empaquetar" — el mismo valor de siempre sirve para ambos.
       costo_neto: Number(b.tarifa_para_empaquetar) || 0,
       tarifa_para_empaquetar: Number(b.tarifa_para_empaquetar) || 0,
+      tarifa_para_empaquetar_cruda: crudoNumerico(b.tarifa_para_empaquetar),
       // Fee de infante del bloqueo (migración 226, 0 a 1,99 años): el infante no
       // ocupa silla y paga solo esto (precio = costo). `not null default 0`.
       fee_infante: Number(b.fee_infante) || 0,
@@ -153,6 +173,7 @@ export async function datosVueloEmpaquetado(sb: ClienteSb, empaquetadoId: number
       // El PROVEEDOR (neto) es lo que se le paga — nunca la reventa.
       costo_neto: Number(e.tarifa_proveedor) || 0,
       tarifa_para_empaquetar: Number(e.tarifa_para_empaquetar) || 0,
+      tarifa_para_empaquetar_cruda: crudoNumerico(e.tarifa_para_empaquetar),
       fee_infante: Number(e.fee_infante) || 0,
       moneda: e.moneda === "USD" ? "USD" : "COP",
       proveedor: e.proveedores as unknown as ProveedorVuelo,
@@ -194,6 +215,7 @@ async function datosVueloSalidaVinculada(
       hora_salida_reg: e.hora_salida_reg, hora_llegada_reg: e.hora_llegada_reg,
       costo_neto: Number(e.tarifa_proveedor) || 0,
       tarifa_para_empaquetar: Number(e.tarifa_para_empaquetar) || 0,
+      tarifa_para_empaquetar_cruda: crudoNumerico(e.tarifa_para_empaquetar),
       fee_infante: Number(e.fee_infante) || 0,
       moneda: e.moneda === "USD" ? "USD" : "COP",
       proveedor: e.proveedores as unknown as ProveedorVuelo,
@@ -226,6 +248,7 @@ export async function datosVueloSalida(sb: ClienteSb, salidaId: number): Promise
       // salidas_dinamicas tampoco tiene un campo "neto" separado.
       costo_neto: Number(s.valor_tiquete) || 0,
       tarifa_para_empaquetar: Number(s.valor_tiquete) || 0,
+      tarifa_para_empaquetar_cruda: crudoNumerico(s.valor_tiquete),
       fee_infante: Number(s.fee_infante) || 0,
       moneda: s.moneda === "USD" ? "USD" : "COP",
       proveedor: null,

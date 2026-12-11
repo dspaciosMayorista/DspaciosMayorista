@@ -31,15 +31,15 @@ function cliente(tablas: Tablas) {
     const filtros: ((r: Fila) => boolean)[] = [];
     let uno = false;
     const b: Record<string, unknown> = {};
-    b.select = () => b; b.order = () => b; b.range = () => b; b.limit = () => b; b.not = () => b;
+    b.select = () => b; b.gte = () => b; b.order = () => b; b.range = () => b; b.limit = () => b; b.not = () => b;
     b.eq = (c: string, v: unknown) => { filtros.push((r) => r[c] === v); return b; };
     b.in = (c: string, v: unknown[]) => { filtros.push((r) => v.includes(r[c])); return b; };
     b.is = (c: string, v: unknown) => { filtros.push((r) => (r[c] ?? null) === v); return b; };
     b.single = () => { uno = true; return b; };
     b.maybeSingle = () => { uno = true; return b; };
     b.then = (res: (v: unknown) => unknown, rej?: (e: unknown) => unknown) => {
-      if (tablas[tabla] === undefined) throw new Error(`fixture incompleto: falta la tabla "${tabla}"`);
-      const filas = tablas[tabla].filter((r) => filtros.every((f) => f(r)));
+      if (tablas[tabla] === undefined && tabla !== "hotel_blackouts") throw new Error(`fixture incompleto: falta la tabla "${tabla}"`);
+      const filas = (tablas[tabla] ?? []).filter((r) => filtros.every((f) => f(r)));
       return Promise.resolve({ data: uno ? (filas[0] ?? null) : filas, error: null }).then(res, rej);
     };
     return b;
@@ -329,7 +329,7 @@ function tablasGenerar(o: {
     servicios_adicionales: (o.servicios ?? []).map((s) => ({ id: s.id, tipo_receptivo: null, combo_incluye_traslado: null, combo_traslado_alcance: null })),
     armado_hoteles: hoteles.map((h) => ({
       paquete_id: PAQUETE_ID, hotel_id: h, categorias: null, regimenes: null,
-      hoteles: { nombre: `Hotel ${h}`, moneda, modelo_tarifario: "persona", adults_only: h === HOTEL_C },
+      hoteles: { nombre: `Hotel ${h}`, moneda, modelo_tarifario: "persona", adults_only: h === HOTEL_C, edad_infante_max: 2, edad_nino_max: 10 },
     })),
     hotel_temporadas: hoteles.map((h) => ({
       hotel_id: h, nombre: "Base", fecha_inicio: "2000-01-01", fecha_fin: "2099-12-31", prioridad: 1,
@@ -465,9 +465,17 @@ const HOTEL = 217;
 const CATEGORIA = "Estándar";
 const REGIMEN = "PC";
 
-function tablasReserva(o: { menor2?: boolean; conServicios?: boolean; temporadas?: Fila[]; infante22?: number | null; sinVigencias?: boolean; franjaEn21?: boolean } = {}): Tablas {
+function tablasReserva(o: { menor2?: boolean; conServicios?: boolean; temporadas?: Fila[]; infante22?: number | null; sinVigencias?: boolean; franjaEn21?: boolean; infanteVencido?: boolean } = {}): Tablas {
   const con = o.menor2 !== false;
-  const comun = { paquete_id: PAQUETE_ID, hotel_id: HOTEL, categoria: CATEGORIA, regimen: REGIMEN, salida_id: null, empaquetado_id: null, bloqueo_id: null, hotel_nombre: "Hotel 226", destino_nombre: "CARTAGENA", fecha_ida: EN_30, fecha_regreso: EN_31, moneda: "COP", modulo: "porcion_terrestre" };
+  // #1 (identidad de vigencia): `procedencia_temporadas` apunta al id (1) de la `hotel_temporadas` real de
+  // abajo — `computarReserva` ya no acepta una fila cuya identidad no se pueda verificar.
+  const procedenciaBase = [{ temporada: "Base", temporada_id: 1, es_promocion: false, precio_final_autoritativo: false }];
+  // #1-bis: el precio de INFANTE (sin silla) también se verifica por SU PROPIA
+  // procedencia — `o.infanteVencido` la hace apuntar a una fuente distinta
+  // (id 2) con vigencia de compra ya vencida, mientras doble/niño siguen en
+  // la base (id 1), vigente.
+  const procedenciaInfanteVencida = [{ temporada: "Infante vieja", temporada_id: 2, es_promocion: false, precio_final_autoritativo: false }];
+  const comun = { paquete_id: PAQUETE_ID, hotel_id: HOTEL, categoria: CATEGORIA, regimen: REGIMEN, salida_id: null, empaquetado_id: null, bloqueo_id: null, hotel_nombre: "Hotel 226", destino_nombre: "CARTAGENA", fecha_ida: EN_30, fecha_regreso: EN_31, moneda: "COP", modulo: "porcion_terrestre", procedencia_temporadas: procedenciaBase };
   return {
     hoteles: [{
       id: HOTEL, modelo_tarifario: "persona", nombre: "Hotel 226", moneda: "COP",
@@ -478,7 +486,11 @@ function tablasReserva(o: { menor2?: boolean; conServicios?: boolean; temporadas
     tarifario_resultado_publicable: [
       { ...comun, acomodacion: "doble", precio_pvp: 1730000, precio_pvp_menor2: null },
       { ...comun, acomodacion: "nino", precio_pvp: 1418000, precio_pvp_menor2: con ? 318000 : null },
-      { ...comun, acomodacion: "infante", precio_pvp: 1305000, precio_pvp_menor2: con ? 205000 : null },
+      {
+        ...comun, acomodacion: "infante",
+        precio_pvp: o.infanteVencido ? 130500 : 1305000, precio_pvp_menor2: con ? 205000 : null,
+        ...(o.infanteVencido ? { procedencia_temporadas: procedenciaInfanteVencida } : {}),
+      },
       ...(o.conServicios ? [
         { paquete_id: PAQUETE_ID, modulo: "servicios", servicio_id: 21, servicio_nombre: "Tour persona", tipo_tarifa: "persona", pax_desde: null, pax_hasta: null, precio_pvp: 100000, precio_pvp_menor2: 25000, recargo_individual: 0 },
         { paquete_id: PAQUETE_ID, modulo: "servicios", servicio_id: 22, servicio_nombre: "Tour persona sin infante", tipo_tarifa: "persona", pax_desde: null, pax_hasta: null, precio_pvp: 100000, precio_pvp_menor2: o.infante22 ?? null, recargo_individual: 0 },
@@ -487,10 +499,16 @@ function tablasReserva(o: { menor2?: boolean; conServicios?: boolean; temporadas
       ] : []),
     ],
     hotel_acomodaciones: [{ hotel_id: HOTEL, acomodacion: "doble", pax_tarifa: 2, pax_max: 4, adt_min: 1, adt_max: 2, chd_min: 0, chd_max: 2, inf_min: 0, inf_max: 2 }],
-    hotel_temporadas: [{
-      hotel_id: HOTEL, nombre: "Base", fecha_inicio: "2000-01-01", fecha_fin: "2099-12-31", prioridad: 1,
-      compra_inicio: null, compra_fin: null, tipo: "tarifa", descuento_valor: null, rangos: null, blackouts: null, min_noches: null, regimen_restringido: null,
-    }],
+    hotel_temporadas: [
+      {
+        id: 1, hotel_id: HOTEL, nombre: "Base", fecha_inicio: "2000-01-01", fecha_fin: "2099-12-31", prioridad: 1,
+        compra_inicio: null, compra_fin: null, tipo: "tarifa", descuento_valor: null, rangos: null, blackouts: null, min_noches: null, regimen_restringido: null,
+      },
+      ...(o.infanteVencido ? [{
+        id: 2, hotel_id: HOTEL, nombre: "Infante vieja", fecha_inicio: "2000-01-01", fecha_fin: "2099-12-31", prioridad: 1,
+        compra_inicio: null, compra_fin: "2020-01-01", tipo: "tarifa", descuento_valor: null, rangos: null, blackouts: null, min_noches: null, regimen_restringido: null,
+      }] : []),
+    ],
     tarifa_hotel: [{
       hotel_id: HOTEL, tipo_habitacion: CATEGORIA, alimentacion: REGIMEN, temporada: "Base",
       neto_sencilla: null, neto_doble: 400000, neto_triple: null, neto_multiple: null, neto_nino: 150000, neto_nino2: null, neto_infante: 60000,
@@ -615,6 +633,30 @@ describe("computarReserva() REAL — menores de 2 años", () => {
       assert.equal(r.data.totalPax, 5);
       assert.equal(r.data.serviciosItems.find((s) => s.servicioId === 31)!.precio, 750000);
       assert.equal(r.data.precioVenta, 4 * 1730000 + 205000 + 750000);
+    }
+  });
+});
+
+describe("computarReserva() REAL — #1 (identidad de vigencia): el infante SIN SILLA también verifica el precio publicado que se le cobra", () => {
+  test("infante con precio publicado de $130.500 y fuente VENCIDA: bloquea antes de guardar/numerar, aunque doble siga vigente (otra base)", async () => {
+    const r = await reservar(
+      tablasReserva({ infanteVencido: true }),
+      entrada({ habitaciones: { doble: 1 }, edadesMenores: [1], cantidadMenores: 1 })
+    );
+    assert.equal(r.ok, false, "la fuente del precio de infante venció — no puede reservarse sin regenerar, aunque doble (otra identidad) siga vigente");
+    if (!r.ok) assert.match(r.error, /no se pudo verificar la vigencia exacta de esta tarifa/i);
+  });
+
+  test("control: infante SIN silla y SIN BNC (porción terrestre, sin vuelo), fuente vigente: se reserva normal", async () => {
+    const r = await reservar(
+      tablasReserva({ infanteVencido: false }),
+      entrada({ habitaciones: { doble: 1 }, edadesMenores: [1], cantidadMenores: 1 })
+    );
+    assert.ok(r.ok, r.ok ? "" : r.error);
+    if (r.ok) {
+      assert.equal(r.data.precioVenta, 3665000);
+      assert.equal(r.data.paxConSilla, 2, "el infante no ocupa silla");
+      assert.equal(r.data.numMenoresDeDos, 1);
     }
   });
 });

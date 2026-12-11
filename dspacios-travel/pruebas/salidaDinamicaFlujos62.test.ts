@@ -95,6 +95,11 @@ const HOTEL_ID = 217;
 const SALIDA_ID = 900;
 const CATEGORIA = "Estándar";
 const REGIMEN = "PAE";
+// #1 (identidad de vigencia): `filtrarTarifarioVencidas` ya no re-liquida —
+// verifica por `hotel_temporadas.id` contra la `procedencia_temporadas` de
+// la fila. Default de `filaDin`/`filaResumenDin`/`filaDetalleDin` (ver abajo).
+const TEMPORADA_HOTEL_SIEMPRE_VIGENTE_ID = 2001;
+const PROCEDENCIA_HOTEL_SIEMPRE_VIGENTE = [{ temporada: "SIEMPRE", temporada_id: TEMPORADA_HOTEL_SIEMPRE_VIGENTE_ID, es_promocion: false, precio_final_autoritativo: false }];
 
 type SalidaFila = {
   id?: number; activo?: boolean | null; compra_inicio?: string | null; compra_fin?: string | null;
@@ -116,18 +121,24 @@ function tablasPrecio(extra: TablasFalsas = {}): TablasFalsas {
       adults_only: false, pet_friendly: false,
     }],
     armado_paquetes: [{ id: PAQUETE_ID, pct_mk: 0, impuesto_fijo: 0, destino_id: 1, tipo: "dinamico" }],
+    // #1 (identidad de vigencia): `procedencia_temporadas` apunta al id (1) de
+    // la `hotel_temporadas` real de abajo — `computarReserva` ya no acepta
+    // una fila cuya identidad no se pueda verificar, ni la "rescata" aunque
+    // `tarifa_hotel` (abajo) siga liquidando un valor.
     tarifario_resultado_publicable: [
       {
         paquete_id: PAQUETE_ID, hotel_id: HOTEL_ID, categoria: CATEGORIA, regimen: REGIMEN,
         salida_id: SALIDA_ID, empaquetado_id: null, bloqueo_id: null, acomodacion: "doble",
         precio_pvp: 600000, hotel_nombre: "Hotel Dinámico", destino_nombre: "CARTAGENA",
         fecha_ida: EN_30, fecha_regreso: EN_33, moneda: "COP",
+        procedencia_temporadas: [{ temporada: "Base", temporada_id: 1, es_promocion: false, precio_final_autoritativo: false }],
       },
       {
         paquete_id: PAQUETE_ID, hotel_id: HOTEL_ID, categoria: CATEGORIA, regimen: REGIMEN,
         salida_id: null, empaquetado_id: 5, bloqueo_id: null, acomodacion: "doble",
         precio_pvp: 650000, hotel_nombre: "Hotel Dinámico", destino_nombre: "CARTAGENA",
         fecha_ida: EN_30, fecha_regreso: EN_33, moneda: "COP",
+        procedencia_temporadas: [{ temporada: "Base", temporada_id: 1, es_promocion: false, precio_final_autoritativo: false }],
       },
     ],
     hotel_acomodaciones: [{
@@ -151,7 +162,7 @@ function tablasPrecio(extra: TablasFalsas = {}): TablasFalsas {
       notas: null, edad_infante_min: null, edad_infante_max: null, edad_nino_min: null, edad_nino_max: null,
       precio_final_autoritativo: false,
     }],
-    hotel_blackouts: [],
+    hotel_blackouts: [], hotel_reglas_descuento: [],
     armado_servicios: [], servicios_adicionales: [],
     ...extra,
   };
@@ -265,6 +276,10 @@ describe("computarReserva() — cambio de día en Bogotá (UTC-5)", () => {
       salida_id: SALIDA_ID, empaquetado_id: null, bloqueo_id: null, acomodacion: "doble",
       precio_pvp: 600000, hotel_nombre: "Hotel Dinámico", destino_nombre: "CARTAGENA",
       fecha_ida: "2026-12-01", fecha_regreso: "2026-12-04", moneda: "COP",
+      // id 1 = la `hotel_temporadas` "Base" por defecto de `tablasPrecio` (sin
+      // ventana de compra propia) — este describe prueba el vencimiento de la
+      // SALIDA, no el de la tarifa del hotel.
+      procedencia_temporadas: [{ temporada: "Base", temporada_id: 1, es_promocion: false, precio_final_autoritativo: false }],
     }],
   };
   async function reservarFijo(salidas: FilaFalsa[]) {
@@ -315,14 +330,20 @@ function clienteTarifario(tablas: Record<string, Fila>, dataset: unknown[], vist
   function builder(tabla: string) {
     let rango: [number, number] | null = null;
     const b = {
-      select() { return this; }, eq() { return this; }, in() { return this; }, not() { return this; }, order() { return this; },
+      select() { return this; }, eq() { return this; }, in() { return this; }, not() { return this; }, gte() { return this; }, order() { return this; },
       range(from: number, to: number) { rango = [from, to]; return this; },
       then(resolve: (v: { data: unknown; error: unknown }) => void) {
         if (tabla === vista) {
           const [from, to] = rango ?? [0, 999];
           resolve({ data: dataset.slice(from, to + 1), error: null });
         } else {
-          const cfg = tablas[tabla] ?? { data: [], error: null };
+          // #1 (identidad de vigencia): sin override explícito, `tarifario_resultado`
+          // (la lectura de `generacion` por id) se deriva de los combos publicados —
+          // así cada combo tiene su fila base con `generacion=null` (publicación
+          // monolítica real), nunca un "id fantasma" que estas pruebas no declaran.
+          const cfg = tablas[tabla] ?? (tabla === "tarifario_resultado"
+            ? { data: ((tablas["tarifario_resultado_publicable"]?.data ?? []) as Record<string, unknown>[]).map((r) => ({ id: r.id, generacion: null })), error: null }
+            : { data: [], error: null });
           const [from, to] = rango ?? [0, Number.MAX_SAFE_INTEGER];
           resolve({ data: Array.isArray(cfg.data) ? cfg.data.slice(from, to + 1) : cfg.data, error: cfg.error });
         }
@@ -333,10 +354,19 @@ function clienteTarifario(tablas: Record<string, Fila>, dataset: unknown[], vist
   return { from: builder } as unknown as SupabaseClient<Database>;
 }
 
+// #1 (vigencia exacta): 'dinamico' también exige vigencia de la tarifa NETA
+// del HOTEL (ver lib/tarifario/vigencia.ts, `esFilaHotelVerificable`) —
+// concerns aparte de lo que prueba este archivo (vigencia de la SALIDA, #62).
+// Esta temporada+tarifa SIEMPRE vigente (hotel/categoría/régimen/acomodación
+// de `filaDin`/`filaResumenDin`) evita que las pruebas de #62 se enreden con
+// el gate de #1 — cada test sigue aislando únicamente lo que declara probar.
+const TEMPORADA_HOTEL_SIEMPRE_VIGENTE = { id: TEMPORADA_HOTEL_SIEMPRE_VIGENTE_ID, hotel_id: HOTEL_ID, nombre: "SIEMPRE", fecha_inicio: "2020-01-01", fecha_fin: "2099-12-31", prioridad: 1, compra_inicio: "2020-01-01", compra_fin: "2099-12-31", tipo: "tarifa", descuento_valor: null, rangos: null, blackouts: null, min_noches: null, regimen_restringido: null };
+const TARIFA_HOTEL_SIEMPRE_VIGENTE = { hotel_id: HOTEL_ID, tipo_habitacion: CATEGORIA, alimentacion: REGIMEN, temporada: "SIEMPRE", neto_sencilla: 500000, neto_doble: 450000, neto_triple: 400000, neto_multiple: 380000, neto_nino: null, neto_nino2: null, neto_infante: null };
+
 function tablasCarga(overrides: Record<string, Fila> = {}): Record<string, Fila> {
   return {
     cupos_por_bloqueo: { data: [], error: null }, bloqueos_vuelo: { data: [], error: null },
-    hotel_temporadas: { data: [], error: null }, tarifa_hotel: { data: [], error: null },
+    hotel_temporadas: { data: [TEMPORADA_HOTEL_SIEMPRE_VIGENTE], error: null }, tarifa_hotel: { data: [TARIFA_HOTEL_SIEMPRE_VIGENTE], error: null },
     empaquetados: { data: [], error: null }, armado_paquetes: { data: [], error: null },
     hotel_fotos: { data: [], error: null }, hoteles: { data: [], error: null },
     hotel_acomodaciones: { data: [], error: null }, servicios_adicionales: { data: [], error: null },
@@ -350,7 +380,9 @@ function filaDin(overrides: Partial<FilaTarifario> & { salida_id?: number | null
     modulo: "dinamico", bloqueo_label: "CTG-BOG", bloqueo_id: null, paquete_id: PAQUETE_ID, hotel_id: HOTEL_ID,
     fecha_ida: EN_30, fecha_regreso: EN_33, noches: 3, destino_nombre: "Cartagena", paquete_nombre: "Dinámico",
     hotel_nombre: "Hotel Dinámico", categoria: CATEGORIA, regimen: REGIMEN, acomodacion: "doble",
-    precio_pvp: 600000, moneda: "COP", salida_id: SALIDA_ID, ...overrides,
+    precio_pvp: 600000, moneda: "COP", salida_id: SALIDA_ID,
+    procedencia_temporadas: PROCEDENCIA_HOTEL_SIEMPRE_VIGENTE,
+    ...overrides,
   } as FilaTarifario;
 }
 async function cargar(filas: FilaTarifario[], salidas: Fila, adminPresente = true) {
@@ -471,7 +503,8 @@ describe("generarTarifario() — cableado verificado sobre el fuente (complement
   });
   test("un error de lectura de salidas aborta la generación como fallo técnico (antes se ignoraba)", () => {
     assert.match(cuerpo, /error: eSalidas/);
-    assert.match(cuerpo, /if \(eSalidas\) return await fallarTecnico\(eSalidas\.message\)/);
+    // #352: fallarTecnico() ahora recibe el error COMPLETO (no solo .message) para poder clasificarlo por SQLSTATE real.
+    assert.match(cuerpo, /if \(eSalidas\) return await fallarTecnico\(eSalidas\)/);
   });
   test("las filas dinámicas se generan SOLO a partir de las salidas ya filtradas", () => {
     const posSel = cuerpo.indexOf("seleccionarSalidasVigentes(");
@@ -497,8 +530,37 @@ function filaResumenDin(over: Record<string, unknown> = {}) {
     ...over,
   };
 }
-async function resumir(filas: unknown[], salidas: Fila, adminPresente = true) {
-  const sb = clienteTarifario(tablasCarga({ salidas_dinamicas: salidas }), filas, "tarifario_resumen");
+// #1 (identidad de vigencia): `depurarPreciosResumen` (Tier 1) NO lee
+// `procedencia_temporadas` de la fila de resumen misma (agrupada, sin una
+// sola acomodación) — hace una lectura APARTE de `tarifario_resultado_
+// publicable` por combo. Se deriva aquí, UNA fila de combo por cada
+// acomodación poblada en cada fila de resumen, con la identidad SIEMPRE
+// vigente — así cada test de esta sección sigue aislando únicamente lo que
+// declara probar (vigencia de la SALIDA, #62), igual que ya hace `filaDin`
+// para `cargarDatosTarifario()`.
+const CAMPO_POR_ACOM_TEST: Record<string, string> = {
+  precio_sencilla: "sencilla", precio_doble: "doble", precio_triple: "triple", precio_multiple: "multiple",
+  precio_nino: "nino", precio_nino2: "nino2", precio_infante: "infante",
+};
+let comboIdAutoFlujo62 = 800000;
+function combosDeResumen(filas: Record<string, unknown>[]): Record<string, unknown>[] {
+  const combos: Record<string, unknown>[] = [];
+  for (const f of filas) {
+    if (f.hotel_id == null) continue;
+    for (const [campo, acom] of Object.entries(CAMPO_POR_ACOM_TEST)) {
+      if (f[campo] == null) continue;
+      combos.push({
+        id: ++comboIdAutoFlujo62,
+        modulo: f.modulo, paquete_id: f.paquete_id, bloqueo_id: f.bloqueo_id, empaquetado_id: f.empaquetado_id, salida_id: f.salida_id,
+        hotel_id: f.hotel_id, categoria: f.categoria, regimen: f.regimen, fecha_ida: f.fecha_ida, fecha_regreso: f.fecha_regreso, noches: f.noches,
+        acomodacion: acom, procedencia_temporadas: PROCEDENCIA_HOTEL_SIEMPRE_VIGENTE,
+      });
+    }
+  }
+  return combos;
+}
+async function resumir(filas: Record<string, unknown>[], salidas: Fila, adminPresente = true) {
+  const sb = clienteTarifario(tablasCarga({ salidas_dinamicas: salidas, tarifario_resultado_publicable: { data: combosDeResumen(filas), error: null } }), filas, "tarifario_resumen");
   return cargarResumenTarifario(sb, "test", "flujo62", adminPresente ? sb : null);
 }
 const idsResumen = (r: Awaited<ReturnType<typeof resumir>>) => (r.ok ? r.datos.filasVisibles.map((f) => f.salida_id ?? f.modulo) : ["ERROR"]);
@@ -566,7 +628,8 @@ function filaDetalleDin(over: Record<string, unknown> = {}) {
     modulo: "dinamico", bloqueo_label: "BOG-CTG", bloqueo_id: null, empaquetado_id: null, salida_id: SALIDA_ID,
     paquete_id: PAQUETE_ID, hotel_id: HOTEL_ID, fecha_ida: EN_30, fecha_regreso: EN_33, noches: 3,
     destino_nombre: "Cartagena", paquete_nombre: "Dinámico", hotel_nombre: "Hotel Dinámico",
-    categoria: CATEGORIA, regimen: REGIMEN, acomodacion: "doble", precio_pvp: 600000, moneda: "COP", ...over,
+    categoria: CATEGORIA, regimen: REGIMEN, acomodacion: "doble", precio_pvp: 600000, moneda: "COP",
+    procedencia_temporadas: PROCEDENCIA_HOTEL_SIEMPRE_VIGENTE, ...over,
   };
 }
 async function detalleSalida(salidas: Fila, adminPresente = true, filas: unknown[] = [filaDetalleDin()]) {
@@ -654,7 +717,7 @@ function clienteGenerar(tablas: Record<string, unknown[]>, opciones: { errorEn?:
     const filtros: ((r: Record<string, unknown>) => boolean)[] = [];
     let uno = false;
     const b: Record<string, unknown> = {};
-    b.select = () => b; b.order = () => b; b.range = () => b; b.not = () => b;
+    b.select = () => b; b.gte = () => b; b.order = () => b; b.range = () => b; b.not = () => b;
     b.eq = (c: string, v: unknown) => { filtros.push((r) => r[c] === v); return b; };
     b.in = (c: string, v: unknown[]) => { filtros.push((r) => v.includes(r[c])); return b; };
     b.single = () => { uno = true; return b; };
@@ -684,7 +747,7 @@ function tablasGenerar(salidas: FilaFalsa[], paquete: Record<string, unknown> = 
     armado_vuelos: [], armado_empaquetados: [], armado_servicios: [],
     armado_hoteles: [{
       paquete_id: PAQUETE_ID, hotel_id: HOTEL_ID, categorias: null, regimenes: null,
-      hoteles: { nombre: "Hotel Dinámico", moneda: "COP", modelo_tarifario: "persona" },
+      hoteles: { nombre: "Hotel Dinámico", moneda: "COP", modelo_tarifario: "persona", edad_infante_max: 2, edad_nino_max: 10 },
     }],
     hotel_temporadas: [{
       hotel_id: HOTEL_ID, nombre: "Base", fecha_inicio: "2000-01-01", fecha_fin: "2099-12-31", prioridad: 1,

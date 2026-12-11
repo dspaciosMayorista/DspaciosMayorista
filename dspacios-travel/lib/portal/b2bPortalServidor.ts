@@ -16,10 +16,14 @@ import { createAdminClient } from "@/lib/supabase/admin";
 import { comisionDefault, categoriaAliado } from "@/lib/b2b";
 import { contratosDelPortalB2B, consultasPortalSupabase, COLUMNAS_DECISION } from "@/lib/auth/contratosPortalB2B";
 import { contratosPorParticipacion } from "@/lib/auth/participacionComisionB2B";
+import { origenDeCotizacion } from "@/lib/portal/origenCotizacion";
 import { leerTodoConConteo, PAGINA_FILAS, type PaginaConConteo } from "@/lib/auth/fichaComisionManual";
 import { comisionesDelPortal, type ComisionPortal } from "@/lib/finanzas/comisionPortal";
 import { cobroDeVenta } from "@/lib/finanzas/cobro";
-import { clasificarComparativas, type AbonoPortal, type MetaComparativa, type VentaPortal, type VoucherPortal } from "@/lib/portal/b2bPortal";
+import { contratosPagadosCompletos } from "@/lib/voucher/pagoCompleto";
+import { cargarValorContratos } from "@/lib/portal/valorContrato";
+import type { SolicitudContrato } from "@/lib/portal/solicitudContrato";
+import { clasificarComparativas, ordenarContratosDesc, type AbonoPortal, type MetaComparativa, type VentaPortal, type VoucherPortal } from "@/lib/portal/b2bPortal";
 
 type Admin = ReturnType<typeof createAdminClient>;
 type Fila = Record<string, unknown>;
@@ -89,7 +93,7 @@ export async function categoriaDelPortal(ctx: Ok) {
   return { cat: categoriaAliado(ctx.rol, efectivo, def), pct: efectivo };
 }
 
-const COLUMNAS_VENTA = `${COLUMNAS_DECISION}, cliente, destino, precio_venta, moneda, moneda_cobro, trm_cobro, total_cobro, estado, modo_compra, comision_b2b, comision_estado, tipo_asesor, share_token`;
+const COLUMNAS_VENTA = `${COLUMNAS_DECISION}, contrato_uid, cliente, destino, precio_venta, moneda, moneda_cobro, trm_cobro, total_cobro, estado, modo_compra, comision_b2b, comision_estado, tipo_asesor, share_token`;
 
 async function leerPorLotes<T extends Fila>(
   nums: string[],
@@ -118,6 +122,8 @@ export type ConjuntoPortal = {
   abonosCompletos: boolean;
   vouchers: VoucherPortal[];
   vouchersCompletos: boolean;
+  /** Contratos con voucher preparado que NO se enlazan porque no están 100 % pagados (o no se pudo verificar: falla cerrado). */
+  vouchersRetenidos: ReadonlySet<string>;
   /** Filas crudas (monedas de oferta para la comisión). */
   crudas: Map<string, Fila>;
 };
@@ -143,6 +149,7 @@ export async function cargarConjuntoPortal(ctx: Ok, opts: { abonos?: boolean; vo
   // Comisión: la misma lectura que la cuenta de cobro. A quien solo participa se
   // le acepta únicamente lo que sale de SUS filas de `aliados_b2b` — jamás los
   // importes de `ventas`, que son del contrato (y pueden ser de otro aliado).
+  ventas.splice(0, ventas.length, ...ordenarContratosDesc(ventas)); // #96: todas las pestañas heredan el orden
   const via = new Map<string, string>(propios.via);
   for (const c of part.filas) via.set(c.numero_contrato, "aliado_id");
   const comisionesTodas = await comisionesDelPortal(
@@ -168,6 +175,7 @@ export async function cargarConjuntoPortal(ctx: Ok, opts: { abonos?: boolean; vo
   }
   let vouchers: VoucherPortal[] = [];
   let vouchersCompletos = true;
+  let vouchersRetenidos: ReadonlySet<string> = new Set();
   if (opts.vouchers && nums.length) {
     const r = await leerPorLotes<Fila>(nums, (lote, d, h) =>
       admin.from("vouchers").select("id, numero_contrato, tipo, share_token", { count: "exact" })
@@ -175,11 +183,23 @@ export async function cargarConjuntoPortal(ctx: Ok, opts: { abonos?: boolean; vo
     // `contenido` no se descarga (pesa); el filtro de arriba ya garantiza que existe.
     vouchers = (r.filas as unknown as VoucherPortal[]).map((v) => ({ ...v, contenido: true }));
     vouchersCompletos = r.completa;
+    // #53 (307): el aliado solo recibe el enlace de un voucher cuando el contrato está 100 % pagado (criterio único de la base, moneda de cobro y tolerancia incluidas).
+    // Si no se puede verificar el pago NO se enlaza nada y se avisa que la lista puede estar incompleta (falla cerrado).
+    const conVoucher = [...new Set(vouchers.map((v) => v.numero_contrato))];
+    const pagados = await contratosPagadosCompletos(conVoucher);
+    if (pagados === null) {
+      vouchersRetenidos = new Set(conVoucher);
+      vouchers = [];
+      vouchersCompletos = false;
+    } else {
+      vouchersRetenidos = new Set(conVoucher.filter((n) => !pagados.has(n)));
+      vouchers = vouchers.filter((v) => pagados.has(v.numero_contrato));
+    }
   }
 
   return {
     ventas, participacionCompleta: part.completa, legacyNoVerificado: propios.legacyNoVerificado, historicoIncompleto: propios.incompleto,
-    comisiones, abonos, abonosCompletos, vouchers, vouchersCompletos, crudas,
+    comisiones, abonos, abonosCompletos, vouchers, vouchersCompletos, vouchersRetenidos, crudas,
   };
 }
 
@@ -196,6 +216,9 @@ export type CotizacionFila = {
 };
 
 const COLUMNAS_COT = "id, codigo, modo, cliente, destino, hotel, pax, precio_venta, moneda, fecha_salida, vigencia_hasta, estado, share_token, numero_contrato, created_at";
+// Procedencia que el servidor selló al crear la cotización (solo se lee para clasificar; no sale de este módulo).
+const COLUMNAS_PROCEDENCIA = "creado_por, plan_origen:payload->b2bAsistido->>origen, plan_rol:payload->b2bAsistido->asistido_por->>rol, plan_aliado:payload->b2bAsistido->>aliado_id";
+type FilaConProcedencia = CotizacionFila & { creado_por: string | null; plan_origen: string | null; plan_rol: string | null; plan_aliado: string | null };
 
 /** Lectura COMPLETA o nada: pagina avanzando por lo recibido y falla cerrado ante cualquier anomalía (ver `leerTodoConConteo`). */
 async function leerTodasCotizaciones(pagina: (desde: number, hasta: number) => PromiseLike<PaginaConConteo<CotizacionFila>>) {
@@ -204,8 +227,9 @@ async function leerTodasCotizaciones(pagina: (desde: number, hasta: number) => P
 }
 
 /**
- * Cada cotización se clasifica UNA sola vez. Si lleva un plan B2B asistido para este aliado es «asistida», aunque el
- * propio aliado figure en `creado_por` (mismo correo): el plan congelado manda sobre el autor.
+ * Cada cotización se clasifica UNA sola vez por su ORIGEN REAL (ver `origenDeCotizacion`): «directa» si la generó el propio aliado —con o sin plan B2B congelado, en NETO o en
+ * comisión— y «asistida» si el plan lo selló personal de D'spacios. La procedencia es la que el servidor escribió en `payload.b2bAsistido` (`origen`, `asistido_por`); el autor
+ * (`creado_por`) solo decide las cotizaciones sin plan. Antes, TODA cotización con plan para este aliado iba a «Asistidas» aunque la hubiera creado él.
  */
 export async function cargarCotizacionesPortal(ctx: Ok) {
   const admin = createAdminClient();
@@ -215,7 +239,7 @@ export async function cargarCotizacionesPortal(ctx: Ok) {
   const asistidasQ = ctx.aliadoId != null
     ? await leerTodasCotizaciones((d, h) =>
         admin.from("cotizaciones")
-          .select(`${COLUMNAS_COT}, b2b_modo:payload->b2bAsistido->>modo_compra, b2b_total:payload->b2bAsistido->>total_exigible`, { count: "exact" })
+          .select(`${COLUMNAS_COT}, ${COLUMNAS_PROCEDENCIA}, b2b_modo:payload->b2bAsistido->>modo_compra, b2b_total:payload->b2bAsistido->>total_exigible`, { count: "exact" })
           .eq("payload->b2bAsistido->>aliado_id", String(ctx.aliadoId))
           .order("id", { ascending: false }).range(d, h) as unknown as PromiseLike<PaginaConConteo<CotizacionFila>>)
     : { filas: [] as CotizacionFila[], error: false };
@@ -223,16 +247,47 @@ export async function cargarCotizacionesPortal(ctx: Ok) {
   // Tampoco filtran por tenant: un correo no pertenece a dos agencias y lo suyo en Minorista también es suyo.
   const directasQ = ctx.email
     ? await leerTodasCotizaciones((d, h) =>
-        admin.from("cotizaciones").select(COLUMNAS_COT, { count: "exact" })
+        admin.from("cotizaciones").select(`${COLUMNAS_COT}, ${COLUMNAS_PROCEDENCIA}, b2b_modo:payload->b2bAsistido->>modo_compra, b2b_total:payload->b2bAsistido->>total_exigible`, { count: "exact" })
           .eq("creado_por", ctx.email as string)
           .order("id", { ascending: false }).range(d, h) as unknown as PromiseLike<PaginaConConteo<CotizacionFila>>)
     : { filas: [] as CotizacionFila[], error: false };
 
   const vivas = (filas: CotizacionFila[]) => filas.filter((c) => c.estado !== "descartada" && c.modo !== "comparativa");
-  const asistidas = vivas(asistidasQ.filas);
-  const idsAsistidas = new Set(asistidas.map((c) => c.id));
-  const directas = vivas(directasQ.filas).filter((c) => !idsAsistidas.has(c.id));
+  // Unión por id (una cotización puede venir de las dos consultas) y UNA sola clasificación por su origen real. Lo que no es de este aliado por ninguna vía se descarta.
+  // Las que trae la consulta por plan (`payload.b2bAsistido.aliado_id` = esta ficha) llevan plan congelado POR CONSTRUCCIÓN; las de la consulta por autor, solo si el plan lo dice.
+  const porId = new Map<number, FilaConProcedencia & { delPlan?: boolean }>();
+  for (const c of asistidasQ.filas as FilaConProcedencia[]) if (!porId.has(c.id)) porId.set(c.id, { ...c, delPlan: true });
+  for (const c of directasQ.filas as FilaConProcedencia[]) if (!porId.has(c.id)) porId.set(c.id, c);
+  const directas: CotizacionFila[] = [], asistidas: CotizacionFila[] = [];
+  for (const c of vivas([...porId.values()]) as (FilaConProcedencia & { delPlan?: boolean })[]) {
+    const { creado_por, plan_origen, plan_rol, plan_aliado, delPlan, ...fila } = c;
+    const tienePlan = delPlan === true || plan_aliado != null || plan_origen != null || plan_rol != null || c.b2b_modo != null;
+    const origen = origenDeCotizacion({ creado_por, tiene_plan: tienePlan, origen_plan: plan_origen, rol_plan: plan_rol }, ctx.email);
+    if (origen === "directa") directas.push(fila); else if (origen === "asistida") asistidas.push(fila);
+  }
+  const masNuevaPrimero = (x: CotizacionFila, y: CotizacionFila) => y.id - x.id;
+  directas.sort(masNuevaPrimero); asistidas.sort(masNuevaPrimero);
   return { directas, asistidas, error: directasQ.error || asistidasQ.error };
+}
+
+/** #84 (ADL-039): valor VIGENTE de los contratos de las cotizaciones convertidas que el aliado ya ve (ver `valorContrato.ts`); solo se llama desde la lista de cotizaciones. */
+export async function cargarValorContratosPortal(ctx: Ok, cotizaciones: Pick<CotizacionFila, "estado" | "numero_contrato">[]) {
+  return cargarValorContratos(createAdminClient(), ctx, cotizaciones.filter((c) => c.estado === "convertida").map((c) => c.numero_contrato));
+}
+
+/**
+ * #78: solicitudes de contrato ABIERTAS del propio aliado (por sesión, nunca de otro). Lectura completa o nada (pagina avanzando por lo recibido); si falla, `error`
+ * y mapa vacío: la pantalla lo dice en vez de mostrar «sin solicitudes». Una consulta por carga de la pestaña, acotada a las filas del aliado.
+ */
+export async function cargarSolicitudesContratoPortal(ctx: Ok): Promise<{ porCotizacion: Record<number, SolicitudContrato>; error: boolean }> {
+  // La tabla es nueva (323) y aún no está en types/database.ts.
+  const admin = createAdminClient() as unknown as { from: (t: string) => { select: (c: string, o: { count: "exact" }) => { eq: (a: string, b: string) => { eq: (a: string, b: string) => { order: (c: string, o: { ascending: boolean }) => { range: (d: number, h: number) => unknown } } } } } };
+  const r = await leerTodoConConteo<SolicitudContrato & { id: number }>(
+    (d, h) => admin.from("cotizacion_solicitudes_contrato").select("id, cotizacion_id, notificados, creado_en", { count: "exact" })
+      .eq("solicitante_id", ctx.userId).eq("estado", "solicitada").order("id", { ascending: true }).range(d, h) as unknown as PromiseLike<PaginaConConteo<SolicitudContrato & { id: number }>>,
+    PAGINA_FILAS, (f) => typeof f?.id === "number" && typeof f?.cotizacion_id === "number");
+  if (!r.completa) return { porCotizacion: {}, error: true };
+  return { porCotizacion: Object.fromEntries(r.filas.map((f) => [f.cotizacion_id, { cotizacion_id: f.cotizacion_id, notificados: f.notificados, creado_en: f.creado_en }])), error: false };
 }
 
 export type ComparativaPortal = {

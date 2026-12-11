@@ -56,14 +56,14 @@ function clienteGenerar(tablas: Record<string, Fila[]>) {
     const filtros: ((r: Fila) => boolean)[] = [];
     let uno = false;
     const b: Record<string, unknown> = {};
-    b.select = () => b; b.order = () => b; b.range = () => b; b.not = () => b;
+    b.select = () => b; b.gte = () => b; b.order = () => b; b.range = () => b; b.not = () => b;
     b.eq = (c: string, v: unknown) => { filtros.push((r) => r[c] === v); return b; };
     b.in = (c: string, v: unknown[]) => { filtros.push((r) => v.includes(r[c])); return b; };
     b.single = () => { uno = true; return b; };
     b.maybeSingle = () => { uno = true; return b; };
     b.then = (res: (v: unknown) => unknown, rej?: (e: unknown) => unknown) => {
-      if (tablas[tabla] === undefined) throw new Error(`fixture sin la tabla "${tabla}"`);
-      const filas = tablas[tabla].filter((r) => filtros.every((f) => f(r)));
+      if (tablas[tabla] === undefined && tabla !== "hotel_blackouts") throw new Error(`fixture sin la tabla "${tabla}"`);
+      const filas = (tablas[tabla] ?? []).filter((r) => filtros.every((f) => f(r)));
       return Promise.resolve({ data: uno ? (filas[0] ?? null) : filas, error: null }).then(res, rej);
     };
     return b;
@@ -114,7 +114,7 @@ function tablas(o: Opciones): Record<string, Fila[]> {
     armado_servicios: o.servicios ?? [],
     armado_hoteles: [{
       paquete_id: PAQUETE_ID, hotel_id: HOTEL_ID, categorias: null, regimenes: null,
-      hoteles: { nombre: "Hotel Dinámico", moneda: o.hotelMoneda ?? "USD", modelo_tarifario: "persona", adults_only: false },
+      hoteles: { nombre: "Hotel Dinámico", moneda: o.hotelMoneda ?? "USD", modelo_tarifario: "persona", adults_only: false, edad_infante_max: 2, edad_nino_max: 10 },
     }],
     // #90 D: el cargador de fuentes de moneda lee estas tablas por id (misma moneda que los joins de arriba).
     hoteles: [{ id: HOTEL_ID, nombre: "Hotel Dinámico", moneda: o.hotelMoneda ?? "USD", modelo_tarifario: "persona" }],

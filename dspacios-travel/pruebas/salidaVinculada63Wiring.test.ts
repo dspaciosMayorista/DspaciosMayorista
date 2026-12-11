@@ -39,8 +39,22 @@ describe("archivos que NO se tocan (decisión del Coordinador)", () => {
   test("menoresDeDos.ts (226) se reutiliza SIN editar: misma huella que en 3cfe731c", () => {
     assert.equal(huella("lib/reservar/menoresDeDos.ts"), "357c02fd8898ba6a");
   });
-  test("el motor de precios (lib/calc/paquetes.ts) queda intacto: legacy y precioMenorDeDos como en 3cfe731c", () => {
-    assert.equal(huella("lib/calc/paquetes.ts"), "b2cbe250e047660c");
+  test("el motor de precios (lib/calc/paquetes.ts) solo cambia por el motor por noche de #43/#60 (incrementos 2 y 4)", () => {
+    // Huella de #63 (3cfe731c): "b2cbe250e047660c". #43/#60 incremento 2 cambió A PROPÓSITO el resolver por
+    // noche (grupos de días, empates): "e4b77c9c5723107a". La entrega 4 (promociones por grupo y reparto exacto por habitación, historial AI y AJ)
+    // lo cambió otra vez a propósito (base primero y su promoción, promoción de estadía); legacy y
+    // precioMenorDeDos no se tocaron (lo fijan sus propias pruebas y la caracterización E3).
+    // La entrega 5 (historial AK) agregó solo la combinación con EBB / Long Stay en la vigencia, la exclusión de las promociones
+    // PENDIENTES en entradasNoche y dos ayudantes puros (promosAplicadas, soloBases); ninguna fórmula cambió.
+    // #125 (migración 310; F1 de la auditoría: `ninoGratisNoches` con indice y neto pagadero tras la promoción de estadía, y el empate de bases solo en el modo nuevo) agregó, sin tocar ninguna fórmula existente: el modo EXPLÍCITO «seguir la base ganadora» (`promo_sigue_base`: la promoción por noche actúa sobre la
+    // base que gana cada noche; infante conserva su base solo en ese modo; empate de bases con precio = noche no vendida solo para ese modo), los campos de «un niño gratis por
+    // habitación» y la salida aditiva `ninoGratisNoches`. Sin esos campos el motor da exactamente lo de antes (lo fijan promoMultibase125.baseline/motor.test.ts).
+    // Cualquier otro cambio debe volver a actualizar esta huella con su motivo.
+    // #126-D (F2 de Codex, ronda 1): `liquidarHotelNochesConTemporadas` agrega la salida ADITIVA `nochesPorGanadora` (noches que ganó cada vigencia, para rotular el alcance de CADA promoción); ninguna fórmula ni importe cambia (6 líneas, solo salida).
+    // #1 (identidad de vigencia): `ProcedenciaNoche`/`resolverNetoNocheDetallado` ganan el campo OPCIONAL `temporadaId` (id estable de la `hotel_temporadas` que generó cada noche), poblado en 6 sitios (c.entry.id/v.entry.id/top.id/t.id, y forwardeado en `procedenciaCruda.push`/`liquidarHotelMasBaratoConTemporada`) — es la identidad que persiste `tarifario_resultado.procedencia_temporadas` para la verificación de vigencia por id exacto; ninguna fórmula ni importe cambia.
+    // #1-bis: `resolverNetoNocheDetallado` gana el campo ADITIVO `baseGanadora` — cuando la ganadora es una promoción CON REGLAS (%, monto), su `neto` se calculó leyendo `base.neto` EN VIVO, así que la identidad de la BASE también se expone (y se agrega a `procedencia`, vía `basesCruda`/`mejor.baseGanadora`) — nunca una promoción con fila propia materializada. Ninguna fórmula ni importe cambia; `nochesPorGanadora` se calcula ANTES de mezclar las bases para no perder la correspondencia 1:1 índice↔noche.
+    // #1-ter: `deduplicarProcedencia` cambia su clave de identidad de `temporadaGanadora` (nombre) a `temporadaId ?? \`nombre:${temporadaGanadora}\`` — dos vigencias DISTINTAS con el mismo nombre ya no colapsan en una sola entrada (perdiendo la segunda identidad de `procedencia`); solo cae al nombre sin id (dato legado). Ninguna fórmula ni importe cambia.
+    assert.equal(huella("lib/calc/paquetes.ts"), "4b2275bc9abd31a1");
   });
   test("origen.ts y salidaDinamicaVigente.ts (#62) quedan intactos", () => {
     assert.equal(huella("lib/reservar/origen.ts"), "346a364394e5a31b");
@@ -418,9 +432,9 @@ describe("E/F/G: el orquestador TS materializa SOLO desde lo aceptado", () => {
     assert.match(acciones, /oferta63: payload\.oferta63 \? \{ \.\.\.payload\.oferta63, cotizacionId: id, trmProvisional: trmProvisional \?\? null, monedaCobro: monedaCobro \?\? null, trmCobro: trmCobro \?\? null \} : payload\.oferta63/);
   });
   test("cotizar: T0 se lee ANTES de calcular y la cotización + oferta se guardan por la RPC atómica (la inserción directa queda solo para lo de siempre)", () => {
-    const i = acciones.indexOf("export async function crearCotizacion(");
+    const i = acciones.indexOf("async function crearCotizacionInterna(");
     const c = acciones.slice(i, acciones.indexOf("export async function convertirCotizacion(", i));
-    assert.ok(c.indexOf("leerRevisiones63(") < c.indexOf("computarReserva(sb, input)"), "T0 antes de calcular");
+    assert.ok(c.indexOf("leerRevisiones63(") < c.indexOf("computarReserva(sb, input,"), "T0 antes de calcular");
     assert.ok(c.indexOf("crearCotizacionOferta63(") > c.indexOf("construirSnapshot63("));
     assert.match(c, /if \(oferta63\) \{[\s\S]*?crearCotizacionOferta63[\s\S]*?\} else \{\s*const \{ data: row0, error \} = await sbCot\.from\("cotizaciones"\)\.insert\(/);
   });
@@ -495,7 +509,7 @@ describe("ciclo 5: plan B2B congelado y vigencias de compra dentro de la aceptac
     assert.match(acciones, /b2b63\.aliado_id !== aliadoB2B/);
   });
   test("TS: el aliado de una oferta #63 se lee con el MISMO cliente al cotizar y al aceptar (service-role), no con la sesión de quien convierte", () => {
-    assert.match(acciones, /const lector63 = oferta63 && process\.env\.SUPABASE_SERVICE_ROLE_KEY \? createAdminClient\(\) : null;\s+const al = lector63\s+\? await resolverAliadoReserva\(lector63, input\.tipoAsesor, input\.aliadoId\)\s+: await resolverAliadoReserva\(sb, input\.tipoAsesor, input\.aliadoId\);/);
+    assert.match(acciones, /const lector63 = oferta63 && process\.env\.SUPABASE_SERVICE_ROLE_KEY \? createAdminClient\(\) : null;[^\n]*\s+const al = lector63\s+\? await resolverAliadoReserva\(lector63, input\.tipoAsesor, input\.aliadoId\)\s+: await resolverAliadoReserva\(sb, input\.tipoAsesor, input\.aliadoId\);/);
     assert.match(acciones, /resolverAliadoReserva\(admin, input\.tipoAsesor, input\.aliadoId\)/);
   });
   test("computo.ts recoge las vigencias de compra de hotel (noches de habitación y menores) y de servicios solo en una oferta #63", () => {

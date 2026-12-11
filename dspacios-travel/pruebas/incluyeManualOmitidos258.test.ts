@@ -75,7 +75,8 @@ const FECHAS = ["2026-12-05", "2027-02-10", "2027-03-15"];
 const vig = (servicio_id: number, ini: string, fin: string, precio: number) => ({
   id: servicio_id * 10, servicio_id, nombre: "V", fecha_inicio: ini, fecha_fin: fin, compra_inicio: null, compra_fin: null, prioridad: 1, precio_persona: precio, precio_infante: null, recargo_individual: null,
 });
-const catalogo = [...TODOS.map((s) => ({ ...s, categoria: "tour_traslado", base: 99999 })), { ...ASIST, categoria: "asistencia", base: 20000 }];
+// Sin tarifa base (null): los servicios sin vigencia para la fecha NO son cobrables ese día (con base se cobrarían con ella); aquí se prueba la composición de lo que sí/no se cobra.
+const catalogo = [...TODOS.map((s) => ({ ...s, categoria: "tour_traslado", base: null })), { ...ASIST, categoria: "asistencia", base: 20000 }];
 const tablas: TablasFalsas = {
   armado_paquetes: [{ id: 70, tipo: "dinamico" }],
   armado_servicios: catalogo.map((s) => ({ paquete_id: 70, servicio_id: s.servicioId, modo: "persona", incluido: true, servicios_adicionales: { nombre: s.nombre } })),
@@ -101,7 +102,7 @@ describe("composición por salida y presentación en cada fecha (paquete 70)", (
   test("el texto guardado NO cambia; cada salida presenta solo lo que acredita su composición efectiva", async () => {
     const mapa = await adjuntarComposicionIncluidos(admin(), { 70: manual() });
     assert.equal(mapa[70].incluye, INCLUYE_MANUAL, "el texto manual sigue intacto en la base/estado");
-    const items = (f: string | null) => seccionesDescripcion(descripcionParaSalida(mapa[70], f).descripcion).find((s) => s.titulo === "El programa incluye")?.items ?? [];
+    const items = (f: string | null) => seccionesDescripcion(descripcionParaSalida(mapa[70], f).descripcion).find((s) => s.titulo === "Incluye")?.items ?? [];
     assert.deepEqual(items(FECHAS[0]).slice().sort(), ["Servicio 50", "Servicio 112", "Asistencia 1"].sort(), "cubierta por 50 y 112 + asistencia permanente; 132/133 omitidos y el texto libre no se afirma");
     assert.deepEqual(items(FECHAS[1]), ["Asistencia 1"], "descubierta: solo la asistencia permanente acreditada");
     assert.deepEqual(items(null), ["Asistencia 1"], "sin salida elegida no se promete un servicio que falta en alguna");

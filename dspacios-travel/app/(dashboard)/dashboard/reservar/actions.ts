@@ -1,6 +1,9 @@
 "use server";
 
+import { randomUUID } from "node:crypto";
+import { identidadDe, parseIdentidad, mensajeSiIdentidad, type IdentidadContrato } from "@/lib/contrato/identidad";
 import { createClient } from "@/lib/supabase/server";
+import { validarNochesViaje } from "@/lib/reglas/duracionViaje";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { revalidatePath } from "next/cache";
 import { precioServicio, noches, temporadaVigenteParaFecha, toTemporadaRango, factorLiquidacion, type TemporadaRango } from "@/lib/calc/paquetes";
@@ -41,6 +44,11 @@ import {
 import { cargarCatalogoHoteles88, clienteCatalogoHoteles } from "@/lib/programas/estanciaHotelDatos88";
 import { postearAsientoCxP, eliminarAsientoCxP } from "@/lib/contabilidad/asientos";
 import { contextoCotizacion, autorizaTenant } from "@/lib/cotizacion/acceso";
+import { estaPendienteTarifa, ITEM_REF_HOTEL, MENSAJE_PENDIENTE_TARIFA, mismaEleccion, toleranciaCentavos, validarReparto, type NetaSolicitud } from "@/lib/reservar/solicitudHotel";
+import { evaluarOcupacionHotel, netaCargada } from "@/lib/reservar/solicitudHotelServidor";
+import { puedeEscribir } from "@/lib/roles";
+import { sanearBusquedaHoteles, traeDetalleInterno } from "@/lib/tarifario/detalleInterno";
+import { peticionConDetalleInterno } from "@/lib/tarifario/detalleInterno.server";
 import { siguienteNumeroContrato } from "@/lib/contrato/numeracion";
 import { contextoCrearContrato } from "@/lib/contrato/contexto";
 import {
@@ -56,6 +64,7 @@ import {
   buscarReceptivos as buscarReceptivosImpl,
   type CotizarResult,
   type BusquedaResultado,
+  type HotelEnRevision,
   type ResultadoServicio,
   type SugerenciaFecha,
 } from "@/lib/reservar/cotizar";
@@ -70,9 +79,10 @@ import { resolverCondicionesTarifaParaConversion, type HotelSnapConRef } from "@
 import { computarReservaBernalo, type ComputoReservaBernaloOk, type SalidaResueltaBernalo } from "@/lib/reservar/computoReservaBernalo";
 import type { HabitacionOcupacionValidada } from "@/lib/reservar/ocupacionPorHabitacion";
 import { asegurarCuentasPorPagar } from "@/lib/reservar/asegurarCuentasPorPagar";
+import { idsCxpMaterializadas, postearAsientosDeObligaciones } from "@/lib/reservar/asientosObligaciones";
 import { mensajeErrorRpc } from "@/lib/vuelos/operaciones";
 import {
-  normalizarCategoriaServicio, resumirServiciosContrato, tipoProveedorCxpServicio,
+  normalizarCategoriaServicio, resumirServiciosContrato, tipoProveedorCxpServicio, costosServicioPorColumna,
   type ServicioEfectivo,
 } from "@/lib/reservar/serviciosPaquete";
 import {
@@ -87,6 +97,7 @@ import { iataDeDestino } from "@/lib/reservar/destinoIata";
 import { descripcionContratoManual, lineaB2BManual, primerGrupoPendiente, tramosVueloManual, validarCostoManual, validarVueloContraHotel, verificarManualesCotizados, type ServicioManual } from "@/lib/cart/servicioManual";
 import { armarGruposConversion, resolverVinculosCotizacion, validarPasajerosServiciosVinculados } from "@/lib/reservar/vinculoServiciosCheckout";
 import { calcularResidualServiciosIncluidosPorGrupo } from "@/lib/reservar/desglosePersonaCotizacion";
+import { guardarComposicion, guardarComposicionMejorEsfuerzo } from "@/lib/cotizacion/composicionServidor";
 import { descripcionLineaMenor, ordenLineaMenor, menoresDelComputo } from "@/lib/reservar/menoresDeDos";
 import { claveHuellaIncluidos, validarIncluidosConversion, type ServicioIncluidoGuardado } from "@/lib/reservar/incluidosCotizados";
 import {
@@ -95,11 +106,15 @@ import {
   trmReferenciaAproximada,
   congelarCondicionesContratoBestEffort,
 } from "@/lib/contrato/congelarCondicionesContrato";
+import { resumenParaContrato } from "@/lib/cotizacion/resumenPrecios";
+import { aplicarRecobroAFilasAdulto, leerRecobroClienteDePayload, recobroPorAdultoDeUnidad } from "@/lib/cotizacion/recobroCarrito";
+import { aCentavos } from "@/lib/cotizacion/netoHija";
 import { componenteDePrograma } from "@/lib/cotizacion/condicionDesdeCatalogo";
 import type { ComponenteSnapshot } from "@/lib/cotizacion/snapshotCondiciones";
 import { abiertaConSalidaPasada, cotizacionVencida, hoyBogota, MENSAJE_COTIZACION_VENCIDA, MENSAJE_SALIDA_PASADA, resolverVigenciaCotizacion } from "@/lib/cotizacion/vigencia";
 import { fechaNegocio } from "@/lib/fechaNegocio";
 import { resolverAliadoReserva, planComisionReserva, registrarComisionReserva, type ModoCompra, type PlanComisionReserva } from "@/lib/reservar/comisionReserva";
+import { aplicaCandadoTerminosB2B, compararTerminosB2BIndividual, type TerminosB2BIndividual } from "@/lib/reservar/terminosB2BIndividual";
 import { asignarRefsPasajeros, AVISO_PERSONAS_PENDIENTES } from "@/lib/personas/cotizacion";
 import { MODO_OFERTA_63, MENSAJE_OFERTA_CAMBIO_63, huellaOferta63 } from "@/lib/reservar/ofertaDinamica63";
 import { camposCxP63, sumaEquivalentesOferta63 } from "@/lib/reservar/payloadFinanciero63";
@@ -111,7 +126,7 @@ import {
 import { aceptarOferta63, crearCotizacionOferta63, leerRevisiones63, ventaExiste63 } from "@/lib/reservar/aceptacionServidor63";
 import { validarEleccionCobro } from "@/lib/finanzas/cobro";
 import { decidirCxP, evaluarObligaciones, type Obligacion } from "@/lib/reservar/monedaObligacionesCarrito";
-import { compararTrmCostoConCongelada, decidirTrmCosto, equivalenteCopCosto, leerTrmCostoCongelada } from "@/lib/finanzas/costoTrmCarrito";
+import { compararTrmCostoConCongelada, cxpEnUsdConEquivalente, decidirTrmCosto, equivalenteCopCosto, leerTrmCostoCongelada } from "@/lib/finanzas/costoTrmCarrito";
 import { opcionalDeTourCarrito } from "@/lib/paquetes/pvpInfanteFijo";
 import { costoAereoBloqueo, costoHotelPersona, costoTourParaCxP, costoVueloBernalo, liquidarCostoTour } from "@/lib/reservar/costosObligacionesCarrito";
 import { combinarHoras, horarioCambio, horasDelRecorrido } from "@/lib/reservar/horasRecorrido";
@@ -123,8 +138,9 @@ import type { HorasTramos, TramoTraslado } from "@/lib/calc/trasladoFranjas";
 import { cobroDeContratoCarrito, compararConCongelado, leerCobroCongelado, monedaOfertaDeCotizacion, resolverMonedaOferta, validarEleccionCarrito } from "@/lib/finanzas/cobroCarrito";
 import { ROLES_INTERNOS } from "@/lib/constants";
 import { altaPersonasCotizacion, logPersonasCotizacion } from "@/lib/personas/consulta";
+import { altaPersonasDeCotizacionGuardada } from "@/lib/personas/altaGuardada";
 import {
-  compararLineasConCongeladas, leerPlanB2BDePayload, planDeGrupoB2B, verificarCoberturaLineasB2B, MENSAJE_COTIZACION_B2B_INVALIDA, MENSAJE_TERMINOS_CAMBIARON,
+  compararLineasConCongeladas, leerPlanB2BDePayload, planDeGrupoB2B, planesDeGruposB2B, verificarCoberturaLineasB2B, MENSAJE_COTIZACION_B2B_INVALIDA, MENSAJE_TERMINOS_CAMBIARON, type PlanGrupoB2B,
   type LineaB2B, type PlanB2BCotizacion,
 } from "@/lib/cotizacion/asistidaB2B";
 import { resolverActorAsistencia, verificarAliadoVivoParaConversion } from "@/lib/cotizacion/asistidaB2BServidor";
@@ -144,8 +160,9 @@ const oNull = (s: string | null | undefined) => (s && s.trim() !== "" ? s.trim()
 // importa— se puede ejecutar de verdad en las pruebas. El despacho es
 // explícito por nombre (no un `as never` genérico) para conservar el tipado
 // de cada RPC.
-async function rpcFinanciero(fn: string, args: Record<string, unknown>): Promise<{ data: unknown; error: { message: string } | null }> {
-  const admin = createAdminClient();
+// #75: cada llamada declara la identidad del contrato que se está creando (el uid sale del INSERT del propio flujo).
+async function rpcFinanciero(id: IdentidadContrato, fn: string, args: Record<string, unknown>): Promise<{ data: unknown; error: { message: string } | null }> {
+  const admin = createAdminClient(id);
   if (fn === "registrar_financiero_contrato") {
     const { data, error } = await admin.rpc("registrar_financiero_contrato", {
       p_numero_contrato: String(args.p_numero_contrato ?? ""),
@@ -172,21 +189,22 @@ async function rpcFinanciero(fn: string, args: Record<string, unknown>): Promise
 // con el MISMO numero_contrato — el propio RPC financiero borra la fila al
 // tener éxito, pero un segundo intento antes de eso (o una carrera benigna)
 // no debe fallar por clave duplicada.
-async function guardarPendienteFinanciero(p: { numeroContrato: string; tenant: string; costos: CostosContrato; cxp: CxPFinanciera[] }): Promise<{ ok: boolean; error?: string }> {
-  const admin = createAdminClient();
+async function guardarPendienteFinanciero(id: IdentidadContrato, p: { numeroContrato: string; tenant: string; costos: CostosContrato; cxp: CxPFinanciera[]; contratoUid?: string | null }): Promise<{ ok: boolean; error?: string }> {
+  const admin = createAdminClient(id);
   const { error } = await admin.from("contrato_financiero_pendiente").upsert({
     numero_contrato: p.numeroContrato,
     tenant: p.tenant,
     costos: p.costos as Json,
     cxp: p.cxp as unknown as Json,
+    contrato_uid: p.contratoUid ?? id[p.numeroContrato] ?? null, // #75: la identidad se conserva en el pendiente; la base no deja pisar la de otro contrato
   }, { onConflict: "numero_contrato" });
   return error ? { ok: false, error: error.message } : { ok: true };
 }
 
 // Dependencias completas de la escritura financiera (RPC + espejo contable + intención durable).
-function depsFinanciero(numeroContrato: string, tenant: Tenant, fecha: string) {
+function depsFinanciero(id: IdentidadContrato, numeroContrato: string, tenant: Tenant, fecha: string) {
   return {
-    rpc: rpcFinanciero,
+    rpc: (fn: string, args: Record<string, unknown>) => rpcFinanciero(id, fn, args),
     // #63: el importe del asiento de una CxP del modo COP con TRM sale de su equivalente congelado
     // (`cuentas_por_pagar.valor_cop_63`), que resuelve `postearAsientoCxP` por id de cuenta.
     postearAsiento: (c: { id: number; tipo_proveedor: string | null; proveedor: string | null; servicio: string | null; valor_total: number }) =>
@@ -195,7 +213,7 @@ function depsFinanciero(numeroContrato: string, tenant: Tenant, fecha: string) {
         servicio: c.servicio, valorTotal: c.valor_total, fecha, tenant,
       }),
     eliminarAsiento: (cuentaId: number) => eliminarAsientoCxP(cuentaId),
-    guardarPendiente: guardarPendienteFinanciero,
+    guardarPendiente: (p: { numeroContrato: string; tenant: string; costos: CostosContrato; cxp: CxPFinanciera[]; contratoUid?: string | null }) => guardarPendienteFinanciero(id, p),
   };
 }
 
@@ -212,6 +230,7 @@ const MSG_ERROR_GUARDAR_RESERVA = "No fue posible guardar la reserva. Intenta nu
 // (lib/reservar/cotizar.ts → `validarEntradaCotizarPorFechas`), nunca se
 // confía en el tipo declarado en tiempo de ejecución.
 /** Cotiza un hotel para las fechas que elige el asesor (porción/dinámico). */
+// identidad:n/a — solo lectura (cotiza): no escribe tablas del contrato
 export async function cotizarPorFechas(input: unknown): Promise<CotizarResult> {
   return cotizarPorFechasImpl(input);
 }
@@ -220,16 +239,22 @@ export async function cotizarPorFechas(input: unknown): Promise<CotizarResult> {
 // navegador (Vista Booking pública) con cualquier body HTTP — toda la
 // validación de forma vive en `buscarHotelesImpl` (lib/reservar/cotizar.ts),
 // nunca se confía en el tipo `BusquedaInput` en tiempo de ejecución.
+// identidad:n/a — solo lectura (búsqueda): no escribe tablas del contrato
 export async function buscarHoteles(input: unknown): Promise<
-  { ok: true; resultados: BusquedaResultado[]; diagnostico?: string; sugerenciasFecha?: SugerenciaFecha[] } | { ok: false; error: string }
+  { ok: true; resultados: BusquedaResultado[]; diagnostico?: string; sugerenciasFecha?: SugerenciaFecha[]; enRevision?: HotelEnRevision[] } | { ok: false; error: string }
 > {
-  return buscarHotelesImpl(input);
+  const r = await buscarHotelesImpl(input);
+  // O-1: el detalle de configuración (campos de edades, ruta de Producto) es solo interno. La sesión se lee UNA vez por búsqueda y únicamente
+  // si la respuesta trae algo que ocultar; para un externo (anónimo, aliado B2B, cliente) el payload sale sin ese detalle.
+  const interno = traeDetalleInterno(r) ? await peticionConDetalleInterno() : false;
+  return sanearBusquedaHoteles(r, interno);
 }
 
 // `input` es `unknown` a propósito (ronda 5) — misma razón que `buscarHoteles`
 // arriba: toda la validación de forma vive en `buscarReceptivosImpl`
 // (lib/reservar/cotizar.ts), nunca se confía en el tipo `BusquedaServiciosInput`
 // en tiempo de ejecución.
+// identidad:n/a — solo lectura (búsqueda): no escribe tablas del contrato
 export async function buscarReceptivos(input: unknown): Promise<{ ok: true; resultados: ResultadoServicio[] } | { ok: false; error: string }> {
   return buscarReceptivosImpl(input);
 }
@@ -242,8 +267,32 @@ export async function buscarReceptivos(input: unknown): Promise<{ ok: true; resu
 // true`) y el detalle del error real de Supabase viaja aquí para que la UI
 // lo muestre — nunca se asume éxito sin comprobar `{ error }`.
 export type ReservaResult =
-  | { ok: true; numero: string; advertencias?: string[] }
-  | { ok: false; error: string };
+  | { ok: true; numero: string; advertencias?: string[]; /** #75: identidad del contrato recién creado (la del INSERT). */ contratoUid?: string }
+  | {
+      ok: false; error: string;
+      /** B2B individual fuera de la oferta #63: la cotización es anterior al candado de términos (aliado, modalidad, moneda, PVP, BNC, porcentaje, comisión, total exigible) y no se puede verificar contra lo congelado — no hay nada congelado que mostrar aparte. */
+      terminosNoVerificables?: boolean;
+      /** El bloque completo RECIÉN recalculado (acompaña a `terminosNoVerificables`): la UI lo muestra y, si el operador acepta, lo reenvía tal cual en `confirmarTerminosB2B` de `convertirCotizacion`. El servidor lo vuelve a comparar contra lo que recalcule en ESE momento — no es un interruptor que quede prendido. */
+      terminosRecalculados?: TerminosB2BIndividual;
+    };
+
+// #120 · TRM de COSTOS de un contrato en USD de una reserva POR PERSONA (hotel a solicitud o tarifado). Las obligaciones con los proveedores de ese contrato están en dólares: la CxP conserva su moneda y su importe
+// en USD y lleva su equivalente en COP congelado a la TRM de costos — el mismo modelo del carrito y de los programas (migración 236) y la misma regla: la TRM la ingresa el personal interno (no se infiere de ninguna tasa de
+// referencia) y, sin ella, la operación se detiene ANTES de numerar o crear nada. Solo lee (calcula las obligaciones para saber si alguna es positiva).
+async function trmCostoContratoUsd(p: {
+  input: ReservaInput; data: ComputoReserva; datosVuelo: DatosVueloOrigen | null; costoAereo: number; solicitud?: { neta: NetaSolicitud }; costo?: { trmRecibida: unknown; esInterno: boolean };
+}): Promise<{ ok: true; trm: number | null } | { ok: false; error: string }> {
+  const pre = await calcularFinancieroReserva({ input: p.input, data: p.data, datosVuelo: p.datosVuelo, costoAereo: p.costoAereo, hoyISO: fechaNegocio(), solicitud: p.solicitud });
+  if (!pre.ok) return { ok: false, error: pre.error };
+  const d = decidirTrmCosto({ requiere: pre.cxp.some((c) => c.valor_total > 0), recibida: p.costo?.trmRecibida, esInterno: p.costo?.esInterno === true, congelada: null });
+  if (!d.ok) return { ok: false, error: d.error };
+  // Orden de despliegue: la RPC anterior a la 236 ignora en silencio el equivalente y dejaría la CxP en USD sin él; se comprueba ANTES de numerar.
+  if (d.trm != null && process.env.SUPABASE_SERVICE_ROLE_KEY) {
+    const { error: errEsquema236 } = await createAdminClient().from("cuentas_por_pagar").select("valor_cop_costo, trm_costo").limit(1); // identidad:n/a — lectura de catálogo/estado: no escribe tablas del contrato
+    if (errEsquema236) return { ok: false, error: "La base de datos todavía no tiene el equivalente en pesos de las cuentas por pagar (migración 236); no se crea ningún contrato. Avisa a soporte." };
+  }
+  return { ok: true, trm: d.trm };
+}
 
 // NO EXPORTADA a propósito (defecto reportado en la revisión de PR #267): una
 // Server Action exportada es alcanzable por el navegador con CUALQUIER
@@ -251,8 +300,13 @@ export type ReservaResult =
 // que el cliente lo eligiera. El único caller válido es `convertirCotizacion`
 // (mismo archivo), que ya validó `cot.tenant` en el servidor antes de llamar
 // — el tenant llega aquí siempre ya autorizado, nunca desde el navegador.
-async function reservarDesdeTarifarioInterno(input: ReservaInput, tenant: Tenant): Promise<ReservaResult> {
-  const sb = await createClient();
+// `costo`: TRM de COSTOS (solo contratos en USD): la recibida de quien convierte, ya con su permiso resuelto en el servidor (nunca del navegador).
+// B2B individual fuera de #63 en `costo.confirmarTerminosB2B`: el bloque COMPLETO de términos (aliado, modalidad,
+// moneda, PVP, BNC, porcentaje, comisión, total exigible) que la UI mostró y el operador aceptó para una
+// cotización sin términos congelados, anterior a ese candado — solo `convertirCotizacion` lo pasa. Se compara
+// contra lo recalculado AHORA, nunca se toma como un "sí" genérico.
+async function reservarDesdeTarifarioInterno(input: ReservaInput, tenant: Tenant, solicitud?: { neta: NetaSolicitud; precioCongelado: number }, costo?: { trmRecibida: unknown; esInterno: boolean; confirmarTerminosB2B?: TerminosB2BIndividual | null }): Promise<ReservaResult> {
+  let sb = await createClient(); // identidad:n/a — lecturas y sesión previas al INSERT: el contrato aún no existe (tras el INSERT se reasigna con la identidad)
 
   // Fallas NO bloqueantes que SÍ se reportan (ver el comentario de
   // ReservaResult) — hoy solo las llena el guardado best-effort de
@@ -264,9 +318,12 @@ async function reservarDesdeTarifarioInterno(input: ReservaInput, tenant: Tenant
   const esServicios = input.modulo === "servicios";
 
   // 1) Cálculo (precios, líneas, pax, impuesto) — fuente única compartida.
-  const comp = await computarReserva(sb, input);
+  const comp = await computarReserva(sb, input, solicitud && { neta: solicitud.neta });
   if (!comp.ok) return { ok: false, error: comp.error };
-  const { origen, meta, precioVenta, paxConSilla, totalPax, numNinos, numNinos2, lineasHab, serviciosItems, impuestoTotal, monedaReserva, cargoMascota } = comp.data;
+  // #120: el precio de una solicitud queda CONGELADO al cargar la neta; si el paquete cambió desde entonces (markup, vuelo, servicios) no se cobra otro en silencio.
+  if (solicitud && Math.abs(comp.data.precioVenta - solicitud.precioCongelado) > 0.5)
+    return { ok: false, error: "El precio de esta cotización cambió desde que se calculó con la neta del hotel; pide que se recalcule antes de convertirla." };
+  const { origen, meta, precioVenta, paxConSilla, totalPax, numNinos, numNinos2, lineasHab, serviciosItems, impuestoTotal, monedaReserva, cargoMascota, ajusteRedondeo, beneficioNinoGratis } = comp.data;
   // Menores (migración 226): líneas de precio y menores de 2 años (fee de vuelo / precio de infante).
   const { lineasMenores, numMenoresDeDos } = menoresDelComputo(comp.data, { infantesDeclarados: Number(input.infantes) || 0 });
   // #63 — oferta en COP con TRM (salida vinculada a Empaquetados, o manual de un paquete en ese modo). Si la cotización
@@ -288,6 +345,11 @@ async function reservarDesdeTarifarioInterno(input: ReservaInput, tenant: Tenant
   // no se llama a la aceptación ni se reserva número. La base lo vuelve a exigir (aceptar_oferta_63).
   if (oferta63 && oferta63.moneda === "USD" && oferta63.trm == null && trmProv63.trm == null) return { ok: false, error: MENSAJE_TRM_PROVISIONAL_REQUERIDA_63 };
 
+  // B2B individual del tarifario FUERA de la oferta #63 (esa ya se protege arriba con su propia huella): los
+  // términos completos (aliado, modalidad, moneda, PVP, BNC, porcentaje, comisión y total exigible) se comparan
+  // más abajo, UNA VEZ resuelto el aliado y el plan de comisión — ver `lib/reservar/terminosB2BIndividual.ts`
+  // (puro, probado aparte).
+
   // 2c) Resolver y VALIDAR el origen completo del vuelo (bloqueo negociado,
   // empaquetado o salida dinámica) ANTES de crear nada — ni sillas, ni venta,
   // ni contrato_vuelos, ni CxP. `origen` ya viene discriminado y validado por
@@ -299,7 +361,7 @@ async function reservarDesdeTarifarioInterno(input: ReservaInput, tenant: Tenant
   if (origen.tipo !== "ninguno") {
     if (!process.env.SUPABASE_SERVICE_ROLE_KEY)
       return { ok: false, error: "No se pudo resolver el origen del vuelo (configuración del servidor incompleta)." };
-    const admin = createAdminClient();
+    const admin = createAdminClient(); // identidad:n/a — lectura del origen del vuelo, antes de crear el contrato
     const rv = await resolverDatosVuelo(admin, origen);
     if (!rv.ok) return { ok: false, error: rv.error };
     datosVuelo = rv.data;
@@ -353,22 +415,51 @@ async function reservarDesdeTarifarioInterno(input: ReservaInput, tenant: Tenant
   // cabecera es SIEMPRE el congelado en el snapshot de la oferta. El aliado se lee con el mismo cliente que usó la cotización.
   let planVivo63: PlanB2bSnapshot63 | null = null;
   if (input.tipoAsesor !== "interno") {
-    const lector63 = oferta63 && process.env.SUPABASE_SERVICE_ROLE_KEY ? createAdminClient() : null;
+    const lector63 = oferta63 && process.env.SUPABASE_SERVICE_ROLE_KEY ? createAdminClient() : null; // identidad:n/a — lectura de catálogo/estado: no escribe tablas del contrato
     const al = lector63
       ? await resolverAliadoReserva(lector63, input.tipoAsesor, input.aliadoId)
       : await resolverAliadoReserva(sb, input.tipoAsesor, input.aliadoId);
     if (!al.ok) return { ok: false, error: al.error };
-    const plan = planComisionReserva({ modoCompra: input.modoCompra, precioVenta, impuesto: impuestoTotal, pct: al.pct });
+    const plan = planComisionReserva({ modoCompra: input.modoCompra, precioVenta, impuesto: impuestoTotal, pct: al.pct, moneda: monedaReserva });
     if (!plan.ok) return { ok: false, error: plan.error };
     aliadoB2B = al.aliadoId;
     planB2B = plan.plan;
-    if (oferta63) planVivo63 = construirPlanB2b63({ aliadoId: al.aliadoId, tipoAsesor: input.tipoAsesor, plan: plan.plan });
+    if (oferta63) {
+      planVivo63 = construirPlanB2b63({ aliadoId: al.aliadoId, tipoAsesor: input.tipoAsesor, plan: plan.plan });
+    } else if (aplicaCandadoTerminosB2B({ tipoAsesor: input.tipoAsesor, enOferta63: false })) {
+      // Términos COMPLETOS en vivo, con el aliado/plan que se acaban de resolver — se comparan como UN SOLO
+      // BLOQUE contra lo congelado al cotizar (o lo aceptado expresamente, si la cotización es anterior al candado).
+      const vivos: TerminosB2BIndividual = {
+        aliadoId: al.aliadoId, modoCompra: plan.plan.modoCompra, moneda: monedaReserva,
+        pvp: precioVenta, impuesto: impuestoTotal, pct: al.pct, comision: plan.plan.comision, precioFinal: plan.plan.precioFinal,
+      };
+      const cmp = compararTerminosB2BIndividual({ guardados: input.terminosB2B, vivos, confirmados: costo?.confirmarTerminosB2B ?? null });
+      if (!cmp.ok) return { ok: false, error: cmp.error, ...(cmp.noVerificable ? { terminosNoVerificables: true, terminosRecalculados: cmp.vivos } : {}) };
+    }
+  }
+
+  // 2e) TRM de COSTOS de un contrato en USD (hotel a solicitud o tarifado: es el MISMO camino; ver `trmCostoContratoUsd`). Antes de numerar o escribir nada. En COP este bloque no se ejecuta.
+  let trmCostoUsd: number | null = null;
+  if (!oferta63 && !esServicios && monedaReserva === "USD") {
+    const rTrm = await trmCostoContratoUsd({ input, data: comp.data, datosVuelo, costoAereo, solicitud: solicitud && { neta: solicitud.neta }, costo });
+    if (!rTrm.ok) return { ok: false, error: rTrm.error };
+    trmCostoUsd = rTrm.trm;
+  }
+
+  // 2-ter) R325-3: el vínculo infante ↔ adulto responsable se PREVALIDA antes de gastar un consecutivo, con la MISMA función que usa la conversión del carrito
+  // (infante sin responsable, autorreferencia, índice inexistente, responsable menor de edad o infante). Antes, un infante sin responsable solo lo rechazaba la
+  // base DESPUÉS de numerar y crear el contrato: la reversión dejaba un hueco en la numeración. Es SOLO una prevalidación: nada se infiere (el responsable lo elige
+  // el personal) y la base (trigger de la tabla / función atómica de pasajeros) sigue siendo la autoridad. Misma referencia que la clasificación posterior: `meta.fecha_ida`.
+  if (input.pasajeros.length && meta.fecha_ida) {
+    const respPrev = prevalidarResponsablesDeGrupo(input.pasajeros, input.pasajeros.map((_, i) => i + 1), meta.fecha_ida);
+    if (!respPrev.ok) return { ok: false, error: mensajePrevalidacionGrupo(respPrev) };
   }
 
   // 3) Número de contrato — ya completo (DTM-#### / MIN-00-####), tenant
   // recibido como parámetro ya validado por el caller (nunca del navegador).
   let aceptacion63: AceptacionPreparada63 | null = null;
   let numero: string;
+  let reservaToken: string | null = null; // 287: ticket de reserva del consecutivo (solo DTM reutilizado)
   if (oferta63) {
     // #63 (E/F/G): ACEPTACIÓN ATÓMICA. Los costos y obligaciones se recalculan EN VIVO solo para COMPARAR con lo cotizado
     // (huella financiera): lo que se escribe después sale exclusivamente de lo que devuelve la aceptación.
@@ -384,7 +475,7 @@ async function reservarDesdeTarifarioInterno(input: ReservaInput, tenant: Tenant
     const vivo63 = await calcularFinancieroReserva({ input, data: comp.data, datosVuelo, costoAereo, hoyISO: fechaNegocio() });
     if (!vivo63.ok) return { ok: false, error: vivo63.error };
     const huellaFin63 = huellaFinanciera63({ costos: vivo63.costosContrato, cxp: construirObligaciones63(vivo63.cxp, oferta63.trm), b2b: planVivo63 });
-    const adminAcept = createAdminClient();
+    const adminAcept = createAdminClient(); // identidad:n/a — lectura de catálogo/estado: no escribe tablas del contrato
     const ac63 = await aceptarOferta63(adminAcept, {
       cotizacionId: cotizacionId63, tenant, usuarioId: actor63.id, huella: huellaDeOferta63(input, comp.data) ?? "", huellaFinanciera: huellaFin63,
       trmProvisional: trmProv63.trm,
@@ -406,6 +497,7 @@ async function reservarDesdeTarifarioInterno(input: ReservaInput, tenant: Tenant
     const numRes = await siguienteNumeroContrato(tenant);
     if (!numRes.ok) return { ok: false, error: numRes.error };
     numero = numRes.numero;
+    reservaToken = numRes.reservaToken ?? null;
   }
 
   const canal = input.tipoAsesor === "interno" ? "B2C" : "B2B";
@@ -466,8 +558,13 @@ async function reservarDesdeTarifarioInterno(input: ReservaInput, tenant: Tenant
         costo_aereo: datosVuelo ? costoAereoOferta : undefined, aerolinea: datosVuelo?.aerolinea ?? null, plan_nombre: `${input.categoria} · ${input.regimen}`,
       };
   // 4) Venta (cabecera) — nace PENDIENTE
+  // #75: la identidad nace en el propio INSERT (uid fijado aquí; un RETURNING fallaría por RLS para el rol `venta`, que inserta pero no lee `ventas`).
+  const contratoUid = randomUUID();
+  const idc = identidadDe(numero, contratoUid);
   const { error: ve } = await sb.from("ventas").insert({
     numero_contrato: numero,
+    reserva_token: reservaToken,
+    contrato_uid: contratoUid,
     // Conserva EXACTAMENTE el tenant de la cotización de origen — ya validado
     // por el único caller (`convertirCotizacion`) antes de llegar aquí.
     tenant,
@@ -536,8 +633,9 @@ async function reservarDesdeTarifarioInterno(input: ReservaInput, tenant: Tenant
   // borra el contrato y sus hijas y libera las sillas
   // (`revertir_contrato_incompleto`, migración 171); si la reversión misma
   // falla, el mensaje lo dice con el número del contrato — nunca se calla.
+  sb = await createClient(idc); // todo lo que sigue al INSERT declara la identidad del contrato recién creado
   const fallarYRevertir = async (motivo: string): Promise<ReservaResult> => {
-    const rev = await revertirContratoIncompleto({ rpc: rpcFinanciero }, numero, tenant);
+    const rev = await revertirContratoIncompleto({ rpc: (fn, a) => rpcFinanciero(idc, fn, a) }, numero, tenant);
     if (rev.ok) return { ok: false, error: motivo };
     return {
       ok: false,
@@ -591,7 +689,7 @@ async function reservarDesdeTarifarioInterno(input: ReservaInput, tenant: Tenant
   {
     const { data: { user: actorPasajeros } } = await sb.auth.getUser();
     if (!actorPasajeros) return fallarYRevertir("Sesión inválida: no se pudo confirmar el usuario para crear la reserva.");
-    const admin = createAdminClient();
+    const admin = createAdminClient(idc);
     const payloadPasajeros = payloadGuardarPasajeros(
       input.pasajeros.map((p, i) => ({
         nombre: `${p.nombres ?? ""} ${p.apellidos ?? ""}`.trim(),
@@ -682,7 +780,7 @@ async function reservarDesdeTarifarioInterno(input: ReservaInput, tenant: Tenant
     // lee con service-role si está disponible.
     let proveedorHotel: string | null = null;
     if (input.hotelId) {
-      const clientH = process.env.SUPABASE_SERVICE_ROLE_KEY ? createAdminClient() : sb;
+      const clientH = process.env.SUPABASE_SERVICE_ROLE_KEY ? createAdminClient(idc) : sb;
       const { data: hp } = await clientH.from("hoteles").select("proveedores(nombre)").eq("id", input.hotelId).maybeSingle();
       proveedorHotel = (hp?.proveedores as unknown as { nombre: string } | null)?.nombre ?? null;
     }
@@ -709,7 +807,7 @@ async function reservarDesdeTarifarioInterno(input: ReservaInput, tenant: Tenant
   // cabecera de lib/contrato/congelarCondicionesContrato.ts para el porqué de
   // esta asignación mutuamente excluyente.
   if (process.env.SUPABASE_SERVICE_ROLE_KEY) {
-    const adminCond = createAdminClient();
+    const adminCond = createAdminClient(idc);
     const { data: { user: usuarioCond } } = await sb.auth.getUser();
     if (usuarioCond) {
       const fechaPagoCond = fechaNegocio();
@@ -857,6 +955,10 @@ async function reservarDesdeTarifarioInterno(input: ReservaInput, tenant: Tenant
       orden: 201,
     });
   }
+  // #120: residuo de redondeo de «Distribuir» (mismo total que «Cargar hotel a los adultos»): línea explícita, no escondida en el importe de un viajero.
+  if (ajusteRedondeo) items.push({ numero_contrato: numero, descripcion: ajusteRedondeo.descripcion, adultos: 1, ninos: 0, tarifa_adulto: ajusteRedondeo.total, tarifa_nino: 0, orden: 202 });
+  // #125: niño gratis por habitación (solo alojamiento promocionado): línea firmada, sin neto ni detalle por noche.
+  if (beneficioNinoGratis) items.push({ numero_contrato: numero, descripcion: beneficioNinoGratis.descripcion, adultos: 1, ninos: 0, tarifa_adulto: beneficioNinoGratis.total, tarifa_nino: 0, orden: 203 });
   if (aceptacion63) {
     if (aceptacion63.snapshot.items.length) {
       const { error: eit } = await sb.from("contrato_items").insert(aceptacion63.snapshot.items.map((it) => ({ numero_contrato: numero, ...it })));
@@ -876,9 +978,11 @@ async function reservarDesdeTarifarioInterno(input: ReservaInput, tenant: Tenant
     cxp = aceptacion63.financiero.cxp as unknown as CxPFinanciera[];
     costosContrato = aceptacion63.financiero.costos as CostosContrato;
   } else {
-    const finCalc = await calcularFinancieroReserva({ input, data: comp.data, datosVuelo, costoAereo, hoyISO });
+    const finCalc = await calcularFinancieroReserva({ input, data: comp.data, datosVuelo, costoAereo, hoyISO, solicitud: solicitud && { neta: solicitud.neta } });
     if (!finCalc.ok) return fallarYRevertir(finCalc.error);
     ({ cxp, costosContrato, serviciosEfectivos } = finCalc);
+    // Contrato en USD: cada CxP en USD con su equivalente congelado a la TRM de costos (decidida y validada antes de numerar). En COP las filas quedan exactamente como siempre.
+    if (trmCostoUsd != null) cxp = cxp.map((c) => cxpEnUsdConEquivalente(c, trmCostoUsd as number));
   }
 
   // Resumen ÚNICO de asistencia/tours (incluidos + opcionales, deduplicado
@@ -888,7 +992,7 @@ async function reservarDesdeTarifarioInterno(input: ReservaInput, tenant: Tenant
   // best-effort a propósito.
   if (serviciosEfectivos.length) {
     try {
-      const admin = createAdminClient();
+      const admin = createAdminClient(idc);
       const resumen = resumirServiciosContrato(serviciosEfectivos);
       const upd: { tours_traslados?: string; asistencia_medica?: boolean } = {};
       if (resumen.toursTraslados) upd.tours_traslados = resumen.toursTraslados;
@@ -904,7 +1008,7 @@ async function reservarDesdeTarifarioInterno(input: ReservaInput, tenant: Tenant
       const upd63: { tours_traslados?: string; asistencia_medica?: boolean } = {};
       if (aceptacion63.snapshot.resumen.tours_traslados) upd63.tours_traslados = aceptacion63.snapshot.resumen.tours_traslados;
       if (aceptacion63.snapshot.resumen.asistencia_medica) upd63.asistencia_medica = true;
-      if (Object.keys(upd63).length) await createAdminClient().from("ventas").update(upd63).eq("numero_contrato", numero);
+      if (Object.keys(upd63).length) await createAdminClient(idc).from("ventas").update(upd63).eq("numero_contrato", numero);
     } catch {
       // Informativo/display; no bloquea la reserva.
     }
@@ -921,13 +1025,13 @@ async function reservarDesdeTarifarioInterno(input: ReservaInput, tenant: Tenant
       if (!v.ok) return fallarYRevertir(v.error);
     }
   }
-  const fin = await registrarFinancieroContrato(depsFinanciero(numero, tenant, hoyISO), {
-    numeroContrato: numero, tenant, costos: costosContrato, cxp, fecha: hoyISO,
+  const fin = await registrarFinancieroContrato(depsFinanciero(idc, numero, tenant, hoyISO), {
+    numeroContrato: numero, tenant, costos: costosContrato, cxp, fecha: hoyISO, contratoUid,
   });
   if (!fin.ok) return { ok: false, error: fin.error };
 
   revalidatePath("/dashboard/contratos");
-  return { ok: true, numero, ...(advertencias.length ? { advertencias } : {}) };
+  return { ok: true, numero, contratoUid, ...(advertencias.length ? { advertencias } : {}) };
 }
 
 // Costos y cuentas por pagar (CxP) de una reserva del tarifario — pasos 9 a 12 de `reservarDesdeTarifarioInterno`, extraídos SIN
@@ -941,8 +1045,10 @@ async function calcularFinancieroReserva(p: {
   datosVuelo: DatosVueloOrigen | null;
   costoAereo: number;
   hoyISO: string;
+  /** #120: neta cargada de un hotel bajo solicitud (el costo del hotel del contrato y su CxP son esa neta TOTAL exacta). */
+  solicitud?: { neta: NetaSolicitud };
 }): Promise<{ ok: true; cxp: CxPFinanciera[]; costosContrato: CostosContrato; serviciosEfectivos: ServicioEfectivo[] } | { ok: false; error: string }> {
-  const { input, datosVuelo, costoAereo, hoyISO } = p;
+  const { input, datosVuelo, costoAereo, hoyISO, solicitud } = p;
   const { meta, netoPorAcom, paxConSilla, totalPax, numNinos, numNinos2, lineasHab, serviciosIncluidos, oferta63 } = p.data;
   const { numMenoresDeDos, numInfantes } = menoresDelComputo(p.data, { infantesDeclarados: Number(input.infantes) || 0 });
   const esServicios = input.modulo === "servicios";
@@ -1002,13 +1108,19 @@ async function calcularFinancieroReserva(p: {
   let costoHotelTotal = 0;
   if (!esServicios && Object.keys(netoPorAcom).length) {
     try {
-      const admin = createAdminClient();
-      for (const l of lineasHab) { const per = netoPorAcom[l.acom]; if (per != null) costoHotelTotal += per * l.pax; }
-      if (numNinos > 0 && netoPorAcom["nino"] != null) costoHotelTotal += netoPorAcom["nino"] * numNinos;
-      if (numNinos2 > 0 && netoPorAcom["nino2"] != null) costoHotelTotal += netoPorAcom["nino2"] * numNinos2;
-      // Infante de hotel (0 = gratis): el neto que cobra el hotel por cada uno,
-      // menor de 2 años o de 2 (clase infante del hotel) — antes no se sumaba.
-      if (numInfantes > 0 && netoPorAcom["infante"] != null) costoHotelTotal += netoPorAcom["infante"] * numInfantes;
+      const admin = createAdminClient(); // identidad:n/a — lectura de catálogo/estado: no escribe tablas del contrato
+      // Misma fórmula que el carrito (fuente única, costosObligacionesCarrito.ts): con descuento por habitación suma
+      // habitaciones × neto exacto de la habitación. Infante de hotel (0 = gratis): el neto que cobra el hotel por cada uno.
+      costoHotelTotal = costoHotelPersona({ lineasHab, netoPorAcom, numNinos, numNinos2, netoHabitacionPorAcom: p.data.netoHabitacionPorAcom }, numInfantes);
+      costoHotelTotal -= p.data.beneficioNinoGratis?.costoNeto ?? 0; // #125: el hotel no cobra el niño gratis (solo el alojamiento promocionado)
+      // #120: el costo del hotel de una solicitud es la neta TOTAL cargada, exacta. La suma por tipo (adultos × neta + niños × neta) solo puede diferir de ella por el redondeo mínimo
+      // de centavos; cualquier otra diferencia es un error de cálculo y se rechaza antes de numerar.
+      if (solicitud) {
+        const rp = solicitud.neta.reparto;
+        if (Math.abs(costoHotelTotal - solicitud.neta.netaTotal) > toleranciaCentavos(rp.adultos + rp.ninos))
+          return { ok: false, error: "El costo del hotel calculado no coincide con la neta total cargada; pide una nueva valoración." };
+        costoHotelTotal = solicitud.neta.netaTotal;
+      }
       const { data: hprov, error: hprovErr } = await admin
         .from("hoteles").select("nombre, proveedores(nombre, aplica_retencion, pct_retencion)").eq("id", input.hotelId).maybeSingle();
       if (hprovErr) throw new Error(hprovErr.message);
@@ -1032,17 +1144,18 @@ async function calcularFinancieroReserva(p: {
   // dedup por servicioId (nunca solo por nombre).
   const serviciosEfectivos: ServicioEfectivo[] = [];
   // Costo NETO de servicios del contrato (opcionales del paso 11 + incluidos
-  // del 11-bis). Se escribe UNA sola vez, al final, para que
-  // `ventas.costo_receptivo` cuadre EXACTAMENTE con la suma de las CxP de
-  // servicio que crea este mismo flujo — de eso depende que
+  // del 11-bis), uno por servicio con el MISMO tipo que su CxP. Se escribe UNA
+  // sola vez, al final, repartido por columna (asistencia → `costo_asistencia`,
+  // tours/traslados y «otro» → `costo_receptivo`), para que las columnas de
+  // servicio cuadren EXACTAMENTE con la suma de las CxP de servicio que crea este mismo flujo — de eso depende que
   // `asegurarCuentasPorPagar` (cobertura por monto, ver cxpCobertura.ts) no
   // vuelva a crear una segunda cuenta por el mismo dinero, y que la
   // rentabilidad no muestre un margen inflado por un costo con CxP pero sin
   // columna.
-  let costoServiciosTotal = 0;
+  const costosServicios: { tipoCxp: string; costo: number }[] = [];
   if (input.servicios?.length) {
     try {
-      const admin = createAdminClient();
+      const admin = createAdminClient(); // identidad:n/a — lectura de catálogo/estado: no escribe tablas del contrato
       const [{ data: arm, error: armErr }, { data: gruposNet, error: gruposErr }, { data: tempsNet, error: tempsErr }] = await Promise.all([
         admin.from("armado_servicios")
           .select("servicio_id, modo, servicios_adicionales(precio_persona, precio_infante, recargo_individual, categoria, nombre, liquidacion, proveedor_id, proveedores(nombre, aplica_retencion, pct_retencion))")
@@ -1094,7 +1207,6 @@ async function calcularFinancieroReserva(p: {
       // Sin tarifa «GENERAL»: el costo sale de la vigencia aplicable (y de un rango de ESA vigencia por grupo); lo que no se pueda resolver lanza (el contrato
       // se deshace, igual que cualquier otro fallo de costo — B7). Los traslados con franjas horarias no se cobran por esta ruta: hay que cotizarlos desde el carrito.
       const conFranjasCosto = vigenciasConFranjas(tempsNet ?? []);
-      let costoReceptivo = 0;
       for (const s of arm ?? []) {
         const modo = (s.modo as string) === "grupo" ? "grupo" : "persona";
         const srv = s.servicios_adicionales as unknown as { precio_persona: number | null; precio_infante: number | null; recargo_individual: number | null; categoria: string | null; nombre: string; liquidacion: string | null; proveedor_id: number | null; proveedores: ProvFact } | null;
@@ -1117,8 +1229,8 @@ async function calcularFinancieroReserva(p: {
           modo, netoPersona, netoInfanteVigencia: nombreTemp ? netoInfTempServ.get(`${s.servicio_id}|${nombreTemp}`) : undefined, grupos, paxConSilla, numMenoresDeDos,
           liquidacion: srv?.liquidacion, nochesStay, totalPax, recargoIndividual: recTemp ?? 0,
         });
-        costoReceptivo += costoServ;
         const categoria = normalizarCategoriaServicio(srv?.categoria);
+        costosServicios.push({ tipoCxp: tipoProveedorCxpServicio(categoria), costo: costoServ });
         serviciosEfectivos.push({
           servicioId: s.servicio_id, nombre: srv?.nombre ?? "Servicio", categoria,
           incluido: false, costoNeto: costoServ, proveedorId: srv?.proveedor_id ?? null,
@@ -1128,7 +1240,6 @@ async function calcularFinancieroReserva(p: {
         // antes "otro" caía incorrectamente en "receptivo").
         pushCxP(tipoProveedorCxpServicio(categoria), srv?.nombre ?? "Servicio", costoServ, srv?.proveedores ?? null, null, { servicioId: s.servicio_id });
       }
-      costoServiciosTotal += costoReceptivo;
     } catch (e) {
       // FALLA CERRADO (B7), igual que el costo del hotel: un servicio del
       // contrato sin costo ni CxP es una deuda con el proveedor que el sistema
@@ -1147,7 +1258,7 @@ async function calcularFinancieroReserva(p: {
   // que su costo y su CxP no pueden faltar.
   if (serviciosIncluidos.length) {
     try {
-      const admin = createAdminClient();
+      const admin = createAdminClient(); // identidad:n/a — lectura de catálogo/estado: no escribe tablas del contrato
       const ids = serviciosIncluidos.map((s) => s.servicioId);
       const { data: provRows, error: provErr } = await admin
         .from("servicios_adicionales")
@@ -1163,7 +1274,7 @@ async function calcularFinancieroReserva(p: {
           // opcionales: su CxP existe, así que su costo tiene que existir
           // también (si no, la rentabilidad mostraría un margen inflado y
           // `asegurarCuentasPorPagar` vería cobertura sin costo).
-          costoServiciosTotal += s.costoNeto;
+          costosServicios.push({ tipoCxp: tipoProveedorCxpServicio(s.categoria), costo: s.costoNeto });
         }
       }
     } catch (e) {
@@ -1185,16 +1296,23 @@ async function calcularFinancieroReserva(p: {
   //     validado), así que no se reescribe aquí.
   const costosContrato: CostosContrato = {};
   if (costoHotelTotal > 0) costosContrato.costo_hotel = costoHotelTotal;
-  if (costoServiciosTotal > 0) costosContrato.costo_receptivo = costoServiciosTotal;
+  // Cada costo de servicio en su columna (la de su CxP): la asistencia médica NO es costo receptivo.
+  const porColumna = costosServicioPorColumna(costosServicios);
+  if (porColumna.costo_receptivo > 0) costosContrato.costo_receptivo = porColumna.costo_receptivo;
+  if (porColumna.costo_asistencia > 0) costosContrato.costo_asistencia = porColumna.costo_asistencia;
   // #63: en el modo de oferta con conversión por TRM las columnas de costo del contrato (en la moneda de la oferta: COP o USD) son la suma
   // de los equivalentes de SUS MISMAS CxP (cuya moneda de origen puede ser otra): costo y obligación no pueden divergir. El aéreo ya sale
   // en esa moneda desde el origen.
   if (oferta63) {
     const TIPOS_SERVICIO_63 = ["receptivo", "asistencia", "otro"];
     const hotel63 = sumaEquivalentesOferta63(cxp.filter((c) => c.tipo_proveedor === "hotel").map((c) => ({ valor: c.valor_total, moneda: c.moneda === "USD" ? "USD" as const : "COP" as const })), oferta63.moneda, oferta63.trm);
-    const servicios63 = sumaEquivalentesOferta63(cxp.filter((c) => TIPOS_SERVICIO_63.includes(c.tipo_proveedor)).map((c) => ({ valor: c.valor_total, moneda: c.moneda === "USD" ? "USD" as const : "COP" as const })), oferta63.moneda, oferta63.trm);
+    const equivalente63 = (tipos: string[]) => sumaEquivalentesOferta63(cxp.filter((c) => tipos.includes(c.tipo_proveedor)).map((c) => ({ valor: c.valor_total, moneda: c.moneda === "USD" ? "USD" as const : "COP" as const })), oferta63.moneda, oferta63.trm);
+    // Mismo reparto por columna que arriba, con los equivalentes en la moneda de la oferta de SUS mismas CxP.
+    const asistencia63 = equivalente63(["asistencia"]);
+    const servicios63 = equivalente63(TIPOS_SERVICIO_63.filter((t) => t !== "asistencia"));
     if (hotel63 > 0) costosContrato.costo_hotel = hotel63; else delete costosContrato.costo_hotel;
     if (servicios63 > 0) costosContrato.costo_receptivo = servicios63; else delete costosContrato.costo_receptivo;
+    if (asistencia63 > 0) costosContrato.costo_asistencia = asistencia63; else delete costosContrato.costo_asistencia;
   }
 
   return { ok: true, cxp, costosContrato, serviciosEfectivos };
@@ -1226,18 +1344,24 @@ function huellaDeOferta63(input: ReservaInput, data: ComputoReserva): string | n
 // llama a reservarDesdeTarifario (que sí genera número, sillas y CxP).
 export type CotizacionResult = { ok: true; id: number; avisoPersonas?: string } | { ok: false; error: string };
 
+// identidad:n/a — opera sobre una cotización (no un contrato): crear/editar/descartar la cotización por id
 export async function crearCotizacion(input: ReservaInput, opts?: { vigenciaHasta?: string }): Promise<CotizacionResult> {
-  const sb = await createClient();
+  return crearCotizacionInterna(input, opts);
+}
+
+// #120: `solicitud` (neta + id de la cotización pendiente) solo la pasa `asignarNetaSolicitud`, tras leer la neta de la base; no es parte de la acción exportada.
+async function crearCotizacionInterna(input: ReservaInput, opts?: { vigenciaHasta?: string }, solicitud?: { cotizacionId: number; tenant: string; neta: NetaSolicitud }): Promise<CotizacionResult> {
+  const sb = await createClient(); // identidad:n/a — cotización por id, no es un contrato (la guarda deja editar la cotización por id)
   if (!`${input.cliente.nombres ?? ""}${input.cliente.apellidos ?? ""}`.trim())
     return { ok: false, error: "El nombre del cliente es obligatorio." };
 
   const esServicios = input.modulo === "servicios";
   // #63 (E/F/G): revisiones de T0 de una salida dinámica — se leen ANTES de calcular nada. La base las compara de nuevo al guardar
   // la cotización y al aceptarla: cualquier cambio entre medias rechaza. Un error de lectura solo bloquea si la oferta es 63.
-  const t063 = input.salidaId && process.env.SUPABASE_SERVICE_ROLE_KEY ? await leerRevisiones63(createAdminClient(), input.paqueteId) : null;
-  const comp = await computarReserva(sb, input);
+  const t063 = input.salidaId && process.env.SUPABASE_SERVICE_ROLE_KEY ? await leerRevisiones63(createAdminClient(), input.paqueteId) : null; // identidad:n/a — lectura de catálogo/estado: no escribe tablas del contrato
+  const comp = await computarReserva(sb, input, solicitud && { neta: solicitud.neta });
   if (!comp.ok) return { ok: false, error: comp.error };
-  const { origen, meta, precioVenta, paxConSilla, totalPax, numNinos, numNinos2, lineasHab, serviciosItems, serviciosIncluidos, monedaReserva, cargoMascota, impuestoTotal } = comp.data;
+  const { origen, meta, precioVenta, paxConSilla, totalPax, numNinos, numNinos2, lineasHab, serviciosItems, serviciosIncluidos, monedaReserva, cargoMascota, ajusteRedondeo, beneficioNinoGratis, impuestoTotal } = comp.data;
   const { lineasMenores, numMenoresDeDos } = menoresDelComputo(comp.data, { infantesDeclarados: Number(input.infantes) || 0 });
   // Mismo resumen ÚNICO que usa `reservarDesdeTarifarioInterno` al convertir
   // (lib/reservar/serviciosPaquete.ts) — así la cotización ya muestra, antes
@@ -1263,7 +1387,7 @@ export async function crearCotizacion(input: ReservaInput, opts?: { vigenciaHast
   if (origen.tipo !== "ninguno") {
     if (!process.env.SUPABASE_SERVICE_ROLE_KEY)
       return { ok: false, error: "No se pudo resolver el origen del vuelo (configuración del servidor incompleta)." };
-    const rv = await resolverDatosVuelo(createAdminClient(), origen);
+    const rv = await resolverDatosVuelo(createAdminClient(), origen); // identidad:n/a — lectura de catálogo/estado: no escribe tablas del contrato
     if (!rv.ok) return { ok: false, error: rv.error };
     datosVueloSnap = rv.data;
   }
@@ -1303,10 +1427,29 @@ export async function crearCotizacion(input: ReservaInput, opts?: { vigenciaHast
   // #63: la cotización de una oferta en COP con TRM guarda la HUELLA de lo mostrado (no el costo N). Al convertirla se
   // recalcula; si el precio, el vuelo, la TRM o el tarifario publicado cambiaron, se exige reconfirmar con una nueva.
   const huella63 = huellaDeOferta63(input, comp.data);
+  // B2B individual del tarifario fuera de la oferta #63 (esa se congela aparte, arriba, con su propia huella): se
+  // resuelve el aliado y el plan de comisión AHORA MISMO (antes esto solo se calculaba al convertir — el aliado no
+  // veía, desde la cotización, los mismos números con los que se convertiría) y se guarda el bloque COMPLETO de
+  // términos — aliado, modalidad, moneda, PVP, BNC, porcentaje, comisión y total exigible — para compararlo como
+  // UN SOLO BLOQUE contra el recalculado al convertir (`reservarDesdeTarifarioInterno`). Una cotización sin este
+  // campo (anterior a este candado) se trata como "no verificable" al convertir, nunca como "sin cambios".
+  let terminosB2B: TerminosB2BIndividual | null = null;
+  if (aplicaCandadoTerminosB2B({ tipoAsesor: input.tipoAsesor, enOferta63: !!comp.data.oferta63 })) {
+    const lectorAliado = process.env.SUPABASE_SERVICE_ROLE_KEY ? createAdminClient() : sb; // identidad:n/a — lectura de catálogo/parámetros; no escribe tablas de contrato
+    const al = await resolverAliadoReserva(lectorAliado, input.tipoAsesor, input.aliadoId);
+    if (!al.ok) return { ok: false, error: al.error };
+    const plan = planComisionReserva({ modoCompra: input.modoCompra, precioVenta, impuesto: impuestoTotal, pct: al.pct, moneda: monedaReserva });
+    if (!plan.ok) return { ok: false, error: plan.error };
+    terminosB2B = {
+      aliadoId: al.aliadoId, modoCompra: plan.plan.modoCompra, moneda: monedaReserva,
+      pvp: precioVenta, impuesto: impuestoTotal, pct: al.pct, comision: plan.plan.comision, precioFinal: plan.plan.precioFinal,
+    };
+  }
   const inputPersistido = {
     ...input,
     pasajeros: pasajerosConRef,
     ...(huella63 ? { oferta63: { huella: huella63, modo: MODO_OFERTA_63, trm: comp.data.oferta63?.trm ?? null } } : {}),
+    ...(terminosB2B ? { terminosB2B } : {}),
   } as ReservaInput;
 
   const pasajerosSnap: Record<string, unknown>[] = pasajerosConRef.map((p, i) => ({
@@ -1393,6 +1536,9 @@ export async function crearCotizacion(input: ReservaInput, opts?: { vigenciaHast
       adultos: 0, ninos: 0, tarifa_adulto: cargoMascota.total, tarifa_nino: 0,
     });
   }
+  // #120: mismo residuo explícito en la cotización (los ítems suman el total congelado).
+  if (ajusteRedondeo) itemsSnap.push({ id: 202, descripcion: ajusteRedondeo.descripcion, adultos: 1, ninos: 0, tarifa_adulto: ajusteRedondeo.total, tarifa_nino: 0 });
+  if (beneficioNinoGratis) itemsSnap.push({ id: 203, descripcion: beneficioNinoGratis.descripcion, adultos: 1, ninos: 0, tarifa_adulto: beneficioNinoGratis.total, tarifa_nino: 0 });
 
   const detalle = { venta: ventaSnap, pasajeros: pasajerosSnap, hoteles: hotelesSnap, vuelos: vuelosSnap, items: itemsSnap };
 
@@ -1421,11 +1567,33 @@ export async function crearCotizacion(input: ReservaInput, opts?: { vigenciaHast
   if (!vigenciaRes.ok) return { ok: false, error: vigenciaRes.error };
   const vigencia = vigenciaRes.vigencia;
 
+  // #120: la cotización YA existe (pendiente_tarifa). La RPC congela la neta, el precio y el detalle y la pasa a abierta en una sola transacción, con candado de rol/tenant.
+  if (solicitud) {
+    const { data: pk } = await sb.from("armado_paquetes").select("pct_mk").eq("id", input.paqueteId).maybeSingle();
+    const { error: eNeta } = await sb.rpc("cargar_neta_solicitud", {
+      p_cotizacion: solicitud.cotizacionId, p_item_ref: ITEM_REF_HOTEL, p_neta: solicitud.neta.netaTotal, p_moneda: monedaReserva,
+      p_pct_mk: Number(pk?.pct_mk) || 0, p_precio_venta: precioVenta, p_detalle: detalle as unknown as Json, p_vigencia: vigencia,
+      // Elección de reparto CONGELADA (privada): modo, conteos e importes por tipo; el infante siempre $0.
+      p_modo: solicitud.neta.reparto.modo, p_adultos: solicitud.neta.reparto.adultos, p_ninos: solicitud.neta.reparto.ninos, p_infantes: solicitud.neta.reparto.infantes,
+      p_neta_adulto: solicitud.neta.reparto.netaAdulto, p_neta_nino: solicitud.neta.reparto.netaNino, p_neta_infante: 0,
+      // 350: el bloque de términos B2B (null si esta solicitud no es B2B) se escribe en `payload.terminosB2B`
+      // DENTRO de esta misma RPC — nunca con un update aparte, que reabriría la ventana «abierta pero sin
+      // términos» que este candado cierra.
+      p_terminos_b2b: terminosB2B as unknown as Json | null,
+    });
+    if (eNeta) return { ok: false, error: eNeta.message.replace(/^[A-Z_]+:\s*/, "") };
+    // Composición privada de la valoración (no altera precio, neta ni venta). Mejor esfuerzo; un reintento idéntico no duplica.
+    await guardarComposicionMejorEsfuerzo(createAdminClient, { cotizacionId: solicitud.cotizacionId, tenant: solicitud.tenant, hoteles: [{ ref: null, nombre: meta.hotel_nombre ?? null, composicion: comp.data.composicion }] });
+    revalidatePath("/dashboard/cotizaciones");
+    revalidatePath(`/dashboard/cotizaciones/${solicitud.cotizacionId}`);
+    return { ok: true, id: solicitud.cotizacionId };
+  }
+
   // El precio se calcula en el servidor (autoritativo) y el checkout debe servir
   // tanto a aliados B2B como a usuarios públicos. La RLS de `cotizaciones` es solo
   // para roles internos, así que el insert va por service-role cuando está
   // disponible (si no, cae al cliente con sesión = sólo internos).
-  const sbCot = process.env.SUPABASE_SERVICE_ROLE_KEY ? createAdminClient() : sb;
+  const sbCot = process.env.SUPABASE_SERVICE_ROLE_KEY ? createAdminClient() : sb; // identidad:n/a — cotización por id, no es un contrato (la guarda deja editar la cotización por id)
 
   const tenantCotizacion = ctx.tenant;
 
@@ -1435,7 +1603,7 @@ export async function crearCotizacion(input: ReservaInput, opts?: { vigenciaHast
   let row: { id: number };
   const oferta63 = comp.data.oferta63;
   if (oferta63) {
-    const admin = process.env.SUPABASE_SERVICE_ROLE_KEY ? createAdminClient() : null;
+    const admin = process.env.SUPABASE_SERVICE_ROLE_KEY ? createAdminClient() : null; // identidad:n/a — cotización por id, no es un contrato (la guarda deja editar la cotización por id)
     if (!admin) return { ok: false, error: "No se pudo guardar la cotización (configuración del servidor incompleta)." };
     if (!user) return { ok: false, error: "No autorizado." };
     if (!t063) return { ok: false, error: "No se pudo leer la configuración del paquete. Intenta nuevamente." };
@@ -1464,7 +1632,7 @@ export async function crearCotizacion(input: ReservaInput, opts?: { vigenciaHast
     if (input.tipoAsesor !== "interno") {
       const al63 = await resolverAliadoReserva(admin, input.tipoAsesor, input.aliadoId);
       if (!al63.ok) return { ok: false, error: al63.error };
-      const plan63 = planComisionReserva({ modoCompra: input.modoCompra, precioVenta, impuesto: impuestoTotal, pct: al63.pct });
+      const plan63 = planComisionReserva({ modoCompra: input.modoCompra, precioVenta, impuesto: impuestoTotal, pct: al63.pct, moneda: monedaReserva });
       if (!plan63.ok) return { ok: false, error: plan63.error };
       planB2b63 = construirPlanB2b63({ aliadoId: al63.aliadoId, tipoAsesor: input.tipoAsesor, plan: plan63.plan });
     }
@@ -1481,7 +1649,7 @@ export async function crearCotizacion(input: ReservaInput, opts?: { vigenciaHast
       vigencias: comp.data.vigencias63,
       hotel: hotel63,
       tramos: armarTramos63(datosFin),
-      items: armarItems63({ categoria: input.categoria, regimen: input.regimen, lineasHab, lineasMenores, serviciosItems, cargoMascota }),
+      items: armarItems63({ categoria: input.categoria, regimen: input.regimen, lineasHab, lineasMenores, serviciosItems, cargoMascota, beneficioNinoGratis }),
       costos: fin63.costosContrato,
       cxp: fin63.cxp,
       resumen: { tours_traslados: resumen63.toursTraslados ?? null, asistencia_medica: !!resumen63.asistenciaMedica },
@@ -1527,13 +1695,20 @@ export async function crearCotizacion(input: ReservaInput, opts?: { vigenciaHast
   row = row0;
   }
 
+  // Composición privada del precio (hotel, vuelo, servicios, markup global, redondeo) con lo que produjo el motor ahora. Mejor esfuerzo: no afecta la cotización.
+  if (process.env.SUPABASE_SERVICE_ROLE_KEY) {
+    let adminComp: ReturnType<typeof createAdminClient> | null = null;
+    try { adminComp = createAdminClient(); } catch { /* dato interno: sin cliente de servicio no se guarda, la cotización sigue */ } // identidad:n/a — cotización por id, no es un contrato (la guarda deja editar la cotización por id)
+    if (adminComp) await guardarComposicion(adminComp, { cotizacionId: row.id, tenant: tenantCotizacion, hoteles: [{ ref: null, nombre: meta.hotel_nombre ?? null, composicion: comp.data.composicion }] });
+  }
+
   // #42: sello del autor estable (la API no puede estamparlo: solo la función de la 219) y alta
   // del titular y los pasajeros identificados en el registro de personas, desde lo que se acaba
   // de persistir. La cotización ya quedó guardada: un fallo aquí no la deshace, deja un aviso
   // persistente en su ficha (con "Reintentar") y un log sin datos personales — nunca se ignora.
   let avisoPersonas: string | undefined;
   if (process.env.SUPABASE_SERVICE_ROLE_KEY && user) {
-    const alta = await altaPersonasCotizacion(createAdminClient(), {
+    const alta = await altaPersonasCotizacion(createAdminClient(), { // identidad:n/a — cotización por id, no es un contrato (la guarda deja editar la cotización por id)
       fila: { id: row.id, tenant: tenantCotizacion, tipo: "tarifario", payload: inputPersistido },
       usuarioId: user.id,
       sellar: true,
@@ -1551,14 +1726,66 @@ export async function crearCotizacion(input: ReservaInput, opts?: { vigenciaHast
   return avisoPersonas ? { ok: true, id: row.id, avisoPersonas } : { ok: true, id: row.id };
 }
 
+// #120 — Un operador autorizado carga la neta TOTAL del hotel de una solicitud y, si hay niños, elige «adultos» o «distribuir». Los conteos (adultos/niños/infantes) salen de
+// la solicitud guardada con las reglas de edad y de acomodación del hotel (nunca del navegador); se valida la elección y se recalcula el paquete COMPLETO con el motor de
+// siempre (markup del paquete, servicios, vuelo, impuesto, redondeo); la RPC congela neta + elección + precio + detalle y abre la cotización. Misma elección = no-op; otra
+// neta u otra distribución se rechaza. Roles: los de producto (`ESCRITURA.producto`), dentro de su agencia.
+// `entradaRaw`: un número (= neta total, hotel a adultos) o { netaTotal, modo, netaAdulto, netaNino, netaInfante }.
+// identidad:n/a — opera sobre una cotización (no un contrato): crear/editar/descartar la cotización por id
+export async function asignarNetaSolicitud(cotizacionId: number, entradaRaw: unknown, opts?: { vigenciaHasta?: string }): Promise<CotizacionResult> {
+  const sb = await createClient(); // identidad:n/a — cotización por id, no es un contrato (la guarda deja editar la cotización por id)
+  const { data: { user } } = await sb.auth.getUser();
+  if (!user) return { ok: false, error: "No autorizado." };
+  const { data: perfil } = await sb.from("usuarios").select("rol, activo").eq("id", user.id).maybeSingle();
+  if (!perfil?.activo || !puedeEscribir("producto", perfil.rol)) return { ok: false, error: "No tienes permiso para cargar la neta de un hotel." };
+  if (!Number.isInteger(cotizacionId) || cotizacionId <= 0) return { ok: false, error: "Cotización no válida." };
+  if (!process.env.SUPABASE_SERVICE_ROLE_KEY) return { ok: false, error: "No se pudo cargar la neta (configuración del servidor incompleta)." };
+  const admin = createAdminClient(); // identidad:n/a — cotización por id, no es un contrato (la guarda deja editar la cotización por id)
+  const { data: cot, error: eCot } = await admin.from("cotizaciones").select("estado, payload, tenant").eq("id", cotizacionId).maybeSingle();
+  if (eCot || !cot) return { ok: false, error: "Cotización no encontrada." };
+  const ctx = await contextoCotizacion();
+  if (!cot.tenant || !autorizaTenant(ctx, cot.tenant)) return { ok: false, error: "No tienes acceso a esta cotización." };
+  const payload = cot.payload as unknown as ReservaInput;
+  const { data: hotel } = await admin.from("hoteles").select("moneda").eq("id", payload.hotelId).maybeSingle();
+  const moneda: "COP" | "USD" = (hotel as { moneda?: string | null } | null)?.moneda === "USD" ? "USD" : "COP";
+  const previa = await netaCargada(admin, cotizacionId);
+  if (!previa.ok) return { ok: false, error: previa.error };
+  if (previa.neta) {
+    // Reintento: se interpreta con los conteos YA congelados (no se vuelven a calcular) y solo la MISMA elección es un no-op.
+    const c = previa.neta.reparto;
+    const r = validarReparto(entradaRaw, { adultos: c.adultos, ninos: c.ninos, infantes: c.infantes });
+    if (r.ok && mismaEleccion(previa.neta, { netaTotal: r.netaTotal, moneda: previa.neta.moneda, reparto: r.reparto })) return { ok: true, id: cotizacionId };
+    return { ok: false, error: "Esta solicitud ya tiene cargada otra neta u otra distribución; no se sobrescribe." };
+  }
+  if (!estaPendienteTarifa(cot.estado)) return { ok: false, error: "Esta cotización no está pendiente de tarifa." };
+  const ocupacion = await evaluarOcupacionHotel(admin, payload.hotelId, payload.habitaciones ?? {}, payload.edadesMenores ?? [], payload.adultosReales);
+  if (!ocupacion.ok) return { ok: false, error: ocupacion.error };
+  const v = validarReparto(entradaRaw, ocupacion.conteos);
+  if (!v.ok) return { ok: false, error: v.error };
+  const res = await crearCotizacionInterna(payload, { vigenciaHasta: opts?.vigenciaHasta }, { cotizacionId, tenant: cot.tenant, neta: { netaTotal: v.netaTotal, moneda, reparto: v.reparto } });
+  if (!res.ok) return res;
+  // La cotización ya está ABIERTA: ahora sí se registra al titular en el registro de personas (#42; la 219 solo admite abiertas). Un fallo aquí no deshace la valoración:
+  // queda el aviso persistente de la ficha ("Reintentar") y un log sin datos personales.
+  // #1: la solicitud ya quedó registrada al pedirse (migración 308); aquí se REPITE el alta idempotente por si aquel registro falló. El helper lee la fila REAL: la anonimia
+  // de una solicitud de visitante depende de sus columnas, no solo del tipo (el tipo de documento no se registra y debe coincidir con la primera alta).
+  const alta = await altaPersonasDeCotizacionGuardada(admin, cotizacionId, user.id, false);
+  if (!alta.ok) console.error(logPersonasCotizacion("reservar", cotizacionId, alta));
+  return res;
+}
+
 // Convierte una cotización en CONTRATO: corre el motor de reserva normal (genera
 // numero_contrato + sillas + CxP) con el payload guardado, y enlaza la cotización.
+// identidad:n/a — crea el contrato desde una cotización; el uid sale del INSERT (y es el que se usa para ligar la cotización)
 export async function convertirCotizacion(
   id: number, pasajeros?: PasajeroReserva[], override?: boolean, asesorInterno?: string, trmProvisional?: number | null,
   /** 235 (#90 F): moneda de cobro elegida (null = la de la oferta) y su TRM (solo si difiere). Se validan en el servidor; el navegador no decide nada. */
   monedaCobro?: string | null, trmCobro?: number | null,
+  /** TRM de COSTOS (pesos por dólar) de un contrato en USD con proveedores en dólares: la ingresa el personal interno; en COP se ignora. */
+  trmCosto?: unknown,
+  /** B2B individual del tarifario fuera de #63: el bloque COMPLETO de `terminosRecalculados` que una conversión previa (rechazada con `terminosNoVerificables: true`) mostró — aliado, modalidad, moneda, PVP, BNC, porcentaje, comisión y total exigible —, cuando la cotización es anterior al candado de términos (no trae `terminosB2B`). El servidor lo vuelve a comparar contra lo que recalcule AHORA — si algo cambió entre mostrar y aceptar, se rechaza otra vez con el bloque nuevo. Sin esto, esa cotización se detiene con `terminosNoVerificables: true` y el bloque vigente en `terminosRecalculados`. */
+  confirmarTerminosB2B?: TerminosB2BIndividual | null,
 ): Promise<ReservaResult> {
-  const sb = await createClient();
+  const sb = await createClient(); // identidad:n/a — lecturas previas a crear el contrato; lo que se escribe después usa clientes con la identidad del INSERT
   const { data: cot, error } = await sb
     .from("cotizaciones")
     .select("estado, payload, numero_contrato, tenant, modo, tipo, vigencia_hasta, fecha_salida")
@@ -1574,6 +1801,8 @@ export async function convertirCotizacion(
   if (cot.tipo === "manual") return { ok: false, error: "Esta es una cotización dinámica: se convierte en contrato desde su propia ficha." };
   if (cot.estado === "convertida" && cot.numero_contrato) return { ok: true, numero: cot.numero_contrato };
   if (cot.estado === "descartada") return { ok: false, error: "La cotización está descartada; no se puede convertir." };
+  // #120: una solicitud sin neta no tiene precio: no se convierte (además lo impide el trigger de la base).
+  if (estaPendienteTarifa(cot.estado)) return { ok: false, error: MENSAJE_PENDIENTE_TARIFA };
 
   // Sin tenant asignado no se convierte: no hay con qué estampar el contrato
   // (ver migración 153 — no se asume ningún tenant por defecto).
@@ -1605,16 +1834,24 @@ export async function convertirCotizacion(
   // nunca se re-deriva de forma independiente (ver reservarDesdeTarifarioInterno).
   // #63: el payload de una cotización en COP con TRM trae su `oferta63.huella`; viaja tal cual dentro del pedido y la
   // reserva la compara con lo que se va a cobrar (precio, vuelo, fechas, TRM y tarifario publicado).
-  const res = await reservarDesdeTarifarioInterno({ ...payload, pasajeros: pax, asesorInterno: asesor, oferta63: payload.oferta63 ? { ...payload.oferta63, cotizacionId: id, trmProvisional: trmProvisional ?? null, monedaCobro: monedaCobro ?? null, trmCobro: trmCobro ?? null } : payload.oferta63 }, cot.tenant as Tenant);
+  // #120: si la cotización nació de una solicitud, la neta cargada (y su precio congelado) vienen de la base, nunca del navegador.
+  let solicitudNeta: { neta: NetaSolicitud; precioCongelado: number } | undefined;
+  if (process.env.SUPABASE_SERVICE_ROLE_KEY) {
+    const nc = await netaCargada(createAdminClient(), id); // identidad:n/a — lectura de catálogo/estado: no escribe tablas del contrato
+    if (!nc.ok) return { ok: false, error: nc.error };
+    if (nc.neta) solicitudNeta = { neta: nc.neta, precioCongelado: nc.precioVenta };
+  }
+  const res = await reservarDesdeTarifarioInterno({ ...payload, pasajeros: pax, asesorInterno: asesor, oferta63: payload.oferta63 ? { ...payload.oferta63, cotizacionId: id, trmProvisional: trmProvisional ?? null, monedaCobro: monedaCobro ?? null, trmCobro: trmCobro ?? null } : payload.oferta63 }, cot.tenant as Tenant, solicitudNeta, { trmRecibida: trmCosto, esInterno: ctx.ok && ctx.interno !== false, confirmarTerminosB2B: confirmarTerminosB2B ?? null });
   if (!res.ok) return res;
 
-  await sb.from("cotizaciones").update({ estado: "convertida", numero_contrato: res.numero }).eq("id", id);
+  // #75: ligar la cotización al número exige la identidad del contrato que ESTE flujo acaba de crear.
+  await (await createClient(identidadDe(res.numero, res.contratoUid))).from("cotizaciones").update({ estado: "convertida", numero_contrato: res.numero }).eq("id", id);
   revalidatePath("/dashboard/cotizaciones");
   revalidatePath(`/dashboard/cotizaciones/${id}`);
   revalidatePath("/dashboard/contratos");
   // Reenvía `advertencias` de reservarDesdeTarifarioInterno — no
   // reconstruir el resultado a mano descartándolas en silencio.
-  return { ok: true, numero: res.numero, ...(res.advertencias?.length ? { advertencias: res.advertencias } : {}) };
+  return { ok: true, numero: res.numero, contratoUid: res.contratoUid, ...(res.advertencias?.length ? { advertencias: res.advertencias } : {}) };
 }
 
 // ── Fase 3: convertir una cotización COMBINADA del carrito en contrato(s) ──
@@ -1808,7 +2045,7 @@ async function validarBernaloParaConversion(
   // verificación vive en Paso 2, ver más abajo) — nunca debe depender de
   // `admin`/`sb` del llamador, que en ese punto todavía podría ser el
   // cliente de sesión.
-  const admin = createAdminClient();
+  const admin = createAdminClient(); // identidad:n/a — lectura de catálogo/estado: no escribe tablas del contrato
   const resultado = await computarReservaBernalo({
     paqueteId: it.paqueteId,
     hotelId: it.hotelId,
@@ -1912,6 +2149,7 @@ const ERROR_COTIZACION_FORMATO_ANTERIOR =
 // `advertencias` en el retorno: mismo criterio que ReservaResult (ver su
 // comentario) — hoy solo las llena el guardado best-effort de
 // nombres/apellidos/nacionalidad.
+// identidad:n/a — crea los contratos del carrito; el uid de cada uno sale de su INSERT y viaja en cotizaciones.detalle.identidades
 export async function convertirCotizacionCarrito(
   id: number,
   opts: {
@@ -1934,7 +2172,7 @@ export async function convertirCotizacionCarrito(
     costosManuales?: ({ costo: number; proveedor: string } | null)[];
   }
 ): Promise<{ ok: true; numeros: string[]; advertencias?: string[] } | { ok: false; error: string }> {
-  const sb = await createClient();
+  let sb = await createClient(); // identidad:n/a — lecturas previas a crear el contrato; lo que se escribe después usa clientes con la identidad del INSERT
   const { data: cot } = await sb
     .from("cotizaciones")
     .select("id, estado, tipo, payload, tenant, numero_contrato, detalle, moneda, vigencia_hasta, fecha_salida")
@@ -1973,7 +2211,7 @@ export async function convertirCotizacionCarrito(
   // (persona, un solo contrato) — si esta cotización YA quedó "convertida" en
   // un intento anterior, un reintento (doble clic, red lenta, etc.) NUNCA debe
   // volver a crear contratos/sillas/CxP: devuelve los números ya generados.
-  const detalleExistente = (cot.detalle ?? {}) as { contratos?: unknown; contratosPorGrupo?: Record<string, string>; agrupar?: string };
+  const detalleExistente = (cot.detalle ?? {}) as { contratos?: unknown; contratosPorGrupo?: Record<string, string>; agrupar?: string; identidades?: unknown };
   // 235: un REINTENTO no puede cambiar lo ya congelado (moneda ni TRM de cobro), ni siquiera si la cotización ya quedó convertida.
   const cmpCobro = compararConCongelado({
     eleccion: eleccionCobro,
@@ -1994,6 +2232,7 @@ export async function convertirCotizacionCarrito(
     if (cot.numero_contrato) return { ok: true, numeros: [cot.numero_contrato] };
   }
   if (cot.estado === "descartada") return { ok: false, error: "La cotización está descartada; no se puede convertir." };
+  if (estaPendienteTarifa(cot.estado)) return { ok: false, error: MENSAJE_PENDIENTE_TARIFA };
   // #40 E3: una abierta vencida no crea NINGÚN contrato nuevo (ni de los grupos pendientes de una conversión parcial): se rechaza antes de numerar,
   // reservar sillas o crear contrato/CxP/asientos. Los contratos ya creados no se tocan; una cotización completamente convertida ya salió arriba
   // con sus números, y al renovar la vigencia el reintento completa solo los grupos pendientes.
@@ -2194,7 +2433,7 @@ export async function convertirCotizacionCarrito(
   if (!process.env.SUPABASE_SERVICE_ROLE_KEY) {
     return { ok: false, error: "No se pudo crear la reserva (configuración del servidor incompleta)." };
   }
-  const admin = createAdminClient();
+  let admin = createAdminClient(); // identidad:n/a — lecturas previas a crear el contrato; tras el INSERT de cada grupo se reasigna con su identidad
 
   // Hallazgo confirmado (idempotencia, ronda 2): un grupo que YA generó su
   // contrato en un intento anterior se salta ANTES de reliquidar/validar sus
@@ -2209,6 +2448,9 @@ export async function convertirCotizacionCarrito(
   // 235: la elección de cobro viaja en CADA escritura de progreso, así que queda congelada desde el primer contrato (los reintentos la comparan arriba).
   const detalleBase = { ...((cot.detalle ?? {}) as Record<string, unknown>), cobro: { moneda: eleccionCobro.monedaCobro, trm: eleccionCobro.trmCobro } } as Record<string, unknown>;
   const numeros: string[] = [];
+  // #75: número → uid de cada contrato del carrito: los de llamadas anteriores se conservan en `cotizaciones.detalle.identidades` (el de su propio INSERT);
+  // nunca se resuelven por número. Los de ESTA llamada se agregan al crearse.
+  const identidadCreada: Record<string, string> = { ...parseIdentidad(detalleExistente.identidades) };
   // Fallas NO bloqueantes acumuladas de TODOS los grupos/contratos de este
   // carrito — mismo criterio que ReservaResult, ver su comentario.
   const advertencias: string[] = [];
@@ -2258,7 +2500,11 @@ export async function convertirCotizacionCarrito(
   // Quien firma como «elaboró»: el asesor elegido en pantalla o, si no se eligió (p. ej. superadmin), el usuario interno autenticado. Nunca se inventa.
   const firmaConversion = nombreQuienElabora(opts.asesorInterno, (await resolverFirmasSesion(sb)).elabora);
   // Plan B2B de cada contrato por crear (con los términos CONGELADOS y el PVP/impuesto VIVOS de sus unidades, ya comparados).
-  const planesB2BPorGrupo = new Map<string, PlanComisionReserva>();
+  // #14-A: recobro guardado en la cotización. Con plan B2B vive en `plan.recobro` + `lineas[].recobro`; sin plan (cotización interna a cliente final) en `payload.recobroCliente`.
+  // Un recobro malformado, o los dos a la vez, se rechaza ANTES de numerar: nunca se convierte «como si no hubiera recobro».
+  const recobroClienteLeido = leerRecobroClienteDePayload(cot.payload, itemsCrudos.map((it) => it.ref).filter((r): r is string => typeof r === "string"), planB2BCot != null);
+  if (!recobroClienteLeido.ok) return { ok: false, error: recobroClienteLeido.error };
+  const planesB2BPorGrupo = new Map<string, PlanGrupoB2B>();
   // #64: impuesto no comisionable del grupo (hoteles + manuales). Es lo que se escribe en `ventas.impuesto`, de donde la base recalcula la comisión.
   const impuestoB2BPorGrupo = new Map<string, number>();
 
@@ -2327,6 +2573,10 @@ export async function convertirCotizacionCarrito(
         aliadoId: null, plazo: "", pasajeros: it.__posiciones.map((pos) => opts.pasajeros[pos - 1]), servicios: [],
         // PVP fijo del infante (254): los tours cotizados para ESTE hotel (mismo `hotelRef` congelado) entran a la decisión igual que al cotizar.
         opcionalesInfante: tours.filter((t) => t.hotelRef != null && t.hotelRef === it.ref).map((t) => opcionalDeTourCarrito({ categoria: t.categoria, precio: Number(t.precio) || 0 })),
+        // BNC: esta conversión de carrito es B2B cuando `planB2BCot` viene resuelto del payload de la cotización
+        // (el mismo contexto que ya usa `compararLineasConCongeladas`) — `tipoAsesor` arriba se queda "interno" solo
+        // para el motor de precio.
+        exigirBncVerificada: planB2BCot != null,
       };
       const comp = await computarReserva(sb, reserva);
       if (!comp.ok) return { ok: false, error: `${it.hotelNombre}: ${comp.error}` };
@@ -2407,12 +2657,26 @@ export async function convertirCotizacionCarrito(
       ];
       const cmpLineas = compararLineasConCongeladas(planB2BCot, vivas, cot.moneda ?? "");
       if (!cmpLineas.ok) return { ok: false, error: cmpLineas.error };
-      const pg = planDeGrupoB2B(planB2BCot, vivas);
-      if (!pg.ok) return { ok: false, error: pg.error };
-      planesB2BPorGrupo.set(claveDeGrupo(grupo), pg.plan);
+      if (!planB2BCot.recobro) {
+        const pg = planDeGrupoB2B(planB2BCot, vivas);
+        if (!pg.ok) return { ok: false, error: pg.error };
+        planesB2BPorGrupo.set(claveDeGrupo(grupo), { ...pg.plan, totalAliado: pg.plan.comision ?? 0 });
+      }
       impuestoB2BPorGrupo.set(claveDeGrupo(grupo), vivas.reduce((s, l) => s + l.impuesto, 0));
     }
     gruposValidados.push({ grupo, validadosPersona, validadosBernalo });
+  }
+
+  // #14-A: con recobro, la participación del aliado se reparte entre TODOS los contratos de la cotización (también los ya convertidos en un intento anterior) a partir de las líneas CONGELADAS
+  // (que las vivas ya igualaron arriba): así cada contrato recibe SIEMPRE la misma parte en un reintento y la suma es exactamente la participación sellada.
+  if (planB2BCot?.recobro) {
+    const lineasPorGrupo = grupos.map((g) => {
+      const claves = new Set([...g.items.map((it) => it.ref ?? ""), ...g.tours.map((t) => `tour-${t.__idx}`), ...g.manuales.map((x) => `manual-${x.idx}`)]);
+      return planB2BCot.lineas.filter((l) => claves.has(l.clave));
+    });
+    const pl = planesDeGruposB2B(planB2BCot, lineasPorGrupo);
+    if (!pl.ok) return { ok: false, error: pl.error };
+    grupos.forEach((g, i) => planesB2BPorGrupo.set(claveDeGrupo(g), pl.planes[i]));
   }
 
   // ── Paso 2: crear un contrato por grupo, con TODOS sus hoteles/tours ──────
@@ -2452,7 +2716,7 @@ export async function convertirCotizacionCarrito(
   // Falla CERRADO a propósito: si no se puede leer el reloj de la base, se
   // aborta en vez de caer al reloj de Node — ese respaldo silencioso es
   // justamente la divergencia que este cambio elimina.
-  const { data: fechaServidor, error: errFechaServidor } = await createAdminClient()
+  const { data: fechaServidor, error: errFechaServidor } = await createAdminClient() // identidad:n/a — lectura de catálogo/estado: no escribe tablas del contrato
     .rpc("fecha_referencia_servidor");
   if (errFechaServidor || typeof fechaServidor !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(fechaServidor)) {
     return { ok: false, error: "No se pudo resolver la fecha de referencia del servidor. Inténtalo de nuevo." };
@@ -2737,14 +3001,32 @@ export async function convertirCotizacionCarrito(
     // comisión en NETO). `precio_venta`, el total de cobro y todo lo que depende de él (saldo, factura, portal) parten de ese importe.
     const planGrupoB2B = planB2BCot ? planesB2BPorGrupo.get(claveGrupo) ?? null : null;
     if (planB2BCot && !planGrupoB2B) return { ok: false, error: MENSAJE_COTIZACION_B2B_INVALIDA };
-    const precioExigibleGrupo = planGrupoB2B ? planGrupoB2B.precioFinal : precioTotal;
+    // #14-A: recobro de ESTE contrato (dentro de su precio, nunca en documentos del cliente). Con plan: el de su acuerdo; sin plan (cliente final): el de sus hoteles, 100 % de la empresa.
+    const recobroClienteGrupo = (recobroClienteLeido.valor?.lineas ?? []).filter((l) => grupo.items.some((it) => it.ref === l.clave)).reduce((x, l) => x + aCentavos(l.recobro), BigInt(0));
+    const recobroGrupo: { total: number; aliado: number; empresa: number } | null = planGrupoB2B?.recobro ?? (recobroClienteGrupo > BigInt(0) ? { total: Number(recobroClienteGrupo) / 100, aliado: 0, empresa: Number(recobroClienteGrupo) / 100 } : null);
+    const precioExigibleGrupo = planGrupoB2B ? planGrupoB2B.precioFinal : precioTotal + (recobroGrupo?.total ?? 0);
     // 235 (#90 F): el total a cobrar de ESTE contrato se convierte UNA sola vez desde su precio_venta (la oferta no cambia) y se congela en la cabecera.
     // Se calcula ANTES de reservar el número: un total inválido no gasta consecutivo.
     const cobroGrupo = cobroDeContratoCarrito({ precioVenta: precioExigibleGrupo, monedaContrato: monedaGrupo, eleccion: eleccionCobro });
     if (!cobroGrupo.ok) return { ok: false, error: numeros.length ? `${cobroGrupo.error} (los contratos ${numeros.join(", ")} sí quedaron completos)` : cobroGrupo.error };
+    // #94: resumen de precios por pasajero de ESTE contrato. Se decide ANTES de reservar el número, así un resumen inconsistente no gasta consecutivo ni deja nada a medias.
+    //   · la cotización NO trae resumen (histórica, o de un tipo que no lo genera, o con `resumenPendiente`) ⇒ no hay snapshot y el contrato se presenta como siempre;
+    //   · trae resumen y este grupo tiene hoteles ⇒ DEBE llegar al contrato: si no cuadra con lo exigible, la conversión se rechaza (nunca se cae en silencio al formato anterior).
+    const resumenGuardadoCot = (cot.detalle as { resumenPrecios?: unknown } | null)?.resumenPrecios ?? null;
+    const refsGrupoResumen = grupo.items.map((it) => it.ref).filter((r): r is string => typeof r === "string");
+    let resumenContrato: ReturnType<typeof resumenParaContrato> = null;
+    if (resumenGuardadoCot != null && refsGrupoResumen.length) {
+      resumenContrato = resumenParaContrato(resumenGuardadoCot, refsGrupoResumen,
+        { modalidad: planGrupoB2B?.modoCompra === "neta" ? "neto" : "pvp", moneda: monedaGrupo, totalCentavos: Math.round(precioExigibleGrupo * 100) });
+      if (!resumenContrato) {
+        const msg = "El resumen de precios por pasajero de la cotización no coincide con el total de este contrato (modalidad, moneda o importe). No se creó nada: genera la cotización de nuevo antes de convertirla.";
+        return { ok: false, error: numeros.length ? `${msg} (los contratos ${numeros.join(", ")} sí quedaron completos)` : msg };
+      }
+    }
     const numRes = await siguienteNumeroContrato(tenantCotizacion);
     if (!numRes.ok) return { ok: false, error: numRes.error };
     const numero = numRes.numero;
+    const reservaToken = numRes.reservaToken ?? null; // 287
 
     // ── Universo LOCAL de este contrato (B13, ronda 5; B17, ronda 6) ─────
     // ÚNICAMENTE la unión de posiciones asignadas a las UNIDADES DE ESTE
@@ -2810,8 +3092,13 @@ export async function convertirCotizacionCarrito(
     ];
     const resumenGrupo = resumirServiciosContrato(serviciosEfectivosGrupo);
 
+    // #75: la identidad de CADA contrato del carrito nace en su propio INSERT (uid fijado aquí; un RETURNING fallaría por RLS para el rol `venta`).
+    const contratoUid = randomUUID();
+    const idc = identidadDe(numero, contratoUid);
     const { error: ve } = await sb.from("ventas").insert({
       numero_contrato: numero,
+      reserva_token: reservaToken,
+      contrato_uid: contratoUid,
       // Conserva EXACTAMENTE el tenant de la cotización de origen (validado
       // arriba: no nulo, y el caller tiene acceso a él).
       tenant: tenantCotizacion,
@@ -2829,6 +3116,7 @@ export async function convertirCotizacionCarrito(
         : totalHotelesGrupo === 0 ? null : `${totalHotelesGrupo} hoteles`,
       // Lo EXIGIBLE del contrato: el PVP del carrito (`precioTotal`) o, en una venta B2B asistida, el de su plan (PVP, o PVP − comisión en NETO).
       precio_venta: precioExigibleGrupo,
+      ...(recobroGrupo ? { recobro_total: recobroGrupo.total, recobro_empresa: recobroGrupo.empresa, recobro_aliado: recobroGrupo.aliado } : {}),
       estado: "pendiente",
       // Migración 172 — mismo criterio que reservarDesdeTarifarioInterno.
       financiero_estado: "pendiente",
@@ -2869,6 +3157,9 @@ export async function convertirCotizacionCarrito(
       }
       return { ok: false, error: ve.message };
     }
+    identidadCreada[numero] = contratoUid;
+    sb = await createClient(idc); // todo lo que sigue al INSERT de este contrato declara su identidad
+    admin = createAdminClient(idc);
 
     // Igual que en `reservarDesdeTarifarioInterno`: con el contrato ya
     // insertado, ninguna salida por error puede dejarlo vivo — sería un
@@ -2876,7 +3167,7 @@ export async function convertirCotizacionCarrito(
     // Los contratos de grupos ANTERIORES que sí se completaron no se tocan:
     // están íntegros, y borrarlos sería inventar una anulación comercial.
     const fallarYRevertirGrupo = async (motivo: string): Promise<{ ok: false; error: string }> => {
-      const rev = await revertirContratoIncompleto({ rpc: rpcFinanciero }, numero, tenantCotizacion);
+      const rev = await revertirContratoIncompleto({ rpc: (fn, a) => rpcFinanciero(idc, fn, a) }, numero, tenantCotizacion);
       const yaCreados = numeros.length ? ` (los contratos ${numeros.join(", ")} sí quedaron completos)` : "";
       if (rev.ok) return { ok: false, error: `${motivo}${yaCreados}` };
       return {
@@ -3145,7 +3436,8 @@ export async function convertirCotizacionCarrito(
               fecha_salida: bq.fecha_regreso, orden: hIdx * 10 + 1,
             });
           }
-          await sb.from("contrato_vuelos").insert(tramos);
+          const { error: eVuelosBloqueo } = await sb.from("contrato_vuelos").insert(tramos);
+          if (eVuelosBloqueo) return fallarYRevertirGrupo(`No se pudo registrar el vuelo del hotel "${meta.hotel_nombre ?? it.hotelNombre}" del contrato: ${eVuelosBloqueo.message}`);
 
           // Menores de 2 años: pagan SOLO el fee de infante del bloqueo (migración
           // 226, precio = costo) y no ocupan silla (`paxConSilla` ya los excluye).
@@ -3159,23 +3451,34 @@ export async function convertirCotizacionCarrito(
         }
       }
 
-      const itemsHotel: { numero_contrato: string; descripcion: string; adultos: number; ninos: number; tarifa_adulto: number; tarifa_nino: number; orden: number; modo_precio?: "total"; valor_total?: number }[] = [];
+      const itemsHotel: { numero_contrato: string; descripcion: string; adultos: number; ninos: number; tarifa_adulto: number; tarifa_nino: number; orden: number; modo_precio?: "total" | "por_persona"; valor_total?: number | null }[] = [];
       lineasHab.forEach((l, i) => itemsHotel.push({
         numero_contrato: numero, descripcion: `${l.habitaciones} hab ${ACOM_ROOM_LABEL[l.acom]} (${l.pax} pax) · ${it.categoria} / ${it.regimen}`,
         adultos: l.pax, ninos: 0, tarifa_adulto: l.pvp, tarifa_nino: 0, orden: hIdx * 300 + i,
       }));
+      // #14-A: el recobro de esta unidad (de las líneas congeladas del plan o del recobro de cliente final) entra a la tarifa de ADULTO sin nombrarse; las filas de adulto se parten solo si dentro
+      // de una fila los adultos llevan centavos distintos. La suma de las filas = precio del hotel + su recobro, exacta.
+      const recobroUnidadCent = aCentavos(planB2BCot ? (planB2BCot.lineas.find((l) => l.clave === it.ref)?.recobro ?? 0) : (recobroClienteLeido.valor?.lineas.find((l) => l.clave === it.ref)?.recobro ?? 0));
+      if (recobroUnidadCent > BigInt(0)) {
+        const adultosUnidad = lineasHab.reduce((n, l) => n + l.pax, 0);
+        const aplicado = aplicarRecobroAFilasAdulto(itemsHotel, recobroPorAdultoDeUnidad(recobroUnidadCent, adultosUnidad));
+        if (!aplicado.ok) return fallarYRevertirGrupo(`No se pudo aplicar el recobro a las tarifas de adulto de "${meta.hotel_nombre ?? it.hotelNombre}": ${aplicado.error}`);
+        itemsHotel.splice(0, itemsHotel.length, ...aplicado.valor);
+      }
       // Menores (migración 226): una fila por clase de hotel y por tarifa (menor
       // de 2 años = tarifa de infante; 2+ = adulto en vuelo y servicios).
       for (const lm of lineasMenores) {
         itemsHotel.push({ numero_contrato: numero, descripcion: descripcionLineaMenor(lm, it.categoria, it.regimen), adultos: 0, ninos: lm.cantidad, tarifa_adulto: 0, tarifa_nino: lm.tarifa, orden: hIdx * 300 + ordenLineaMenor(lm) });
       }
+      // #125: niño gratis por habitación de ESTE hotel (solo su alojamiento): línea firmada; el residual de servicios por grupo se calcula sin ella.
+      if (comp.beneficioNinoGratis) itemsHotel.push({ numero_contrato: numero, descripcion: `${meta.hotel_nombre ?? it.hotelNombre} · ${comp.beneficioNinoGratis.descripcion}`, adultos: 1, ninos: 0, tarifa_adulto: comp.beneficioNinoGratis.total, tarifa_nino: 0, orden: hIdx * 300 + 203 });
       // Servicios incluidos por GRUPO: su cargo (ya dentro de `comp.precioVenta`,
       // una sola vez) no va en ninguna fila de habitación/menores. El total del
       // documento del contrato es la suma de sus líneas, así que sin esta línea
       // mostraba menos que `ventas.precio_venta` y que la cotización (que sí la
       // tiene, checkout/actions.ts). Misma regla y mismo helper: fail-closed.
       const rResidual = calcularResidualServiciosIncluidosPorGrupo({
-        precioVenta: comp.precioVenta, lineasHab,
+        precioVenta: comp.precioVenta, lineasHab, ajusteVisible: comp.beneficioNinoGratis?.total ?? 0,
         numNinos: 0, tarifaNino: null,
         numNinos2: 0, tarifaNino2: null,
         numInfantes: 0, tarifaInfante: null,
@@ -3189,7 +3492,12 @@ export async function convertirCotizacionCarrito(
           modo_precio: "total", valor_total: rResidual.residual,
         });
       }
-      if (itemsHotel.length) await sb.from("contrato_items").insert(itemsHotel);
+      // Un insert en bloque con filas de forma distinta (la del servicio por grupo trae modo_precio/valor_total y las demás no) deja modo_precio (NOT NULL) en null y la base lo rechaza: se hace explícito en todas.
+      for (const fila of itemsHotel) { fila.modo_precio ??= "por_persona"; fila.valor_total ??= null; }
+      if (itemsHotel.length) {
+        const { error: eItemsHotel } = await sb.from("contrato_items").insert(itemsHotel);
+        if (eItemsHotel) return fallarYRevertirGrupo(`No se pudieron registrar los ítems del hotel "${meta.hotel_nombre ?? it.hotelNombre}" del contrato: ${eItemsHotel.message}`);
+      }
 
       const costoHotel = costoHotelPersona(comp, numInfantes);
       costoHotelTotal += costoHotel;
@@ -3329,7 +3637,8 @@ export async function convertirCotizacionCarrito(
         numero_contrato: numero, descripcion: `Servicio · ${t.nombre}${alcancePorTour.has(t.__idx) ? ` (${etiquetaAlcanceTraslado(alcancePorTour.get(t.__idx))})` : ""}${t.destino ? ` — ${t.destino}` : ""}`,
         adultos: 1, ninos: 0, tarifa_adulto: t.precio, tarifa_nino: 0, orden: 9000 + i,
       }));
-      await sb.from("contrato_items").insert(itemsTours);
+      const { error: eItemsTours } = await sb.from("contrato_items").insert(itemsTours);
+      if (eItemsTours) return fallarYRevertirGrupo(`No se pudieron registrar los servicios del contrato: ${eItemsTours.message}`);
       // Sin fuente de condición propia (servicios_adicionales no la tiene) —
       // neutro (% normal configurable), mismo criterio que traslado/
       // asistencia/otro en componentesManual.ts.
@@ -3459,7 +3768,7 @@ export async function convertirCotizacionCarrito(
         componentes: componentesCondicion,
         moneda: monedaGrupo,
         trm: trmCond,
-        precioTotalMoneda: precioTotal,
+        precioTotalMoneda: precioTotal + (recobroGrupo?.total ?? 0),
         fechaPago: hoyServidor,
         usuarioId: usuarioCond.id,
       });
@@ -3472,9 +3781,8 @@ export async function convertirCotizacionCarrito(
     // cobertura sin costo. Se calcula de la MISMA lista que se va a insertar,
     // así ambos números salen de una sola fuente.
     if (estadoObligaciones.error) return fallarYRevertirGrupo(estadoObligaciones.error);
-    const costoServiciosCarrito = cxp
-      .filter((r) => r.servicio_id != null)
-      .reduce((acc, r) => acc + (Number(r.valor_total) || 0), 0);
+    const serviciosCarrito = costosServicioPorColumna(cxp.filter((r) => r.servicio_id != null).map((r) => ({ tipoCxp: r.tipo_proveedor, costo: Number(r.valor_total) || 0 })));
+    const costoServiciosCarrito = serviciosCarrito.costo_receptivo + serviciosCarrito.costo_asistencia;
     // ESCRITURA FINANCIERA ATÓMICA (B7), igual que en el flujo del tarifario:
     // costos y CxP en UNA transacción. Antes eran dos escrituras sueltas SIN
     // chequeo de error — si cualquiera fallaba, este flujo seguía de largo y
@@ -3483,14 +3791,24 @@ export async function convertirCotizacionCarrito(
     if (costoAereoTotal > 0 || costoHotelTotal > 0 || costoServiciosCarrito > 0 || costoOtrosManual > 0) {
       costosGrupo.costo_aereo = costoAereoTotal;
       costosGrupo.costo_hotel = costoHotelTotal;
-      if (costoServiciosCarrito > 0) costosGrupo.costo_receptivo = costoServiciosCarrito;
+      if (serviciosCarrito.costo_receptivo > 0) costosGrupo.costo_receptivo = serviciosCarrito.costo_receptivo;
+      if (serviciosCarrito.costo_asistencia > 0) costosGrupo.costo_asistencia = serviciosCarrito.costo_asistencia;
       if (costoOtrosManual > 0) costosGrupo.otros_costos = costoOtrosManual;
     }
     // Igual que el flujo individual, debe cerrar el estado aunque el payload
     // financiero sea vacío.
+    // #94: el resumen se congela ANTES del cierre financiero: mientras el contrato es `pendiente` un fallo lo revierte completo con el mecanismo de siempre
+    // (`fallarYRevertirGrupo`), y un contrato ya válido nunca se revierte ni se completa a medias. Reintentar la conversión rehace solo este grupo.
+    if (resumenContrato) {
+      const { error: eResumen } = await admin.from("contrato_resumen_precios").insert({ numero_contrato: numero, resumen: resumenContrato as unknown as Json });
+      if (eResumen) {
+        registrarErrorTecnico("convertir_cotizacion", numero, "resumen_precios", "insert", eResumen);
+        return fallarYRevertirGrupo(`No se pudo guardar el resumen de precios del contrato ${numero}: ${eResumen.message}. El contrato no quedó creado; vuelve a intentarlo.`);
+      }
+    }
     const fin = await registrarFinancieroContrato(
-      depsFinanciero(numero, tenantCotizacion, hoyServidor),
-      { numeroContrato: numero, tenant: tenantCotizacion, costos: costosGrupo, cxp, fecha: hoyServidor }
+      depsFinanciero(idc, numero, tenantCotizacion, hoyServidor),
+      { numeroContrato: numero, tenant: tenantCotizacion, costos: costosGrupo, cxp, fecha: hoyServidor, contratoUid }
     );
     // `registrarFinancieroContrato` YA revirtió este contrato (o dijo por
     // qué no pudo) — acá solo se agrega qué contratos del carrito sí
@@ -3508,7 +3826,7 @@ export async function convertirCotizacionCarrito(
     // comparar desde el primer grupo que complete, no solo al final.
     contratosPorGrupo[claveGrupo] = numero;
     const { error: eDetalleGrupo } = await sb.from("cotizaciones").update({
-      detalle: { ...detalleBase, contratos: numeros, contratosPorGrupo, agrupar: opts.agrupar },
+      detalle: { ...detalleBase, contratos: numeros, contratosPorGrupo, agrupar: opts.agrupar, identidades: identidadCreada },
     }).eq("id", id);
     // Hallazgo confirmado (idempotencia, ronda 2): si esta escritura falla,
     // el progreso NO quedó durable — un reintento no sabría que este grupo
@@ -3526,10 +3844,11 @@ export async function convertirCotizacionCarrito(
     }
   }
 
-  const { error: eDetalleFinal } = await sb.from("cotizaciones").update({
+  // #75: ligar la cotización al número exige la identidad de los contratos que ESTE flujo acaba de crear.
+  const { error: eDetalleFinal } = await (await createClient(identidadCreada)).from("cotizaciones").update({
     estado: "convertida",
     numero_contrato: numeros[0],
-    detalle: { ...detalleBase, contratos: numeros, contratosPorGrupo, agrupar: opts.agrupar },
+    detalle: { ...detalleBase, contratos: numeros, contratosPorGrupo, agrupar: opts.agrupar, identidades: identidadCreada },
   }).eq("id", id);
   if (eDetalleFinal) {
     return {
@@ -3544,12 +3863,13 @@ export async function convertirCotizacionCarrito(
   return { ok: true, numeros, ...(advertencias.length ? { advertencias } : {}) };
 }
 
+// identidad:n/a — opera sobre una cotización (no un contrato): crear/editar/descartar la cotización por id
 export async function actualizarVigenciaCotizacion(id: number, vigenciaHasta: string): Promise<{ ok: boolean; error?: string }> {
   const ctx = await contextoCotizacion();
   if (!ctx.ok) return { ok: false, error: "No autorizado." };
   // #40 E3: cambiar o renovar la vigencia es solo del personal interno; un aliado B2B activo de la misma agencia pasa `contextoCotizacion` pero no esta puerta.
   if (ctx.interno === false) return { ok: false, error: "No tienes permiso para cambiar la vigencia." };
-  const sb = await createClient();
+  const sb = await createClient(); // identidad:n/a — cotización por id, no es un contrato (la guarda deja editar la cotización por id)
   let lectura = sb.from("cotizaciones").select("fecha_salida").eq("id", id).eq("estado", "abierta");
   if (!ctx.superadmin) lectura = lectura.eq("tenant", ctx.tenant);
   const { data: cot, error: errorLectura } = await lectura.maybeSingle();
@@ -3574,10 +3894,11 @@ export async function actualizarVigenciaCotizacion(id: number, vigenciaHasta: st
   return { ok: true };
 }
 
+// identidad:n/a — opera sobre una cotización (no un contrato): crear/editar/descartar la cotización por id
 export async function descartarCotizacion(id: number): Promise<{ ok: boolean; error?: string }> {
   const ctx = await contextoCotizacion();
   if (!ctx.ok) return { ok: false, error: "No autorizado." };
-  const sb = await createClient();
+  const sb = await createClient(); // identidad:n/a — cotización por id, no es un contrato (la guarda deja editar la cotización por id)
 
   // A3 (auditoría 164): una cotización con pagos previos ACTIVOS/APLICADOS no se
   // puede descartar — el candado AUTORITATIVO es el trigger de BD
@@ -3585,7 +3906,7 @@ export async function descartarCotizacion(id: number): Promise<{ ok: boolean; er
   // directo). Aquí hay una pre-comprobación de solo lectura para dar un mensaje
   // limpio ANTES de intentar el update; el trigger sigue siendo el respaldo si un
   // pago cae en la carrera entre la pre-comprobación y el update.
-  const admin = createAdminClient();
+  const admin = createAdminClient(); // identidad:n/a — cotización por id, no es un contrato (la guarda deja editar la cotización por id)
   const { count: activos } = await admin
     .from("cotizacion_pagos_previos")
     .select("id", { count: "exact", head: true })
@@ -3598,7 +3919,7 @@ export async function descartarCotizacion(id: number): Promise<{ ok: boolean; er
     };
   }
 
-  let q = sb.from("cotizaciones").update({ estado: "descartada" }).eq("id", id).eq("estado", "abierta");
+  let q = sb.from("cotizaciones").update({ estado: "descartada" }).eq("id", id).in("estado", ["abierta", "pendiente_tarifa"]);
   if (!ctx.superadmin) q = q.eq("tenant", ctx.tenant);
   const { data, error } = await q.select("id");
   if (error) {
@@ -3618,8 +3939,9 @@ export async function descartarCotizacion(id: number): Promise<{ ok: boolean; er
 }
 
 // ── Confirmar venta: sillas en_plazo -> confirmada ─────────────────────────
-export async function confirmarVenta(numeroContrato: string): Promise<{ ok: boolean; error?: string }> {
-  const sb = await createClient();
+export async function confirmarVenta(numeroContrato: string, identidad: IdentidadContrato): Promise<{ ok: boolean; error?: string }> {
+  const id = parseIdentidad(identidad);
+  const sb = await createClient(id);
   // W7 (§6.8), migración 197: la venta y sus sillas se confirman en UNA
   // transacción de la base (`confirmar_venta`). La función corre con la RLS
   // de quien llama (lee y actualiza `ventas` con su sesión, como antes) y
@@ -3627,12 +3949,14 @@ export async function confirmarVenta(numeroContrato: string): Promise<{ ok: bool
   // financiera incompleta (financiero_estado='pendiente') NUNCA se confirma.
   // Si cualquier parte falla, no cambia nada. Ya no necesita la clave de
   // servicio ni hay "compensación" en dos pasos.
-  const { error } = await sb.rpc("confirmar_venta", { p_numero: numeroContrato });
-  if (error) return { ok: false, error: mensajeErrorRpc(error).error };
+  const { data: confData, error } = await sb.rpc("confirmar_venta", { p_numero: numeroContrato });
+  if (error) return { ok: false, error: mensajeSiIdentidad(error) ?? mensajeErrorRpc(error).error };
+  // 288 (#75): las CxP previstas nacieron en la base dentro de esta confirmación; su asiento (best-effort, idempotente) se postea aquí y, si falla, lo repone el reconciliador.
+  await postearAsientosDeObligaciones(numeroContrato, idsCxpMaterializadas(confData), id);
   // Respaldo: si el contrato aún no tiene cuentas por pagar (p. ej. venía de
   // legacy o se creó manual), generarlas desde sus costos al confirmar. No debe
   // tumbar la confirmación si falla.
-  try { await asegurarCuentasPorPagar(numeroContrato); } catch { /* no bloquear la confirmación */ }
+  try { await asegurarCuentasPorPagar(numeroContrato, id); } catch { /* no bloquear la confirmación */ }
   revalidatePath(`/dashboard/contratos/${numeroContrato}`);
   revalidatePath("/dashboard/contratos");
   return { ok: true };
@@ -3720,6 +4044,7 @@ function sumarDias(fecha: string, dias: number): string {
 // las etapas atadas al mismo `flujo_id` — antes esta Server Action solo
 // medía "contexto" y nada más, lo que no permitía diagnosticar el botón
 // "Generar reserva" de Programas más allá del gate de autorización.
+// identidad:n/a — crea el contrato; el uid sale del INSERT
 export async function reservarPrograma(input: ReservaProgramaInput): Promise<ReservaProgramaResultado> {
   const flujoId = generarFlujoId();
   const medir = crearMedidor("reservar_programa", flujoId);
@@ -3746,6 +4071,7 @@ export async function reservarPrograma(input: ReservaProgramaInput): Promise<Res
  * PR #409 — Términos B2B (PVP o NETO) que el servidor liquidaría HOY para esta selección, para que el asesor los vea ANTES de generar. Corre el mismo
  * cuerpo de `reservarPrograma` y se detiene antes de numerar: no crea contrato, CxP, comisión ni asiento. Mismo gate de personal interno.
  */
+// identidad:n/a — solo lectura (vista previa de términos): no escribe tablas del contrato
 export async function terminosB2BPrograma(input: ReservaProgramaInput): Promise<{ ok: true; terminos: TerminosVisibles } | { ok: false; error: string }> {
   const flujoId = generarFlujoId();
   const salida: CapturaTerminosB2B = {};
@@ -3797,7 +4123,8 @@ async function reservarProgramaInterno(
   // en `lib/contrato/contexto.ts`) — antes se creaba aquí ANTES del gate,
   // así que un intento rechazado también pagaba el costo de un cliente
   // (barato, pero innecesario) que nunca se llegaba a usar.
-  const { tenant, sb } = ctx;
+  const { tenant } = ctx;
+  let sb = ctx.sb; // #75: tras el INSERT se reasigna a un cliente que declara la identidad del contrato recién creado
 
   // Fallas NO bloqueantes que SÍ se reportan (ver el comentario de
   // ReservaResult) — hoy solo las llena el guardado best-effort de
@@ -3929,6 +4256,9 @@ async function reservarProgramaInterno(
     const incluidas = nochesIncluidasPrograma(prog);
     if (!incluidas.ok) return _rechazarValidacionPrograma({ ok: false, error: incluidas.error });
     const nochesIncluidas = incluidas.noches;
+    // Entrega L: el viaje completo (noches del programa + adicionales) respeta la estadía máxima.
+    const vViaje = validarNochesViaje(nochesIncluidas + est.nochesAdicionales);
+    if (!vViaje.ok) return _rechazarValidacionPrograma(vViaje);
     const catalogoCliente = clienteCatalogoHoteles(sb);
     const cat = await cargarCatalogoHoteles88(catalogoCliente, input.programaId);
     if (!cat.ok) return _errorValidacionPrograma("error_consulta_catalogo_hoteles", cat.error);
@@ -4149,7 +4479,7 @@ async function reservarProgramaInterno(
     if (al.aliado.tipo !== input.tipoAsesor) {
       return _rechazarValidacionPrograma({ ok: false, error: `El aliado elegido es de tipo "${al.aliado.tipo}", no "${input.tipoAsesor}".` });
     }
-    const plan = planComisionReserva({ modoCompra: input.modoCompra, precioVenta, impuesto: impuestoVenta ?? 0, pct: al.aliado.pct });
+    const plan = planComisionReserva({ modoCompra: input.modoCompra, precioVenta, impuesto: impuestoVenta ?? 0, pct: al.aliado.pct, moneda: prog.moneda });
     if (!plan.ok) return _rechazarValidacionPrograma({ ok: false, error: plan.error });
     aliadoPrograma = al.aliado;
     planB2B = plan.plan;
@@ -4185,6 +4515,7 @@ async function reservarProgramaInterno(
     return { ok: false, error: numRes.error };
   }
   const numero = numRes.numero;
+  const reservaToken = numRes.reservaToken ?? null; // 287
 
   const canal = input.tipoAsesor === "interno" ? "B2C" : "B2B";
   // Todo contrato lleva ASESOR INTERNO (quien firma/vende internamente y a quien
@@ -4197,8 +4528,13 @@ async function reservarProgramaInterno(
 
   // 5) Venta (cabecera) — nace PENDIENTE, en la moneda del programa
   const _tVenta0 = performance.now();
+  // #75: la identidad nace en el propio INSERT (uid fijado aquí; un RETURNING fallaría por RLS para el rol `venta`).
+  const contratoUid = randomUUID();
+  const idc = identidadDe(numero, contratoUid);
   const { error: ve } = await sb.from("ventas").insert({
     numero_contrato: numero,
+    reserva_token: reservaToken,
+    contrato_uid: contratoUid,
     tenant,
     // PR #409: NETO ⇒ cliente = aliado (identidad del catálogo) y la persona queda como titular; PVP con comisión y B2C ⇒ cliente = la persona.
     ...camposClienteVenta({ modo: planB2B?.modoCompra ?? null, fiscal: aliadoPrograma?.fiscal ?? null, titular: titularDeCliente(input.cliente) }),
@@ -4246,6 +4582,7 @@ async function reservarProgramaInterno(
     registrarErrorTecnico("reservar_programa", flujoId, "insert_venta", "error_insert_venta", ve);
     return { ok: false, error: MSG_ERROR_GUARDAR_RESERVA };
   }
+  sb = await createClient(idc); // todo lo que sigue al INSERT declara la identidad del contrato recién creado
 
   // 5.b) PR #409 — comisión B2B: la crea la base (`registrar_comision_b2b_reserva`, valida usuario, rol, tenant, aliado y venta, y recalcula con la
   // misma regla del plan). Si falla, el contrato se revierte completo: nunca queda un contrato B2B sin su comisión.
@@ -4254,7 +4591,7 @@ async function reservarProgramaInterno(
     if (!com.ok) {
       elevarEstadoFlujo(estado, "error");
       registrarErrorTecnico("reservar_programa", flujoId, "comision_b2b", "error_comision_b2b", com.error);
-      const rev = await revertirContratoIncompleto({ rpc: rpcFinanciero }, numero, tenant);
+      const rev = await revertirContratoIncompleto({ rpc: (fn, a) => rpcFinanciero(idc, fn, a) }, numero, tenant);
       return {
         ok: false,
         error: rev.ok ? com.error : `${com.error} · Además, el contrato ${numero} quedó creado a medias y no se pudo deshacer automáticamente (${rev.error ?? "motivo desconocido"}): revísalo antes de volver a reservar.`,
@@ -4267,7 +4604,7 @@ async function reservarProgramaInterno(
   // por precio_venta completo, condicionado por su propia fila real de
   // `programas` (ya traída arriba, sin re-consultar).
   if (process.env.SUPABASE_SERVICE_ROLE_KEY) {
-    const adminCond = createAdminClient();
+    const adminCond = createAdminClient(idc);
     const { data: { user: usuarioCond } } = await sb.auth.getUser();
     if (usuarioCond) {
       const fechaPagoCond = fechaNegocio();
@@ -4308,7 +4645,7 @@ async function reservarProgramaInterno(
     // pasajeros e ítems. Si la reversión misma falla, el error nombra el contrato y este sigue 'pendiente' (no confirmable, recuperable).
     let mensaje = MSG_ERROR_GUARDAR_RESERVA;
     if (estanciaEntrada || aliadoPrograma) {
-      const rev = await revertirContratoIncompleto({ rpc: rpcFinanciero }, numero, tenant);
+      const rev = await revertirContratoIncompleto({ rpc: (fn, a) => rpcFinanciero(idc, fn, a) }, numero, tenant);
       if (!rev.ok) {
         registrarErrorTecnico("reservar_programa", flujoId, "insert_hijas", "error_revertir_contrato", rev.error);
         mensaje = `${MSG_ERROR_GUARDAR_RESERVA} El contrato ${numero} quedó creado a medias y no se pudo deshacer automáticamente: revísalo antes de volver a reservar.`;
@@ -4330,7 +4667,7 @@ async function reservarProgramaInterno(
     if (!process.env.SUPABASE_SERVICE_ROLE_KEY) return _errorHijas("sin_service_role_para_pasajeros", null);
     const { data: { user: actorPasajeros } } = await sb.auth.getUser();
     if (!actorPasajeros) return _errorHijas("sin_usuario_para_pasajeros", null);
-    const admin = createAdminClient();
+    const admin = createAdminClient(idc);
     const payloadPasajeros = payloadGuardarPasajeros(
       input.pasajeros.map((p) => ({
         nombre: `${p.nombres ?? ""} ${p.apellidos ?? ""}`.trim(),
@@ -4391,7 +4728,7 @@ async function reservarProgramaInterno(
   // Si la transición falla, se revierte el contrato pendiente (y se avisa si la reversión también falla).
   if (aliadoPrograma && !estanciaEntrada) {
     const completar = process.env.SUPABASE_SERVICE_ROLE_KEY
-      ? await createAdminClient().from("ventas").update({ financiero_estado: "completo", financiero_actualizado_en: new Date().toISOString() }).eq("numero_contrato", numero)
+      ? await createAdminClient(idc).from("ventas").update({ financiero_estado: "completo", financiero_actualizado_en: new Date().toISOString() }).eq("numero_contrato", numero)
       : { error: { message: "falta la clave de servicio para completar el contrato" } };
     if (completar.error) return _errorHijas("completar_b2b", completar.error);
   }
@@ -4404,7 +4741,7 @@ async function reservarProgramaInterno(
     const habitaciones = Object.fromEntries(
       Object.entries(input.paxPorAcom).filter(([, n]) => Number(n) > 0).map(([a, n]) => [a, Number(n)])
     );
-    const { error: errorEstancia } = await createAdminClient().from("contrato_programa_estancia").insert({
+    const { error: errorEstancia } = await createAdminClient(idc).from("contrato_programa_estancia").insert({
       numero_contrato: numero,
       programa_id: input.programaId,
       hotel_id: estanciaEntrada.hotel.id,
@@ -4433,7 +4770,7 @@ async function reservarProgramaInterno(
   // 7.c) #88 — registro de costo de la estancia (netos, asistencia total y TRM de costos). Va ANTES de la escritura financiera: si falla, el
   //      contrato se revierte; después de ella el contrato ya está completo y no se puede deshacer.
   if (estanciaEntrada && liq.estancia) {
-    const { error: errorCosto } = await createAdminClient().from("contrato_programa_estancia_costo").insert({
+    const { error: errorCosto } = await createAdminClient(idc).from("contrato_programa_estancia_costo").insert({
       numero_contrato: numero,
       moneda: prog.moneda,
       neto_base: liq.costoNetoBase,
@@ -4536,7 +4873,7 @@ async function reservarProgramaInterno(
       }));
     }
     const costosFin: CostosContrato = { costo_receptivo: liq.costoNeto, ...(liq.costoAsistencia > 0 ? { costo_asistencia: liq.costoAsistencia } : {}) };
-    const fin = await registrarFinancieroContrato(depsFinanciero(numero, tenant, fechaFin), { numeroContrato: numero, tenant, costos: costosFin, cxp: cxpFin, fecha: fechaFin });
+    const fin = await registrarFinancieroContrato(depsFinanciero(idc, numero, tenant, fechaFin), { numeroContrato: numero, tenant, costos: costosFin, cxp: cxpFin, fecha: fechaFin, contratoUid });
     registrarEtapa("reservar_programa", flujoId, "cxp_programa", Math.round(performance.now() - _tFin0), fin.ok ? (fin.avisos.length ? "parcial" : "ok") : "error");
     if (!fin.ok) {
       elevarEstadoFlujo(estado, "error");
@@ -4547,7 +4884,7 @@ async function reservarProgramaInterno(
     for (const aviso of fin.avisos) advertencias.push(aviso);
     if (fin.avisos.length) elevarEstadoFlujo(estado, "parcial");
     revalidatePath("/dashboard/contratos");
-    return { ok: true, numero, ...(advertencias.length ? { advertencias } : {}) };
+    return { ok: true, numero, contratoUid, ...(advertencias.length ? { advertencias } : {}) };
   }
 
   // 9) Cuenta por pagar al proveedor del programa (neto, en la moneda del
@@ -4560,7 +4897,7 @@ async function reservarProgramaInterno(
   if (costoNeto > 0 && process.env.SUPABASE_SERVICE_ROLE_KEY) {
     _huboBloqueCxp = true;
     try {
-      const admin = createAdminClient();
+      const admin = createAdminClient(idc);
       const pr = prog.proveedores as unknown as { nombre: string | null; aplica_retencion: boolean | null; pct_retencion: number | null } | null;
       const { error: updateError } = await admin.from("ventas").update({ costo_receptivo: costoNeto }).eq("numero_contrato", numero);
       if (updateError) {
@@ -4568,7 +4905,7 @@ async function reservarProgramaInterno(
         registrarErrorTecnico("reservar_programa", flujoId, "cxp_programa", "error_update_costo", updateError);
       }
       const fechaProg = fechaNegocio();
-      const { data: cProg, error: cProgError } = await admin.from("cuentas_por_pagar").insert({
+      const filaCxpProg = {
         numero_contrato: numero,
         proveedor: pr?.nombre ?? null,
         tipo_proveedor: "programa",
@@ -4579,7 +4916,14 @@ async function reservarProgramaInterno(
         aplica_retencion: pr?.aplica_retencion ?? false,
         pct_retencion: Number(pr?.pct_retencion) || 0,
         observaciones: "Generado automáticamente desde el tarifario (programa)",
-      }).select("id").single();
+      };
+      // 288 (#75): la reserva nace PENDIENTE y una obligación no se crea hasta confirmar → la base la guarda como PREVISTA. Si el contrato ya no
+      // está pendiente (o la 288 aún no se aplicó), el camino de siempre.
+      const { data: prevProg } = await admin.rpc("prevista_cxp_aplicar", { p_numero: numero, p_eliminar: [], p_actualizar: [], p_insertar: [filaCxpProg] as unknown as Json });
+      const quedoPrevista = (prevProg as { aplicado?: boolean } | null)?.aplicado === true;
+      const { data: cProg, error: cProgError } = quedoPrevista
+        ? { data: null, error: null }
+        : await admin.from("cuentas_por_pagar").insert(filaCxpProg).select("id").single();
       if (cProgError) {
         _resultadoCxp = "error";
         registrarErrorTecnico("reservar_programa", flujoId, "cxp_programa", "error_insert_cxp", cProgError);
@@ -4608,5 +4952,5 @@ async function reservarProgramaInterno(
   }
 
   revalidatePath("/dashboard/contratos");
-  return { ok: true, numero, ...(advertencias.length ? { advertencias } : {}) };
+  return { ok: true, numero, contratoUid, ...(advertencias.length ? { advertencias } : {}) };
 }

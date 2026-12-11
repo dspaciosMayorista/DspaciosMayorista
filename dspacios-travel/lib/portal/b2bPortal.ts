@@ -17,7 +17,7 @@
  */
 import { ROLES_INTERNOS } from "@/lib/constants";
 import { cobroDeVenta } from "@/lib/finanzas/cobro";
-import { abiertaConSalidaPasada, cotizacionVencida } from "@/lib/cotizacion/vigencia";
+import { abiertaConSalidaPasada, cotizacionVencida, sumarDiasISO } from "@/lib/cotizacion/vigencia";
 
 export type Relacion = "propio" | "participacion";
 export type Origen = "directa" | "asistida";
@@ -126,6 +126,28 @@ export function salidasVigentes(ventas: VentaPortal[]): VentaPortal[] {
   return ventas.filter((v) => v.relacion === "propio" && !!v.fecha_salida && !contratoAnulado(v));
 }
 
+/**
+ * #99: salidas de contratos PROPIOS no anulados entre `hoy` y `hoy + dias`, ambos inclusive (fechas de negocio Bogotá,
+ * comparación de texto ISO). Orden: salida ascendente y, a igualdad, número de contrato ascendente. Única fuente del
+ * contador del inicio y del listado de Mis ventas. La participación por comisión nunca entra (`salidasVigentes`).
+ */
+export function salidasProximasRango(ventas: VentaPortal[], hoy: string, dias = 30): VentaPortal[] {
+  const tope = sumarDiasISO(hoy, dias);
+  return salidasVigentes(ventas)
+    .filter((v) => (v.fecha_salida as string) >= hoy && (v.fecha_salida as string) <= tope)
+    .sort((a, b) => String(a.fecha_salida).localeCompare(String(b.fecha_salida)) || a.numero_contrato.localeCompare(b.numero_contrato));
+}
+
+/**
+ * #96: último contrato primero. Compara el consecutivo NUMÉRICO (sin prefijo MIN- ni guion),
+ * no el texto, para que «00-0999» y «00-10000» no se ordenen mal por longitud.
+ * Empate (mismo consecutivo en Mayorista y Minorista): texto completo descendente, estable.
+ */
+export function ordenarContratosDesc<T extends { numero_contrato: string }>(filas: T[]): T[] {
+  const n = (s: string) => Number((s.match(/(\d+)\s*$/) ?? [])[1] ?? -1);
+  return [...filas].sort((a, b) => n(b.numero_contrato) - n(a.numero_contrato) || (a.numero_contrato < b.numero_contrato ? 1 : a.numero_contrato > b.numero_contrato ? -1 : 0));
+}
+
 export type ResumenInicio = {
   cotizacionesVigentes: number;
   ventasPropias: number;
@@ -145,9 +167,6 @@ export function resumenInicio(a: {
   diasProximos?: number;
 }): ResumenInicio {
   const dias = a.diasProximos ?? 30;
-  const limite = new Date(`${a.hoy}T00:00:00Z`);
-  limite.setUTCDate(limite.getUTCDate() + dias);
-  const tope = limite.toISOString().slice(0, 10);
   const conSaldo = a.cartera.filter((f) => f.saldo > 0);
   return {
     cotizacionesVigentes: a.cotizaciones.filter((c) => estadoCotizacion(c, a.hoy) === "vigente").length,
@@ -156,7 +175,7 @@ export function resumenInicio(a: {
     contratosConSaldo: conSaldo.length,
     saldoPorMoneda: sumarPorMoneda(conSaldo.map((f) => ({ moneda: f.moneda, monto: f.saldo }))),
     comisionPorCobrarPorMoneda: sumarPorMoneda(a.comisiones),
-    salidasProximas: salidasVigentes(a.ventas).filter((v) => (v.fecha_salida as string) >= a.hoy && (v.fecha_salida as string) <= tope).length,
+    salidasProximas: salidasProximasRango(a.ventas, a.hoy, dias).length,
   };
 }
 
@@ -165,8 +184,10 @@ export type DocumentosContrato = {
   tenant: string | null;
   /** Enlace público del contrato (`/c/[token]`); null si el contrato no tiene token. */
   contratoToken: string | null;
-  /** Vouchers con contenido generado (`/voucher/[token]`). */
+  /** Vouchers con contenido generado (`/voucher/[token]`) de un contrato 100 % pagado (el servidor ya filtró: #53, 307). */
   vouchers: { token: string; tipo: string | null }[];
+  /** Hay voucher preparado pero NO se enlaza porque el contrato no está 100 % pagado (o no se pudo verificar el pago: falla cerrado). */
+  voucherRetenido: boolean;
   /** Siempre existe para un contrato propio (aunque no tenga abonos). */
   estadoCuenta: true;
   recibos: { id: number; fecha: string | null }[];
@@ -175,7 +196,7 @@ export type DocumentosContrato = {
 export type VoucherPortal = { numero_contrato: string; tipo: string | null; share_token: string | null; contenido: unknown };
 
 /** Una fila por contrato PROPIO; un documento sin fuente real queda vacío (la pantalla muestra «No disponible», nunca un enlace). */
-export function documentosDe(ventas: VentaPortal[], vouchers: VoucherPortal[], abonos: AbonoPortal[]): DocumentosContrato[] {
+export function documentosDe(ventas: VentaPortal[], vouchers: VoucherPortal[], abonos: AbonoPortal[], retenidos: ReadonlySet<string> = new Set()): DocumentosContrato[] {
   return ventas
     .filter((v) => v.relacion === "propio")
     .map((v) => ({
@@ -185,6 +206,7 @@ export function documentosDe(ventas: VentaPortal[], vouchers: VoucherPortal[], a
       vouchers: vouchers
         .filter((x) => x.numero_contrato === v.numero_contrato && !!x.share_token && x.contenido != null)
         .map((x) => ({ token: String(x.share_token), tipo: x.tipo ?? null })),
+      voucherRetenido: retenidos.has(v.numero_contrato),
       estadoCuenta: true as const,
       recibos: abonos
         .filter((a) => a.numero_contrato === v.numero_contrato)

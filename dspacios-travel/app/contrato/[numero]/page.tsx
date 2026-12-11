@@ -10,8 +10,10 @@ import { tituloDocumento } from "@/lib/utils/tituloDocumento";
 import { Eye } from "lucide-react";
 import { resolverCondicionesContrato } from "@/lib/contrato/condicionesContrato";
 import { habitacionesBernaloDeContrato } from "@/lib/reservar/alojamientoBernaloDocumento";
+import { leerResumenContrato } from "@/lib/contrato/resumenPreciosContrato";
 import { condicionesTarifaParaRender } from "@/lib/calc/condicionesTarifa";
-import { netoTotalExigibleDeContrato } from "@/lib/contrato/netoContrato.server";
+import { netoTotalExigibleDeContrato, terminosNetoAjusteDeContrato } from "@/lib/contrato/netoContrato.server";
+import { cargarAcuerdoMinimo } from "@/lib/contrato/acuerdoMinimo";
 import { cobroDeVenta } from "@/lib/finanzas/cobro";
 
 // ¿Quien mira puede ver el contrato COMPLETO, o solo la parte comercial?
@@ -77,6 +79,7 @@ export default async function ContratoImprimiblePage({
     { data: overridesCondiciones },
     habitacionesBernalo,
     { data: estancia },
+    resumenContrato,
   ] = await Promise.all([
     // Las dos vistas, no las tablas base: desde la migración 144 el rol
     // `venta` no lee `ventas`, y desde la 148 tampoco `contrato_vuelos`.
@@ -106,6 +109,8 @@ export default async function ContratoImprimiblePage({
     habitacionesBernaloDeContrato(numero),
     // #88: foto de la estancia (sin netos); la RLS decide quién la ve. Sin la migración 244 simplemente no hay fila.
     sb.from("contrato_programa_estancia").select("*").eq("numero_contrato", numero).maybeSingle(),
+    // #94: resumen de precios por pasajero congelado al convertir (solo importes de cara al cliente). Sin fila = contrato histórico (presentación de siempre); un error de lectura se LANZA, no se disfraza de histórico.
+    leerResumenContrato(sb, numero),
   ]);
 
   if (!venta) notFound();
@@ -113,9 +118,13 @@ export default async function ContratoImprimiblePage({
   // #30: la modalidad se pregunta DESPUÉS de que la RLS ya autorizó este
   // contrato (la consulta de arriba). Solo vuelve el total exigible de un
   // contrato NETO (o null), nunca la comisión del aliado.
-  const [agencia, netoTotalExigible] = await Promise.all([
+  // (ronda dic-2026, 4ª vuelta): `terminosNetoAjuste` — BNC/%/modalidad/recobro congelados de la MISMA venta —
+  // para trasladar el efecto del ajuste de redondeo (#120) con la liquidación real; `null` cae a la razón
+  // aproximada de siempre dentro de `ContratoDocumento`.
+  const [agencia, netoTotalExigible, terminosNetoAjuste] = await Promise.all([
     agenciaDe((venta.tenant as Tenant | null) ?? undefined),
     netoTotalExigibleDeContrato(numero),
+    terminosNetoAjusteDeContrato(numero),
   ]);
 
   const totalPagado = (abonos ?? []).reduce(
@@ -125,10 +134,12 @@ export default async function ContratoImprimiblePage({
   const hotelesConNota = adjuntarNotaRegimen(hoteles ?? [], planes ?? []).map((h) => ({
     ...h, condiciones_tarifa: condicionesTarifaParaRender(h.condiciones_tarifa),
   }));
+  // #53 (307): el mínimo vigente lo fija el acuerdo de superadmin (si hay); NETO y PVP se resuelven igual. Lectura de servidor, ya autorizado el contrato.
+  const acuerdoMinimo = await cargarAcuerdoMinimo(numero);
   const condicionesResueltas = resolverCondicionesContrato(
     (contratoCondiciones ?? []) as unknown as Parameters<typeof resolverCondicionesContrato>[0],
     (overridesCondiciones ?? []) as unknown as Parameters<typeof resolverCondicionesContrato>[1],
-    { monedaContrato: cobroDeVenta(venta).moneda, precioVenta: cobroDeVenta(venta).total, fechaViaje: venta.fecha_salida },
+    { monedaContrato: cobroDeVenta(venta).moneda, precioVenta: cobroDeVenta(venta).total, fechaViaje: venta.fecha_salida, acuerdo: acuerdoMinimo.estado === "acuerdo" ? acuerdoMinimo.acuerdo : null, minimoNoVerificable: acuerdoMinimo.estado === "error" },
   );
 
   return (
@@ -178,7 +189,9 @@ export default async function ContratoImprimiblePage({
             agencia={agencia}
             condiciones={condicionesResueltas}
             habitacionesBernalo={habitacionesBernalo}
+            resumenPrecios={resumenContrato}
             netoTotalExigible={netoTotalExigible}
+            terminosNetoAjuste={terminosNetoAjuste}
             estancia={estancia}
           />
         </div>

@@ -1,3 +1,5 @@
+import Link from "next/link";
+import { KeyRound } from "lucide-react";
 import { redirect } from "next/navigation";
 import { Outfit, Plus_Jakarta_Sans } from "next/font/google";
 import { createClient } from "@/lib/supabase/server";
@@ -10,6 +12,7 @@ import { Logo } from "@/components/Logo";
 import { modulosConsultables, miRol } from "@/lib/roles";
 import { tenantContext } from "@/lib/tenant.server";
 import { TenantSwitcher } from "./TenantSwitcher";
+import { CampanaAvisos } from "@/components/avisos/CampanaAvisos";
 import { AvisoContextoAgencia } from "./AvisoContextoAgencia";
 import { POWERED_BY } from "@/lib/contrato/plantilla";
 import styles from "./DashboardShell.module.css";
@@ -48,6 +51,7 @@ const NAV: NavItem[] = [
     modulo: "contratos",
     children: [{ href: "/dashboard/contratos/nuevo", label: "Nuevo contrato" }],
   },
+  { href: "/dashboard/gestion-contratos", label: "Gestión de contratos", iconKey: "gestion", modulo: "gestion_contratos", rolesPermitidos: ["superadmin"] },
   // Importador de histórico — SOLO visible en la agencia Minorista (ítem propio y
   // visible, no enterrado como sub-ítem, para encontrarlo fácil al probar).
   { href: "/dashboard/contratos/importar", label: "Importar histórico", iconKey: "importar", soloMinorista: true, rolesPermitidos: ["superadmin", "administracion"] },
@@ -206,6 +210,8 @@ export default async function DashboardLayout({
               </span>
             )}
             {switcher}
+            <CampanaAvisos />
+            <Link href="/cuenta/contrasena" aria-label="Cambiar contraseña" title="Cambiar contraseña" className="inline-flex items-center rounded p-1 text-xs hover:underline" style={{ color: "var(--dash-ink-muted)" }}><KeyRound size={15} aria-hidden /></Link>
             <LogoutButton className="text-xs" />
           </div>
         </div>
@@ -222,7 +228,7 @@ export default async function DashboardLayout({
           entera hace scroll (un solo scrollbar); sidebar y topbar quedan
           fijos (sticky). Sin scroll interno propio. */}
       <div className="flex min-w-0 flex-1 flex-col">
-        <Topbar userLabel={userLabel} rol={rol} fecha={fecha} switcher={switcher} logout={<LogoutButton />} />
+        <Topbar userLabel={userLabel} rol={rol} fecha={fecha} switcher={switcher} logout={<LogoutButton />} avisos={<CampanaAvisos />} />
         {/* `relative`: contenedor de posicionamiento para el `LoadingScreen`
             no-fullscreen de `(dashboard)/loading.tsx` — así su overlay cubre
             solo esta área de contenido (no vuelve a tapar el sidebar/topbar

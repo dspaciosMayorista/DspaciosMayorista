@@ -61,6 +61,7 @@ const NAVEGACION = datos(`
   export function notFound() { throw new Error('NEXT_NOT_FOUND'); }
 `);
 const SUPABASE_SERVER = datos(`export async function createClient() { return ${G}.sb; }`);
+const SUPABASE_ADMIN = datos(`export function createAdminClient() { return ${G}.sb; }`);
 
 registerHooks({
   resolve(specifier, context, nextResolve) {
@@ -74,6 +75,7 @@ registerHooks({
     }
     // Ningún módulo de esta prueba debe cargar el cliente real (next/headers): todos reciben el doble.
     if (specifier === "@/lib/supabase/server") return { url: SUPABASE_SERVER, shortCircuit: true };
+    if (specifier === "@/lib/supabase/admin") return { url: SUPABASE_ADMIN, shortCircuit: true };
     return nextResolve(specifier, context);
   },
 });
@@ -160,7 +162,7 @@ function tablasPagina(o: Parameters<typeof tablasBase>[0] = {}, extra: Tablas = 
       { id: 217, nombre: "Hotel Juan Dolio", zona: null, destino_id: D.JUAN_DOLIO, moneda: "COP", activo: true },
       { id: 218, nombre: "Hotel Santo Domingo", zona: null, destino_id: D.SANTO_DOMINGO, moneda: "COP", activo: true },
     ],
-    servicios_adicionales: [], armado_hoteles: [], armado_servicios: [], tarifario_resultado: [], salidas_dinamicas: [],
+    servicios_adicionales: [], armado_hoteles: [], armado_servicios: [], tarifario_resultado: [], tarifario_fila_oculta: [], salidas_dinamicas: [],
     ...extra,
   };
 }

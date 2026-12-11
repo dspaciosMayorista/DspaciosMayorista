@@ -33,11 +33,13 @@
 // ─────────────────────────────────────────────────────────────────────────
 
 import { type AcomRoom } from "../acomodaciones.ts";
+import type { CargoMenorUnidad } from "../reservar/cargosMenoresUnidad.ts";
 import {
   validarHabitacionesOcupacion,
   type HabitacionOcupacionEntrada,
   type HabitacionOcupacionValidada,
 } from "../reservar/ocupacionPorHabitacion.ts";
+import { validarEdadesGeneralesHotel } from "../calc/reglaEdadTarifa.ts";
 import { distribuirOcupacionUnidad } from "./distribucionOcupacionUnidad.ts";
 import { resolverCapacidadTarifaUnidad } from "./capacidadTarifaUnidad.ts";
 import type { HotelBernaloDescubierto } from "./datosBernalo.ts";
@@ -81,6 +83,8 @@ export type OpcionUnidadConfirmada = {
   fechaIda: string;
   fechaRegreso: string;
   ocupacion: { id: string; acom: AcomRoom; adultos: number; edadesMenores: number[] }[];
+  /** #126-B: cargo explícito de cada menor (incluido / por noche / por estadía / paga como adulto); sin netos ni brutos. Vacío si no viajan menores. */
+  menores?: CargoMenorUnidad[];
 };
 
 /** Veredicto CONFIRMADO por hotel — solo estas dos formas pueden afirmarse:
@@ -120,7 +124,9 @@ export type DisponibilidadUnidadHotel =
  */
 export type VeredictoHotelUnidad =
   | { tipo: "veredicto"; valor: DisponibilidadUnidadHotel; parcial?: boolean }
-  | { tipo: "inconcluyente"; hotelId: number; motivo: string };
+  | { tipo: "inconcluyente"; hotelId: number; motivo: string }
+  // O3/U1: veredicto CON fundamento — con menores declarados el hotel no tiene su configuración obligatoria de edades; `motivo` es accionable y se muestra tal cual.
+  | { tipo: "bloqueado_edades"; hotelId: number; hotelNombre: string | null; paqueteId: number; motivo: string };
 
 /** Orden de las opciones confirmadas de un hotel: menor `precioVenta`
  * primero (esa es la preseleccionada por defecto en la tarjeta); en empate,
@@ -204,7 +210,7 @@ export type EntradaComputarDisponibilidad = {
  * `OpcionUnidadConfirmada`; ninguno de los demás cruza esta frontera porque
  * este tipo ni siquiera los declara. */
 export type ResultadoComputarDisponibilidad =
-  | { ok: true; precioVenta: number; moneda: string; paxTotal: number }
+  | { ok: true; precioVenta: number; moneda: string; paxTotal: number; menores?: CargoMenorUnidad[] }
   | { ok: false; codigo: string; mensaje: string };
 
 export type EntradaEvaluarHotelUnidad = {
@@ -268,6 +274,14 @@ export async function evaluarDisponibilidadHotelUnidad(
   // un veredicto real, no una inconcluyencia.
   if (edadesMenores.length > 0 && fila.adults_only) {
     return { tipo: "veredicto", valor: { hotelId, estado: "sin_disponibilidad" } };
+  }
+
+  // O3/U1: con menores, la configuración de edades del hotel es obligatoria — una regla explícita de la tarifa publicada no la reemplaza. Solo adultos no la consulta.
+  if (edadesMenores.length > 0) {
+    const g = validarEdadesGeneralesHotel({ infanteMax: fila.edad_infante_max, ninoMax: fila.edad_nino_max }, ofertas[0]?.hotelNombre ?? null);
+    if (!g.ok) {
+      return { tipo: "bloqueado_edades", hotelId, hotelNombre: ofertas[0]?.hotelNombre ?? null, paqueteId: ofertas[0]?.paqueteId ?? 0, motivo: g.error };
+    }
   }
 
   // Cierre de la UX de la tarjeta: la evaluación YA NO se corta en el primer
@@ -369,6 +383,7 @@ export async function evaluarDisponibilidadHotelUnidad(
         fechaIda,
         fechaRegreso,
         ocupacion,
+        menores: (resultado.menores ?? []).map((m) => ({ habitacion: m.habitacion, edad: m.edad, clase: m.clase, cobro: m.cobro, cargoVenta: m.cargoVenta, noches: m.noches })),
       });
       continue;
     }

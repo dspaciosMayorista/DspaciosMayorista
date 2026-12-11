@@ -21,15 +21,15 @@ function cliente(tablas: Tablas) {
     const filtros: ((r: Fila) => boolean)[] = [];
     let uno = false;
     const b: Record<string, unknown> = {};
-    b.select = () => b; b.order = () => b; b.range = () => b; b.limit = () => b; b.not = () => b;
+    b.select = () => b; b.gte = () => b; b.order = () => b; b.range = () => b; b.limit = () => b; b.not = () => b;
     b.eq = (c: string, v: unknown) => { filtros.push((r) => r[c] === v); return b; };
     b.in = (c: string, v: unknown[]) => { filtros.push((r) => v.includes(r[c])); return b; };
     b.is = (c: string, v: unknown) => { filtros.push((r) => (r[c] ?? null) === v); return b; };
     b.single = () => { uno = true; return b; };
     b.maybeSingle = () => { uno = true; return b; };
     b.then = (res: (v: unknown) => unknown, rej?: (e: unknown) => unknown) => {
-      if (tablas[tabla] === undefined) throw new Error(`fixture incompleto: falta la tabla "${tabla}"`);
-      const filas = tablas[tabla].filter((r) => filtros.every((f) => f(r)));
+      if (tablas[tabla] === undefined && tabla !== "hotel_blackouts") throw new Error(`fixture incompleto: falta la tabla "${tabla}"`);
+      const filas = (tablas[tabla] ?? []).filter((r) => filtros.every((f) => f(r)));
       return Promise.resolve({ data: uno ? (filas[0] ?? null) : filas, error: null }).then(res, rej);
     };
     return b;
@@ -90,7 +90,7 @@ function tablas(o: { servicios: Srv[]; vigencias?: Fila[]; rangos?: Fila[]; vent
     servicios_adicionales: o.servicios.map((s) => ({ id: s.id, categoria: "tour_traslado", precio_persona: s.precio, precio_infante: s.infante ?? null, recargo_individual: null })),
     servicio_temporadas: o.vigencias ?? [],
     servicio_tarifa_pax: o.rangos ?? [],
-    armado_hoteles: [{ paquete_id: PAQUETE_ID, hotel_id: HOTEL, categorias: null, regimenes: null, hoteles: { nombre: "Hotel", moneda: "COP", modelo_tarifario: "persona", adults_only: false } }],
+    armado_hoteles: [{ paquete_id: PAQUETE_ID, hotel_id: HOTEL, categorias: null, regimenes: null, hoteles: { nombre: "Hotel", moneda: "COP", modelo_tarifario: "persona", adults_only: false, edad_infante_max: 2, edad_nino_max: 10 } }],
     hotel_temporadas: [{ hotel_id: HOTEL, nombre: "Base", fecha_inicio: "2000-01-01", fecha_fin: "2099-12-31", prioridad: 1, compra_inicio: null, compra_fin: null, tipo: "tarifa", descuento_valor: null, rangos: null, blackouts: null, regimen_restringido: null }],
     tarifa_hotel: [{ hotel_id: HOTEL, tipo_habitacion: "Estándar", alimentacion: "PC", temporada: "Base", neto_sencilla: null, neto_doble: 400000, neto_triple: null, neto_multiple: null, neto_nino: null, neto_nino2: null, neto_infante: null, precio_final_autoritativo: false }],
     salidas_dinamicas: [{ id: 9, paquete_id: PAQUETE_ID, activo: true, compra_inicio: null, compra_fin: null, fecha_ida: IDA, fecha_regreso: REG, ruta: "BOG - CTG - BOG", valor_tiquete: 904000, aplica_mk: true, ta: 0, fee_infante: 80000 }],
@@ -121,14 +121,17 @@ describe("publicación (generarTarifario): sin vigencia o rango NO se publica un
     assert.doesNotMatch(g.r.ok ? (g.r.aviso ?? "") : "", /statement|postgres|undefined/i);
   });
 
-  test("DEFECTO: servicio INCLUIDO sin vigencia se horneaba con el precio GENERAL en el hotel. AHORA se omite (sin precio GENERAL horneado) y el hotel se publica igual, con diagnóstico", async () => {
+  test("servicio INCLUIDO sin vigencia: con tarifa base válida se hornea la base (30.000) y el hotel se publica con ella; SIN base la oferta se bloquea con qué configurar", async () => {
     const g = await generar(tablas({ servicios: [{ id: 22, incluido: true, nombre: "Seguro incluido", precio: 30000 }] }));
     const sin = await generar(tablas({ servicios: [] }));
     assert.equal(g.r.ok, true, g.r.ok ? "" : g.r.error);
     assert.ok(g.filas.length > 0, "la oferta del hotel se conserva");
-    assert.deepEqual(g.filas.map((f) => f.precio_pvp), sin.filas.map((f) => f.precio_pvp), "el precio es el del hotel solo: los 30.000 GENERAL no se hornean");
-    assert.doesNotMatch(g.r.ok ? (g.r.aviso ?? "") : "", /Sin oferta vendible/);
-    assert.match(g.r.ok ? (g.r.aviso ?? "") : "", /Seguro incluido/);
+    assert.ok(g.filas.every((f, i) => f.precio_pvp > sin.filas[i].precio_pvp), "la base SÍ se hornea: el precio es mayor que el del hotel solo");
+    assert.doesNotMatch(g.r.ok ? (g.r.aviso ?? "") : "", /Sin oferta vendible|no se publican/);
+    const sinBase = await generar(tablas({ servicios: [{ id: 22, incluido: true, nombre: "Seguro incluido", precio: null }] }));
+    assert.equal(sinBase.filas.length, 0, "sin vigencia ni base no se vende el paquete sin el servicio");
+    assert.match(sinBase.r.ok ? (sinBase.r.aviso ?? "") : "", /Seguro incluido/);
+    assert.match(sinBase.r.ok ? (sinBase.r.aviso ?? "") : "", /Crea una vigencia con tarifa o configura la tarifa base/);
   });
 
   test("vigencia que no cubre TODO el viaje del paquete: el opcional se ofrece SOLO en el tramo cubierto", async () => {

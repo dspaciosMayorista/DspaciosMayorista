@@ -186,7 +186,9 @@ describe("los caminos de venta usan la fuente única de menores de 2 años", () 
     assert.match(reservar, /lineasMenores,\n?\s*\}\);|lineasMenores,\s*\n\s*\}\);/);
   });
   test("reservar: CxP de hotel incluye el neto del infante y CxP de servicios usa el precio de infante neto", () => {
-    assert.match(reservar, /netoPorAcom\["infante"\] \* numInfantes/);
+    // #43/#60 entrega 4: el costo del hotel sale de costoHotelPersona (misma función que el carrito), que suma el neto del infante.
+    assert.match(reservar, /costoHotelPersona\(\{ lineasHab, netoPorAcom, numNinos, numNinos2, netoHabitacionPorAcom: p\.data\.netoHabitacionPorAcom \}, numInfantes\)/);
+    assert.match(leer("lib/reservar/costosObligacionesCarrito.ts"), /comp\.netoPorAcom\["infante"\] as number\) \* numInfantes/);
     assert.match(reservar, /netoInfTempServ/);
     // La fórmula (infante de la VIGENCIA, o el adulto de esa vigencia) vive en costoServicioContrato; reservar la usa para el costo y la CxP.
     assert.match(reservar, /costoServicioContrato\(/);
@@ -204,9 +206,11 @@ describe("los caminos de venta usan la fuente única de menores de 2 años", () 
     assert.match(checkout, /lineasMenores,\n\s*\}\);/);
   });
   test("buscador de hoteles: los menores se tarifan con tarifarMenores y el rango de grupo NO cuenta al menor de 2 años", () => {
-    assert.match(buscador, /tarifarMenores\(\{/);
-    assert.match(buscador, /const paxGrupo = pax;/);
-    assert.doesNotMatch(buscador, /pax \+ menores\.infantes/);
+    // #102: el cálculo vive en el motor puro compartido (composicionHotelBusqueda.ts).
+    const motor = leer("lib/reservar/composicionHotelBusqueda.ts");
+    assert.match(motor, /tarifarMenores\(\{/);
+    assert.match(motor, /cargoGrupoIncluido\(e\.res\.serviciosGrupoIncluidos, pax,/);
+    assert.doesNotMatch(motor, /pax \+ menores\.infantes/);
     assert.match(buscador, /precio_persona, precio_infante, liquidacion, proveedor_id/);
   });
   test("generador: cada fuente de vuelo pasa su fee_infante (precio = costo, sin MK ni TA) y el infante sin tarifa de hotel se publica", () => {
@@ -217,7 +221,7 @@ describe("los caminos de venta usan la fuente única de menores de 2 años", () 
     assert.match(generador, /Number\(e\.fee_infante\) \|\| 0\);/);
     assert.match(generador, /Number\(sal\.fee_infante\) \|\| 0\);/);
     assert.match(generador, /precioMenorDeDos\(\{ aporteHotel, aporteServiciosMenor: aporteServMenor, feeInfante, moneda: monedaHotel \}\)/);
-    assert.match(generador, /if \(hayHabitacion && !hayInfante && !hotelAdultsOnly && procedenciaHab\) publicarFila\("infante", 0, procedenciaHab\);/);
+    assert.match(generador, /if \(hayHabitacion && !hayInfante && !hotelAdultsOnly && procedenciaHab && !infanteCerrado && !infanteSinTestigo\) publicarFila\("infante", 0, procedenciaHab, null, testigoHab\);/);
     // Ni MK ni TA sobre el fee: no pasa por aporteVuelo/marcar.
     assert.doesNotMatch(generador, /marcar\([^)]*feeInfante/);
     assert.doesNotMatch(generador, /aporteVuelo\([^)]*fee_infante/);
@@ -263,7 +267,12 @@ describe("catálogo y vuelos: los campos nuevos están en las pantallas y en la 
   test("tarifario público: columna 'Infante (menor de 2 años)' con su precio y la nota de que desde los 2 años se cobra como adulto", () => {
     const pub = leer("app/tarifario/TarifarioPublic.tsx");
     assert.match(pub, /\["infante", "Infante \(menor de 2 años\)"\]/);
-    assert.match(pub, /r\.preciosMenor2\?\.infante \?\? r\.precios\.infante/);
+    // El precio del menor de 2 años manda sobre el del infante general. Las dos fuentes (precios y preciosMenor2) salen de la MISMA selección:
+    // la cotización vigente de la salida (v) o, sin ella, la fila publicada (r) — nunca una mezcla de ambas.
+    assert.match(pub, /const precios = v\?\.estado === "ok" \? v\.precios : r\.precios;/);
+    assert.match(pub, /const preciosMenor2 = v\?\.estado === "ok" \? v\.preciosMenor2 : r\.preciosMenor2;/);
+    assert.match(pub, /k === "infante" \? \(preciosMenor2\?\.infante \?\? precios\.infante\) : precios\[k\]/);
+    assert.doesNotMatch(pub, /precios\.infante \?\? preciosMenor2/, "el orden no puede invertirse: primero el precio del menor de 2 años");
     assert.match(pub, /Desde los 2 años, el vuelo y los servicios se cobran como adulto/);
     assert.match(leer("lib/tarifario/datos.ts"), /precio_pvp, precio_pvp_menor2, precio_pvp_sin_fijo, precio_pvp_menor2_sin_fijo, descripcion/);
     assert.match(leer("app/tarifario/detalle-actions.ts"), /precio_pvp, precio_pvp_menor2, precio_pvp_sin_fijo, precio_pvp_menor2_sin_fijo, descripcion/);

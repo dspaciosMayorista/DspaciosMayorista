@@ -15,24 +15,37 @@ import { TitularEditor } from "./TitularEditor";
 import { IncluyeEditor } from "./IncluyeEditor";
 import { RecobroNinosEditor } from "./RecobroNinosEditor";
 import { ServiciosCotizacionEditor } from "./ServiciosCotizacionEditor";
+import { PanelDinamico } from "./PanelDinamico";
 import { ConvertirCarritoBtn } from "./ConvertirCarritoBtn";
 import { TerminosB2BAsistido } from "@/components/cotizacion/TerminosB2BAsistido";
 import { leerPlanB2BDePayload } from "@/lib/cotizacion/asistidaB2B";
+import { leerRecobroClienteDePayload } from "@/lib/cotizacion/recobroCarrito";
 import { monedaOfertaDeCotizacion } from "@/lib/finanzas/cobroCarrito";
 import { elegibilidadEdicion } from "@/lib/cotizacion/edicionServiciosManual";
 import { servicioDesdeFila } from "@/lib/cotizacion/liquidacionManual";
 import { resolverVinculosCotizacion } from "@/lib/reservar/vinculoServiciosCheckout";
-import { ROLES_CONTRATO_COMPLETO } from "@/lib/roles";
+import { ROLES_CONTRATO_COMPLETO, puedeEscribir } from "@/lib/roles";
+import { SolicitudPendiente, type DatosSolicitudHotel } from "@/components/cotizacion/SolicitudPendiente";
+import { estaPendienteTarifa } from "@/lib/reservar/solicitudHotel";
+import { NetaSolicitudForm } from "./NetaSolicitudForm";
+import { evaluarOcupacionHotel } from "@/lib/reservar/solicitudHotelServidor";
+import { DesgloseInterno } from "@/components/cotizacion/DesgloseInterno";
+import { ComposicionPrecio } from "@/components/cotizacion/ComposicionPrecio";
+import { leerComposicionGuardada } from "@/lib/cotizacion/composicionServidor";
 import { FichaComparativa } from "@/lib/cotizacion/comparativaDocumento";
 import { abiertaConSalidaPasada, hoyBogota, MENSAJE_SALIDA_PASADA } from "@/lib/cotizacion/vigencia";
 import PagosPreviosPanel, { type PagoPrevioUI } from "@/components/cotizacion/PagosPreviosPanel";
 import { revalidatePath } from "next/cache";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { ReintentarPersonasBtn } from "./ReintentarPersonasBtn";
+import { EvidenciaAliadoPanel } from "@/components/cotizacion/EvidenciaAliadoPanel";
+import { cargarEvidenciaAliado } from "@/lib/cotizacion/evidenciaAliadoServidor";
+import { asesoresDeAgencia, puedeListarAsesores } from "@/lib/cotizacion/asesoresConversion";
 import {
   mensajePersonas, participantesDesdeCotizacion, personasPendientes, versionTitular, type PuestoRegistrado,
 } from "@/lib/personas/cotizacion";
 import { altaPersonasCotizacion, logPersonasCotizacion } from "@/lib/personas/consulta";
+import { leerFilaCotizacionPersonas } from "@/lib/personas/altaGuardada";
 
 const TIPO_SERV_LABEL: Record<string, string> = {
   aereo: "Aéreo", hotel: "Hotel", traslado: "Traslado", asistencia: "Asistencia médica", otro: "Otro",
@@ -78,7 +91,9 @@ export default async function CotizacionDetallePage({
     ? await createAdminClient().from("cotizacion_participantes").select("id, rol, activo, version").eq("cotizacion_id", cotizacionId)
     : { data: null };
   const puestos: PuestoRegistrado[] = (puestosFila ?? []).map((p) => ({ id: p.id, rol: p.rol, activo: p.activo, version: p.version }));
-  const pendientesPersonas = c.estado === "abierta" ? personasPendientes(participantesDesdeCotizacion(c), puestos) : 0;
+  // #1: también una solicitud de hotel pendiente de tarifa tiene personas que registrar (migración 308).
+  const admitePersonas = c.estado === "abierta" || c.estado === "pendiente_tarifa";
+  const pendientesPersonas = admitePersonas ? personasPendientes(participantesDesdeCotizacion(c), puestos) : 0;
 
   async function reintentarPersonas(): Promise<{ ok: true } | { ok: false; error: string }> {
     "use server";
@@ -88,11 +103,10 @@ export default async function CotizacionDetallePage({
     if (!user) return { ok: false, error: "No autorizado." };
     const { data: cot } = await sesion.from("cotizaciones").select("tenant, estado").eq("id", cotizacionId).maybeSingle();
     if (!cot || !autorizaTenant(await contextoCotizacion(), cot.tenant)) return { ok: false, error: "No tienes acceso a esta cotización." };
-    if (cot.estado !== "abierta") return { ok: false, error: "La cotización ya no está abierta; recarga la página." };
+    if (cot.estado !== "abierta" && cot.estado !== "pendiente_tarifa") return { ok: false, error: "La cotización ya no está abierta; recarga la página." };
     if (!process.env.SUPABASE_SERVICE_ROLE_KEY) return { ok: false, error: "No se pudo reintentar por un problema de configuración del servidor." };
     const admin = createAdminClient();
-    const { data: fila } = await admin.from("cotizaciones")
-      .select("id, tenant, tipo, payload, creado_por_id, propietario_id, aliado_id").eq("id", cotizacionId).maybeSingle();
+    const fila = await leerFilaCotizacionPersonas(admin, cotizacionId);
     if (!fila) return { ok: false, error: "Cotización no encontrada." };
     const alta = await altaPersonasCotizacion(admin, { fila, usuarioId: user.id, sellar: false });
     if (!alta.ok) {
@@ -113,6 +127,31 @@ export default async function CotizacionDetallePage({
         {avisoPersonas && <div className="mx-auto max-w-3xl px-4 md:px-8">{avisoPersonas}</div>}
         <FichaComparativa madre={c} puedeResolver hoy={hoyBogota()} />
       </>
+    );
+  }
+
+  // #120: solicitud de un hotel bajo solicitud, aún sin neta: sin precio, sin editores ni conversión. Solo producto/operaciones cargan la neta.
+  if (estaPendienteTarifa(c.estado)) {
+    const { data: { user } } = await sb.auth.getUser();
+    const { data: perfil } = user ? await sb.from("usuarios").select("rol, activo").eq("id", user.id).maybeSingle() : { data: null };
+    const puedeCargar = !!perfil?.activo && puedeEscribir("producto", perfil.rol);
+    // Conteos de la solicitud guardada (adultos/niños/infantes) con las reglas de edad y de acomodación del hotel: el operador ve qué reparte y el servidor lo vuelve a calcular.
+    const pagoSol = (c.payload ?? {}) as { hotelId?: number; habitaciones?: Record<string, number>; edadesMenores?: number[]; adultosReales?: number };
+    const ocupacion = process.env.SUPABASE_SERVICE_ROLE_KEY && pagoSol.hotelId
+      ? await evaluarOcupacionHotel(createAdminClient(), Number(pagoSol.hotelId), pagoSol.habitaciones ?? {}, pagoSol.edadesMenores ?? [], pagoSol.adultosReales)
+      : { ok: false as const, error: "No se pudo leer la configuración del hotel." };
+    return (
+      <div className="mx-auto max-w-3xl space-y-4 px-4 py-6 md:px-8">
+        <SolicitudPendiente codigo={c.codigo} datos={(c.detalle as { solicitudHotel?: DatosSolicitudHotel } | null)?.solicitudHotel ?? null} />
+        {avisoPersonas}
+        <p className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm font-medium text-amber-800" data-testid="desglose-pendiente">Pendiente de valoración</p>
+        <div className="rounded-xl border border-gray-200 bg-white p-4">
+          {puedeCargar
+            ? <NetaSolicitudForm cotizacionId={Number(c.id)} moneda={c.moneda ?? "COP"} conteos={ocupacion.ok ? ocupacion.conteos : null} errorOcupacion={ocupacion.ok ? null : ocupacion.error} />
+            : <p className="text-sm text-gray-600">Esta solicitud espera la neta del hotel. Solo producto u operaciones pueden cargarla.</p>}
+        </div>
+        <DescartarBtn id={Number(c.id)} />
+      </div>
     );
   }
 
@@ -143,7 +182,7 @@ export default async function CotizacionDetallePage({
   const condicionesUI = condicionesParaUI((condRows ?? []) as FilaCondicionRowUI[]);
 
   const { data: { user } } = await sb.auth.getUser();
-  const { data: perfil } = user ? await sb.from("usuarios").select("rol, nombre, activo").eq("id", user.id).single() : { data: null };
+  const { data: perfil } = user ? await sb.from("usuarios").select("rol, nombre, activo, tenant").eq("id", user.id).single() : { data: null };
   const esSuperadmin = perfil?.rol === "superadmin";
   // El panel de pagos previos (migración 164) lo ve/opera solo el rol
   // autorizado — la MISMA lista que `_autorizado_pago_previo` en SQL.
@@ -177,8 +216,15 @@ export default async function CotizacionDetallePage({
         .maybeSingle()
     : { data: null };
   const esNeto = selloNeto?.modalidad === "neto" && Number(selloNeto.neto_total) > 0;
+  // Composición privada del precio (netas y markup): solo roles con acceso a costos y DESPUÉS de la comprobación de tenant de arriba. null = no se conservó.
+  const composicionGuardada = esPagoAutorizado && !esManual && process.env.SUPABASE_SERVICE_ROLE_KEY ? await leerComposicionGuardada(createAdminClient(), cotizacionId) : null;
   // Los asesores internos son los usuarios con rol 'venta'.
-  const { data: asesores } = await sb.from("usuarios").select("nombre, email").eq("rol", "venta").eq("activo", true).order("nombre");
+  const { data: asesoresRls } = await sb.from("usuarios").select("nombre, email").eq("rol", "venta").eq("activo", true).order("nombre");
+  // O-3: administración/gerencia/operaciones NO leen `usuarios` por RLS (solo su perfil) y el asesor es obligatorio para ellas: reciben una lista ESTRECHA (nombre y correo de los `venta` activos de la MISMA agencia de la cotización).
+  const asesores = puedeListarAsesores(perfil ?? null, c.tenant ?? null) ? await asesoresDeAgencia(c.tenant as string) : asesoresRls;
+  // O-3: evidencia previa que el aliado adjuntó a esta cotización (RLS decide qué rol la ve) y pasajeros adicionales que escribió (los precarga la conversión).
+  const evidenciaAliado = esPagoAutorizado ? await cargarEvidenciaAliado(sb, [c.id]) : { evidencias: [], codigos: {} };
+  const { data: pasAliadoFila } = (esCarrito || c.tipo === "tarifario") ? await (sb as unknown as { from: (t: string) => { select: (c: string) => { eq: (a: string, b: number) => { maybeSingle: () => PromiseLike<{ data: { pasajeros: { nombres: string; apellidos: string; tipoDoc: string; numeroDoc: string; fechaNacimiento: string; nacionalidad: string }[] } | null }> } } } }).from("cotizacion_pasajeros_aliado").select("pasajeros").eq("cotizacion_id", c.id).maybeSingle() : { data: null };
   // % por defecto del recobro para el aliado en B2B (editor de niños/recobro).
   const { data: paramDist } = await sb.from("parametros_tributarios").select("valor").eq("parametro", "recobro_pct_aliado_b2b").maybeSingle();
   const pctAliadoB2B = Number(paramDist?.valor ?? 0.5);
@@ -206,7 +252,7 @@ export default async function CotizacionDetallePage({
   const payloadCarrito = (c.payload ?? {}) as {
     items?: { destino: string | null; pax: number; fechaIda: string | null; hotelNombre: string; ref?: string; paqueteId?: number; precio?: number }[];
     tours?: { nombre?: string; destino: string | null; pax: number; fechaIda?: string | null; paqueteId?: number; hotelRef?: string | null; precio?: number }[];
-    cliente?: { nombres?: string; apellidos?: string; numeroDoc?: string };
+    cliente?: { nombres?: string; apellidos?: string; numeroDoc?: string; tipoDoc?: string };
     manuales?: { clase?: string; nombre?: string; pax?: number; precio?: number; moneda?: string; hotelRef?: string | null }[];
   };
   const itemsCarrito = payloadCarrito.items ?? [];
@@ -225,6 +271,7 @@ export default async function CotizacionDetallePage({
     nombres: payloadCarrito.cliente?.nombres ?? "",
     apellidos: payloadCarrito.cliente?.apellidos ?? "",
     numeroDoc: payloadCarrito.cliente?.numeroDoc ?? "",
+    tipoDoc: payloadCarrito.cliente?.tipoDoc ?? "",
   };
   const detalleCarrito = (c.detalle ?? {}) as { contratos?: string[]; contratosPorGrupo?: Record<string, string> };
   const contratosCarrito = detalleCarrito.contratos ?? (c.numero_contrato ? [c.numero_contrato] : []);
@@ -241,7 +288,10 @@ export default async function CotizacionDetallePage({
   const recobroTotal = Number(detalleM.recobro?.total ?? 0);
   const recobroEmpresa = Number(detalleM.recobro?.empresa ?? 0);
   const recobroAliado = Number(detalleM.recobro?.aliado ?? 0);
-  const ninosSubtotal = Math.max((Number(c.precio_venta) || 0) - serviciosSubtotal - recobroTotal, 0);
+  // Niños: el renglón congelado del documento ("Tarifa por niño"), no un residuo del total.
+  const itemNinos = ((c.detalle as { items?: { descripcion?: string; valor?: number }[] } | null)?.items ?? []).find((i) => i.descripcion === "Tarifa por niño");
+  const ninosSubtotal = Number(itemNinos?.valor) || 0;
+  const sinDesglosar = Math.round(((Number(c.precio_venta) || 0) - serviciosSubtotal - ninosSubtotal - recobroTotal) * 100) / 100;
   const numNinos = Number(detalleM.venta?.ninos ?? 0);
 
   // #39 fase 1: editar servicios y niños/recobro SOLO en una manual simple abierta
@@ -258,10 +308,18 @@ export default async function CotizacionDetallePage({
     // Solo los roles de pago leen los pagos (RLS); para el resto basta el congelado
     // (el primer pago siempre congela) y la base vuelve a comprobarlo.
     tienePagos: (pagosPrevios ?? []).length > 0,
+    netoFijado: esNeto, // #48: una cotización con NETO fijado no se edita (el sello quedaría desactualizado)
   });
-  const avisoEdicion = !elegibilidad.ok && ["VENCIDA", "CON_PAGOS", "CONGELADA", "AUTOR"].includes(elegibilidad.codigo)
+  const avisoEdicion = !elegibilidad.ok && ["VENCIDA", "CON_PAGOS", "CONGELADA", "AUTOR", "NETO_FIJADO"].includes(elegibilidad.codigo)
     ? elegibilidad.mensaje
     : null;
+  // #82: paquete 100 % dinámico → panel propio (valores con versión, costos reales, versiones mostradas).
+  const esDinamico = ((c as unknown as { paquete_din_id?: number | null }).paquete_din_id ?? null) != null;
+  const { data: versionesDin } = esDinamico
+    ? await (sb as unknown as { from: (t: string) => { select: (s: string) => { eq: (k: string, v: number) => { order: (k: string, o: { ascending: boolean }) => Promise<{ data: { version: number; motivo: string; precio_venta: number; creado_en: string; mostrada_en: string | null }[] | null }> } } } })
+        .from("cotizacion_versiones").select("version, motivo, precio_venta, creado_en, mostrada_en").eq("cotizacion_id", c.id).order("version", { ascending: false })
+    : { data: null };
+  const puedeCostosDin = ["superadmin", "gerencia", "administracion", "operaciones"].includes(perfil?.rol ?? "");
 
   return (
     <div className="mx-auto max-w-3xl p-4 md:p-8">
@@ -321,6 +379,9 @@ export default async function CotizacionDetallePage({
 
       <CondicionesPanel ui={condicionesUI} moneda={moneda} />
 
+      {!esManual && <DesgloseInterno cot={c} moneda={moneda} />}
+      {!esManual && esPagoAutorizado && <ComposicionPrecio guardada={composicionGuardada} totalCotizacion={Number(c.precio_venta) || 0} recobro={planB2B?.recobro?.total ?? (() => { const rc = leerRecobroClienteDePayload(c.payload, itemsCarrito.map((x) => x.ref).filter((r): r is string => typeof r === "string"), !!planB2B); return rc.ok ? (rc.valor?.total ?? 0) : 0; })()} />}
+
       {esManual && (
         <div className="mt-6 overflow-hidden rounded-xl border border-gray-200 bg-white">
           <div className="border-b border-gray-100 px-5 py-3 text-sm font-semibold text-gray-700">Servicios cotizados</div>
@@ -361,6 +422,12 @@ export default async function CotizacionDetallePage({
                     <td className="px-4 py-2 text-right tabular-nums" data-label="Valor">{formatMoneda(recobroTotal, moneda)}</td>
                   </tr>
                 )}
+                {sinDesglosar !== 0 && (
+                  <tr className="text-amber-700" data-testid="desglose-manual-diferencia">
+                    <td className="px-4 py-2" colSpan={4}>Sin desglosar (la cotización no guardó este importe por separado)</td>
+                    <td className="px-4 py-2 text-right tabular-nums" data-label="Valor">{formatMoneda(sinDesglosar, moneda)}</td>
+                  </tr>
+                )}
                 <tr className="border-t border-gray-200 font-medium">
                   <td className="px-4 py-2" colSpan={4}>Total</td>
                   <td className="px-4 py-2 text-right tabular-nums" data-label="Valor">{formatMoneda(c.precio_venta ?? 0, moneda)}</td>
@@ -392,7 +459,20 @@ export default async function CotizacionDetallePage({
             incluye={String((c.detalle as { incluye?: string } | null)?.incluye ?? "")}
             noIncluye={String((c.detalle as { noIncluye?: string } | null)?.noIncluye ?? "")}
           />
-          {elegibilidad.ok ? (
+          {esDinamico ? (
+            <PanelDinamico
+              id={c.id}
+              moneda={moneda}
+              revEsperada={c.economico_rev}
+              puedeEditar={elegibilidad.ok}
+              puedeCostos={puedeCostosDin}
+              componentes={(serviciosManual ?? []).map((s) => ({
+                orden: s.orden, nombre: s.nombre_servicio ?? "Componente", valor: Number(s.valor) || 0, costo: Number(s.costo_neto) || 0,
+                proveedor: s.proveedor ?? "", exigeCosto: (s as unknown as { exige_costo?: boolean }).exige_costo === true,
+              }))}
+              versiones={(versionesDin ?? []).map((v) => ({ version: v.version, motivo: v.motivo, precio: Number(v.precio_venta), creadaEn: v.creado_en, mostradaEn: v.mostrada_en }))}
+            />
+          ) : elegibilidad.ok ? (
             <>
               <ServiciosCotizacionEditor
                 id={c.id}
@@ -422,6 +502,8 @@ export default async function CotizacionDetallePage({
           ) : null}
         </div>
       )}
+
+      <EvidenciaAliadoPanel evidencias={evidenciaAliado.evidencias} codigos={evidenciaAliado.codigos} antesDe="registrar un pago" />
 
       {/* Pagos previos + congelado de condiciones (migración 164, Commit 4).
           Solo cotización manual ABIERTA y rol autorizado; las demás tipos
@@ -485,6 +567,7 @@ export default async function CotizacionDetallePage({
                 items={itemsCarrito.map((i) => ({ hotelNombre: i.hotelNombre, destino: i.destino, pax: i.pax, fechaIda: i.fechaIda ?? null, precio: Number(i.precio) || 0 }))}
                 tours={toursCarrito.map((t, j) => ({ nombre: t.nombre ?? "Tour", destino: t.destino, pax: t.pax, fechaIda: t.fechaIda ?? null, hotelIndice: hotelDeTourCarrito[j] ?? null, precio: Number(t.precio) || 0 }))}
                 contratosPorGrupo={detalleCarrito.contratosPorGrupo ?? {}}
+                recobroUnidades={itemsCarrito.map((i) => { const rc = leerRecobroClienteDePayload(c.payload, itemsCarrito.map((x) => x.ref).filter((r): r is string => typeof r === "string"), !!planB2B); return rc.ok ? (rc.valor?.lineas.find((l) => l.clave === i.ref)?.recobro ?? 0) : 0; })}
                 manuales={(payloadCarrito.manuales ?? []).map((m) => {
                   // Un vuelo va al contrato de SU hotel (por `hotelRef`); un «otro servicio», al primero.
                   const idx = m.clase === "vuelo" ? itemsCarrito.findIndex((i) => i.ref === m.hotelRef) : -1;
@@ -500,6 +583,7 @@ export default async function CotizacionDetallePage({
                 asesores={asesores ?? []}
                 miNombre={perfil?.nombre ?? ""}
                 miRolVenta={perfil?.rol === "venta"}
+                pasajerosAliado={pasAliadoFila?.pasajeros ?? []}
               />
             </div>
           ) : c.estado === "convertida" && contratosCarrito.length ? (
@@ -536,9 +620,14 @@ export default async function CotizacionDetallePage({
             miNombre={perfil?.nombre ?? ""}
             miRolVenta={perfil?.rol === "venta"}
             pideTrmProvisional={pideTrmProvisional}
+            pideTrmCosto={c.moneda === "USD" && oferta63Cot == null}
             permiteMonedaCobro={oferta63Cot != null}
             monedaOferta={c.moneda ?? "COP"}
             totalOferta={Number(c.precio_venta ?? 0)}
+            // O-3: solo si la cotización aún no trae pasajeros (si los trae, la conversión es directa y la lista del aliado no se usa: la base ya lo rechaza al guardar).
+            pasajerosAliado={tienePasajeros ? [] : (pasAliadoFila?.pasajeros ?? [])}
+            // Fecha con la que el servidor y la base clasifican infantes y adultos responsables.
+            fechaReferencia={c.fecha_salida ?? (c.payload as { fechaIda?: string } | null)?.fechaIda ?? null}
           />
         ) : c.estado === "convertida" && c.numero_contrato ? (
           <div className="flex flex-wrap items-center justify-between gap-3">

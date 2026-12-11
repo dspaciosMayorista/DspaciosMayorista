@@ -1,5 +1,7 @@
 "use client";
 
+import { EtiquetaDescuentoHotel } from "@/components/cotizacion/EtiquetaDescuentoHotel";
+import { EtiquetaPromocionHotel } from "@/components/cotizacion/EtiquetaPromocionHotel";
 import { DateInput } from "@/components/ui/DateInput";
 import { useMemo, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
@@ -62,15 +64,15 @@ export type Meta = {
   fechaRegreso: string | null;
   noches: number | null;
   bloqueoLabel: string | null;
-  edadInfanteMax: number;
-  edadNinoMax: number;
+  edadInfanteMax: number | null;
+  edadNinoMax: number | null;
   paxMinHotel: number | null;
   paxMaxHotel: number | null;
   petFriendly: boolean;
   petNota: string | null;
 };
 // `preciosMenor2`: precio de un MENOR DE 2 AÑOS por clase de hotel (migración 226).
-export type Combo = { categoria: string; regimen: string; precios: Record<string, number>; preciosMenor2?: Record<string, number> };
+export type Combo = { categoria: string; regimen: string; precios: Record<string, number>; preciosMenor2?: Record<string, number>; descuentoHotel?: { etiqueta: string } | null; promocionHotel?: { etiqueta: string } | null };
 
 const lbl = "mb-1 block text-xs font-medium text-gray-600";
 const inp = "w-full rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm";
@@ -118,6 +120,10 @@ export function ReservaForm({
   // revisión PR #294) — el total real, con el servicio grupal, se calcula al
   // generar la reserva con el pax verdadero.
   const [serviciosGrupo, setServiciosGrupo] = useState<string[]>([]);
+  // #90: regla EBB / Long Stay que usó la última cotización por fechas (null = sin descuento).
+  const [descuentoHotel, setDescuentoHotel] = useState<{ etiqueta: string } | null>(null);
+  // #126-D: promoción que ganó en la última cotización por fechas (null = ninguna).
+  const [promocionHotel, setPromocionHotel] = useState<{ etiqueta: string } | null>(null);
 
   function cotizar() {
     setCotErr("");
@@ -126,6 +132,8 @@ export function ReservaForm({
       if (r.ok) {
         setCombosState(r.combos); setNochesCot(r.noches); setMonedaState(r.moneda);
         setServiciosGrupo(r.serviciosGrupoPendientes ?? []);
+        setDescuentoHotel(r.descuentoHotel ?? null);
+        setPromocionHotel(r.promocionHotel ?? null);
       } else setCotErr(r.error);
     });
   }
@@ -152,8 +160,8 @@ export function ReservaForm({
   // Nota informativa de edades del hotel (junto a los inputs de niño/infante).
   // El meta solo trae los máximos, así que se muestra "hasta N años".
   const edadesNota = [
-    meta.edadNinoMax > 0 ? `Niño: hasta ${meta.edadNinoMax} años` : null,
-    meta.edadInfanteMax > 0
+    meta.edadNinoMax != null && meta.edadNinoMax > 0 ? `Niño: hasta ${meta.edadNinoMax} años` : null,
+    meta.edadInfanteMax != null && meta.edadInfanteMax > 0
       ? `Infante: hasta ${meta.edadInfanteMax} año${meta.edadInfanteMax === 1 ? "" : "s"}`
       : null,
   ]
@@ -229,7 +237,7 @@ export function ReservaForm({
   const serviciosNoDisponibles = serviciosDisp.filter((s) => servSel.has(s.servicioId) && noDisponibleEnFecha(s));
   const real = esServicios ? undefined : clasificarPorEdad(
     paxRows.map((p) => calcularEdad(p.fechaNacimiento, refFecha)),
-    meta.edadInfanteMax, meta.edadNinoMax
+    meta.edadInfanteMax ?? 0, meta.edadNinoMax ?? 0 // sin configuración los menores no se clasifican aquí: el servidor los rechaza con el motivo
   );
   const validacion = esServicios
     ? { errores: [] as string[], avisos: [] as string[] }
@@ -383,6 +391,8 @@ export function ReservaForm({
           )}
         </section>
       )}
+      {(combo && "descuentoHotel" in combo ? combo.descuentoHotel : descuentoHotel) && <div className="-mb-2"><EtiquetaDescuentoHotel descuento={combo && "descuentoHotel" in combo ? combo.descuentoHotel : descuentoHotel} /></div>}
+      {(combo && "promocionHotel" in combo ? combo.promocionHotel : promocionHotel) && <div className="-mb-2" data-testid="promocion-reserva"><EtiquetaPromocionHotel promocion={combo && "promocionHotel" in combo ? combo.promocionHotel : promocionHotel} /></div>}
       {/* Habitaciones */}
       {!esServicios && (
       <section className="rounded-xl border border-gray-200 bg-white p-5">
@@ -418,6 +428,11 @@ export function ReservaForm({
         </div>
         <p className="mt-4 mb-1 text-xs font-medium text-gray-500">Niños e infantes (por cantidad, dentro de las habitaciones)</p>
         {edadesNota && <p className="mb-1 text-[11px] font-medium text-gray-500">{edadesNota}</p>}
+        {!esServicios && (meta.edadInfanteMax == null || meta.edadNinoMax == null) && (
+          <p className="mb-1 rounded-md border border-amber-200 bg-amber-50 px-2 py-1 text-[11px] text-amber-800" data-testid="aviso-edades-hotel">
+            Las edades de infantes y niños de este hotel no están configuradas: no se pueden reservar menores hasta que Producto las complete. Solo adultos sí.
+          </p>
+        )}
         <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
           {precios["nino"] != null && (
             <div>

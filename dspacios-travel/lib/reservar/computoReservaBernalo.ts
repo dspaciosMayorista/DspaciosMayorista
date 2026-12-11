@@ -37,7 +37,9 @@
 // ─────────────────────────────────────────────────────────────────────────
 
 import { createAdminClient } from "@/lib/supabase/admin";
-import { noches as calcularNoches, hoyISO } from "@/lib/calc/paquetes";
+import { noches as calcularNoches, hoyISO, marcar } from "@/lib/calc/paquetes";
+import { cargosMenoresUnidad, type CargoMenorUnidad } from "@/lib/reservar/cargosMenoresUnidad";
+import { cargarCierresHoteles, resolverCierresEstadia, MENSAJE_HOTEL_CERRADO } from "@/lib/tarifario/cierresHotel";
 import {
   orquestarCotizacionAlojamientoBernalo,
   type DatosOrquestacionBernalo,
@@ -54,8 +56,9 @@ import type { ResultadoValido, SnapshotAlojamiento } from "@/lib/calc/unidadAloj
 import { type HabitacionOcupacionValidada } from "@/lib/reservar/ocupacionPorHabitacion";
 import { normalizarCategoriaServicio, type ServicioGrupoIncluido } from "@/lib/reservar/serviciosPaquete";
 import { cargarVigenciasServicios } from "@/lib/reservar/temporadasServicio";
-import { incluidoEnEstadia, incluidoSeOmite } from "@/lib/calc/servicioVigencias";
+import { incluidoPorUnidades, incluidoSeOmite } from "@/lib/calc/servicioVigencias";
 import { empaquetadoVigente, hoyBogota } from "@/lib/reservar/origen";
+import { validarEdadesGeneralesHotel } from "@/lib/calc/reglaEdadTarifa";
 import type { DecisionesOcupacionBernalo, SalidaSeleccionadaBernaloEntrada } from "@/lib/reservar/solicitudAlojamientoBernalo";
 
 // ── Entrada: reusa TAL CUAL el tipo de decisiones de Fase 3F-1 ─────────────
@@ -69,6 +72,8 @@ export type CodigoComputoReservaBernalo =
   | "hotel_no_vinculado"
   | "clasificacion_no_vinculada"
   | "configuracion_incompleta"
+  | "edades_hotel_incompletas"
+  | "hotel_solo_adultos"
   | "salida_no_vinculada"
   | "salidas_no_disponibles"
   | "fechas_fuera_de_ventana"
@@ -129,6 +134,8 @@ export type ComputoReservaBernaloOk = {
   habitaciones: HabitacionComputoBernalo[];
   /** Servicios incluidos (persona + grupo) YA resueltos con identidad, proveedor y costo neto reales. */
   serviciosIncluidos: ServicioIncluidoComputoBernalo[];
+  /** #126-B: cargo explícito de cada menor (edad/clase y si está incluido, se cobra por noche/estadía o paga como adulto). Sin netos ni brutos. */
+  menores: CargoMenorUnidad[];
 };
 
 export type ResultadoComputoReservaBernalo = ComputoReservaBernaloOk | ComputoReservaBernaloBloqueado;
@@ -180,7 +187,7 @@ export async function computarReservaBernalo(
   // `hotelId` recibido.
   const { data: ah, error: eAh } = await admin
     .from("armado_hoteles")
-    .select("hotel_id, categorias, regimenes, hoteles(moneda, modelo_tarifario, nombre, proveedores(nombre, aplica_retencion, pct_retencion))")
+    .select("hotel_id, categorias, regimenes, hoteles(moneda, modelo_tarifario, nombre, adults_only, edad_infante_max, edad_nino_max, proveedores(nombre, aplica_retencion, pct_retencion))")
     .eq("paquete_id", input.paqueteId)
     .eq("hotel_id", input.hotelId)
     .maybeSingle();
@@ -190,6 +197,7 @@ export async function computarReservaBernalo(
   }
   const hotelMeta = ah.hoteles as unknown as {
     moneda?: string | null; modelo_tarifario?: string | null; nombre?: string | null;
+    adults_only?: boolean | null; edad_infante_max?: number | null; edad_nino_max?: number | null;
     proveedores?: { nombre: string | null; aplica_retencion: boolean | null; pct_retencion: number | null } | null;
   } | null;
   const modeloTarifario = hotelMeta?.modelo_tarifario ?? null;
@@ -197,6 +205,16 @@ export async function computarReservaBernalo(
     return { ok: false, codigo: "hotel_no_vinculado", mensaje: "Este hotel no está disponible para cotización en este momento." };
   }
   const hotelNombre = hotelMeta?.nombre ?? "";
+
+  // O3/U1: con menores declarados el hotel debe tener su configuración de edades válida (Adults Only: sin edades pero rechaza menores). Una regla explícita de la
+  // tarifa publicada NUNCA la reemplaza — esto cubre también tarifas ya publicadas. Solo adultos no consulta nada. Sin consulta extra: la fila del hotel ya está leída.
+  if (input.habitaciones.some((h) => h.edadesMenores.length > 0)) {
+    if (hotelMeta?.adults_only === true) {
+      return { ok: false, codigo: "hotel_solo_adultos", mensaje: `El hotel «${hotelNombre}» es solo para adultos y no admite menores.` };
+    }
+    const gEdades = validarEdadesGeneralesHotel({ infanteMax: hotelMeta?.edad_infante_max ?? null, ninoMax: hotelMeta?.edad_nino_max ?? null }, hotelNombre);
+    if (!gEdades.ok) return { ok: false, codigo: "edades_hotel_incompletas", mensaje: gEdades.error };
+  }
   const proveedorHotel: ProveedorHotelBernalo = hotelMeta?.proveedores
     ? {
         nombre: hotelMeta.proveedores.nombre,
@@ -343,18 +361,19 @@ export async function computarReservaBernalo(
   // "proveedores e ids se resuelven server-side"). ────────────────────────
   type ProvFact = { nombre: string | null; aplica_retencion: boolean | null; pct_retencion: number | null } | null;
   const incluidosCatalogo = (serviciosSel ?? []).filter((s) => s.incluido);
-  // SIN «GENERAL»: el precio por persona y los rangos de grupo de cada incluido salen de la vigencia del día de ida (misma regla que la publicación y la cotización
+  // El precio por persona y los rangos de grupo de cada incluido salen de la vigencia del día de ida (o, solo un traslado sin vigencia, de su tarifa base; misma regla que la publicación y la cotización
   // del resto de rutas). Sin vigencia, sin precio/rango o con franjas horarias → mensaje legible, antes de numerar.
   const rvInc = await cargarVigenciasServicios(admin, incluidosCatalogo.map((s) => ({
     id: s.servicio_id, nombre: (s.servicios_adicionales as unknown as { nombre?: string | null } | null)?.nombre ?? `Servicio #${s.servicio_id}`,
   })));
   if (!rvInc.ok) return { ok: false, codigo: "error_interno", mensaje: "No se pudo consultar la tarifa de un servicio incluido." };
-  const resueltos = new Map<number, Extract<ReturnType<typeof incluidoEnEstadia>, { ok: true }>>();
+  const resueltos = new Map<number, Extract<ReturnType<typeof incluidoPorUnidades>, { ok: true }>>();
   const omitidosSinTarifa = new Set<number>();
   for (const s of incluidosCatalogo) {
     const sv = rvInc.porServicio.get(s.servicio_id);
     const modoInc = s.modo === "grupo" ? "grupo" : "persona";
-    const inc = sv ? incluidoEnEstadia(sv, modoInc, fechaIda, fechaIda) : null;
+    const liqInc = (s.servicios_adicionales as unknown as { liquidacion?: string | null } | null)?.liquidacion ?? sv?.liquidacion;
+    const inc = sv ? incluidoPorUnidades({ ...sv, liquidacion: liqInc }, modoInc, fechaIda, fechaIda, calcularNoches(fechaIda, fechaRegreso)) : null;
     if (!inc) return { ok: false, codigo: "configuracion_incompleta", mensaje: `El servicio incluido #${s.servicio_id} no se encontró en el catálogo.` };
     if (!inc.ok) {
       // Sin tarifa vigente en esa fecha: el servicio se OMITE (ni PVP, ni costo, ni CxP, ni «Incluye»); el hotel se ofrece igual.
@@ -376,6 +395,7 @@ export async function computarReservaBernalo(
         nombre: sa?.nombre ?? `Servicio #${s.servicio_id}`,
         categoria: normalizarCategoriaServicio(sa?.categoria),
         precioPersonaNeto: resueltos.get(s.servicio_id)?.netoPersona ?? null,
+        unidades: resueltos.get(s.servicio_id)?.unidades,
         liquidacion: sa?.liquidacion ?? null,
         proveedorId: sa?.proveedor_id ?? null,
       };
@@ -394,6 +414,7 @@ export async function computarReservaBernalo(
         liquidacion: sa?.liquidacion ?? null,
         proveedorId: sa?.proveedor_id ?? null,
         rangos: resueltos.get(s.servicio_id)?.rangos ?? [],
+        unidades: resueltos.get(s.servicio_id)?.unidades,
       };
     });
 
@@ -425,6 +446,13 @@ export async function computarReservaBernalo(
   // Noches: derivadas de las fechas AUTORITATIVAS — nunca de un valor
   // enviado por el llamador ni del `armado_paquetes.noches` legado.
   const numNoches = calcularNoches(fechaIda, fechaRegreso);
+
+  // #127: cierre GENERAL del hotel (`hotel_blackouts`), distinto de la exclusión de una temporada (`blackouts` de `hotel_temporadas`, ya dentro del calendario). El modelo por unidad
+  // no tiene acomodaciones de persona: se rechaza si el hotel está cerrado por completo, o si la categoría pedida lo está en todas sus acomodaciones. Un fallo de lectura falla cerrado.
+  const rcCierres = await cargarCierresHoteles(admin, [input.hotelId], hoyISO());
+  if (rcCierres.error) return { ok: false, codigo: "error_interno", mensaje: "No se pudo validar la disponibilidad del hotel." };
+  const cierreEstadia = resolverCierresEstadia(rcCierres.porHotel.get(input.hotelId), fechaIda, numNoches);
+  if (cierreEstadia.totalCerrado || cierreEstadia.cerrada(input.categoria, null)) return { ok: false, codigo: "no_cotizable", mensaje: MENSAJE_HOTEL_CERRADO };
 
   const datosOrquestacion: DatosOrquestacionBernalo = {
     hotelId: input.hotelId,
@@ -500,6 +528,7 @@ export async function computarReservaBernalo(
     salida: salidaResuelta,
     habitaciones,
     serviciosIncluidos,
+    menores: cargosMenoresUnidad(habitaciones, Number(pq.pct_mk) || 0, marcar),
   };
 }
 

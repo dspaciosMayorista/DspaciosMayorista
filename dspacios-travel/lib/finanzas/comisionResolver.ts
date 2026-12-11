@@ -1,6 +1,6 @@
 import { createClient } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
-import { calcularComisionFila, elegirFilaCobro, esComisionDescontada, evidenciaSinFicha, filasCobrables, type EvidenciaSinFicha, type FilaComisionB2B } from "@/lib/finanzas/comisionB2B";
+import { calcularComisionFila, elegirFilaCobro, esComisionDescontada, estadoExigible, evidenciaSinFicha, filasCobrables, type EvidenciaSinFicha, type FilaComisionB2B } from "@/lib/finanzas/comisionB2B";
 import { filasEnRevisionB2B } from "@/lib/finanzas/revisionComisionB2B";
 import { accesoDocumentoContrato } from "@/lib/auth/accesoDocumentoContrato";
 import { verificarFichasComisionManual, consultarFichasSupabase, fichaDeContrato } from "@/lib/auth/fichaComisionManual";
@@ -23,6 +23,8 @@ export type DetalleComision = {
   baseComisionable: number | null;
   pctComision: number;
   esPctEfectivo: boolean;
+  /** #97: el % mostrado es el PACTADO en el acuerdo de la cotización (no uno recalculado); la comisión se paga por valor = ordinaria sellada. */
+  esPctPactado: boolean;
   comisionBase: number | null;
   recobroAliado: number | null;
   aplicaRetencion: boolean | null;
@@ -32,6 +34,8 @@ export type DetalleComision = {
 };
 
 export type AliadoCatalogo = {
+  /** Id de la ficha (catálogo `aliados`): la aceptación electrónica (#98) se ata a la ficha, nunca al nombre. */
+  id?: number;
   nombre: string;
   tipo_documento: string | null;
   nit: string | null;
@@ -61,6 +65,8 @@ export type ComisionResuelta = {
   // vía 1 (flujo tarifario B2B de mayorista) no tiene log de abonos: el
   // estado de cuenta de abonos no aplica ahí (queda null).
   aliadoB2bId: number | null;
+  /** Vida del contrato (`ventas.contrato_uid`): clave estable de la aceptación (#98) cuando no hay fila en aliados_b2b. */
+  contratoUid: string | null;
 };
 
 
@@ -105,7 +111,7 @@ export async function resolverComisionB2B(
   const admin = createAdminClient();
   const { data: v } = await admin
     .from("ventas")
-    .select("numero_contrato, cliente, destino, fecha_salida, precio_venta, moneda, modo_compra, comision_b2b, comision_estado, b2b_usuario_id, aliado_id, agencia_nombre, freelance_nombre, tipo_asesor, tenant")
+    .select("numero_contrato, cliente, destino, fecha_salida, precio_venta, moneda, modo_compra, comision_b2b, comision_estado, b2b_usuario_id, aliado_id, agencia_nombre, freelance_nombre, tipo_asesor, tenant, cotizacion_id, estado, contrato_uid")
     .eq("numero_contrato", numero)
     .maybeSingle();
   if (!v) return null;
@@ -124,16 +130,30 @@ export async function resolverComisionB2B(
   const enRevision = await filasEnRevisionB2B(admin);
   if (!enRevision) return null;
   const filas = ((filasRaw ?? []) as FilaResolver[]).filter((f) => !enRevision.has(f.id));
-  // La decisión de ACCESO al contrato no cambia: la vía 2 usa, como siempre,
-  // el aliado_id de la fila más reciente. Qué fila(s) se cobran se decide
-  // después, por aliado (filasCobrables).
+  // Qué fila(s) se COBRAN se decide después, por aliado (filasCobrables). El
+  // ACCESO se decide abajo, por la ficha de quien mira si hay una fila suya.
   const masReciente = filas.length > 0 ? filas[filas.length - 1] : null;
   if (!esVentasB2B && !masReciente) return null;
+  // Ciclo de vida (#97/#75): sin filas, la «vía 1» (`ventas.comision_b2b`) es solo el cálculo informativo de un contrato pendiente: no se cobra ni se emite cuenta de cobro hasta confirmar.
+  if (!masReciente && esVentasB2B && !estadoExigible(v.estado)) return null;
+
+  // #90-portal-comision: el ACCESO no se decide por la fila más reciente.
+  // Un contrato puede tener comisiones de DOS aliados distintos (ej. el
+  // freelance titular que vendió + el aliado que asistió, o viceversa en
+  // orden de creación) — si cualquiera de las filas del contrato es de la
+  // ficha de quien mira, esa es la que manda para decidir el acceso, sin
+  // importar si es la más vieja o la más nueva. Solo cuando NINGUNA fila es
+  // suya (rol interno sin ficha, aliado sin ninguna comisión en este
+  // contrato) se cae al respaldo de siempre: la más reciente.
+  const aliadoIdPerfilAcceso = (perfil?.aliado_id as number | null) ?? null;
+  const filaDeSuFicha = !esVentasB2B && aliadoIdPerfilAcceso != null
+    ? filas.find((f) => f.aliado_id === aliadoIdPerfilAcceso) ?? null
+    : null;
 
   const aliadoIdContrato = resolverAliadoIdContrato({
     esVentasB2B,
     aliadoIdVentas: (v.aliado_id as number | null) ?? null,
-    aliadoIdComisionManual: esVentasB2B ? null : (masReciente?.aliado_id ?? null),
+    aliadoIdComisionManual: esVentasB2B ? null : (filaDeSuFicha?.aliado_id ?? masReciente?.aliado_id ?? null),
   });
 
   // La autorización de esta página NO la hace la RLS: se lee con service-role.
@@ -196,6 +216,16 @@ export async function resolverComisionB2B(
     }
     evidencia = evidenciaSinFicha({ via: acceso.via, documentoFicha, nombreUsuario: (perfil?.nombre as string | null) ?? null });
   }
+  // #90-portal-comision: si el MISMO aliado tiene varias filas cobrables en
+  // este contrato (dos comisiones económicas suyas, no de otro), la regla
+  // explícita es dejarlo ELEGIR cuál ver — el mismo mecanismo que ya existe
+  // para un rol interno con varias comisiones de distintos aliados
+  // (`elegirFilaCobro`, `ComisionesParaElegir`). Deliberadamente NO se suman
+  // (pueden tener base/% distintos: sumarlas inventaría un número que no
+  // está en ninguna fila) ni se rechaza (las dos son legítimamente suyas y
+  // debe poder cobrar cada una). Es seguro: `filasCobrables` ya filtró estas
+  // filas a las de SU ficha, así que la lista para elegir nunca incluye la
+  // comisión de otro aliado.
   const cobrables = filasCobrables(filas, v.comision_estado as string | null, {
     esInterno,
     aliadoId: aliadoIdPerfil,
@@ -227,12 +257,20 @@ export async function resolverComisionB2B(
   let detalle: DetalleComision;
   if (fila) {
     const c = calcularComisionFila(fila);
+    // #97 (286): una fila cuya comisión viene de un acuerdo sellado guarda comision_valor = ordinaria pactada y pct_comision = % pactado. Se reconoce comparando con la ÚLTIMA versión del acuerdo.
+    let pactado = false;
+    if (fila.comision_valor != null && v.cotizacion_id != null) {
+      const { data: ac } = await admin.from("comision_plan").select("aliado_id, pct_comision, comision_ordinaria")
+        .eq("cotizacion_id", v.cotizacion_id).order("version", { ascending: false }).limit(1).maybeSingle();
+      pactado = !!ac && Number(ac.pct_comision) === Number(fila.pct_comision) && Number(ac.comision_ordinaria) === Number(fila.comision_valor) && ac.aliado_id === fila.aliado_id;
+    }
     detalle = {
       pvp: Number(fila.precio_venta) || 0,
       baseComisionable: c.baseUsada,
       pctComision: Number(fila.pct_comision) || 0,
-      // Con "Ingresar por valor" el % guardado es solo informativo (redondeado).
-      esPctEfectivo: fila.comision_valor != null,
+      // Con "Ingresar por valor" el % guardado es solo informativo (redondeado), salvo que sea el pactado del acuerdo.
+      esPctEfectivo: fila.comision_valor != null && !pactado,
+      esPctPactado: pactado,
       comisionBase: c.comisionBase,
       recobroAliado: c.recobroAliado,
       aplicaRetencion: fila.aplica_retencion,
@@ -246,6 +284,7 @@ export async function resolverComisionB2B(
       baseComisionable: null,
       pctComision: pvpVenta > 0 ? Number(v.comision_b2b) / pvpVenta : 0,
       esPctEfectivo: true,
+      esPctPactado: false,
       comisionBase: null,
       recobroAliado: null,
       aplicaRetencion: null,
@@ -332,5 +371,6 @@ export async function resolverComisionB2B(
     esInterno,
     esDueno,
     aliadoB2bId: fila?.id ?? null,
+    contratoUid: (v.contrato_uid as string | null) ?? null,
   };
 }

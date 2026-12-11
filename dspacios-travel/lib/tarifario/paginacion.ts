@@ -160,3 +160,79 @@ export async function ejecutarConsultaPaginada<T>(
   }
   return { data: filas, error: null };
 }
+
+// ── Lotes de `.in(col, valores)` ACOTADOS POR BYTES CODIFICADOS ────────────
+//
+// `ejecutarConsultaPaginada` protege el límite de FILAS por respuesta del
+// proyecto, pero no el de BYTES de la URL de la petición: PostgREST
+// serializa un filtro `.in("col", valores)` dentro de la query string
+// (`col=in.(v1,v2,…)`), así que un `valores` grande (miles de ids) puede
+// superar el límite de longitud de URL/query string del servidor o de un
+// proxy intermedio — típicamente unos 8 KiB. Dividir en lotes de una
+// CANTIDAD fija de valores no protege de verdad: con valores de pocas
+// cifras un lote de 1.000 pesa poco, pero con ids reales de 7+ cifras el
+// mismo lote pesa bastante más. `trocearPorBytes` mide el peso CODIFICADO
+// real del valor (`in.(v1,v2,…)` tal como `@supabase/postgrest-js` lo
+// escribe en `URLSearchParams`, que percent-codifica los caracteres
+// reservados `(` `)` `,` a 3 bytes cada uno — `%28`/`%29`/`%2C` — en vez de
+// 1; medir el texto SIN codificar subestimaría el peso real de la URL que
+// de verdad viaja por la red) y lo respeta sin importar cuántas cifras
+// tenga cada valor.
+//
+// Usado por `leerGeneracionesPorId`/`leerInsumosVigencia`/
+// `leerProcedenciaPorCombo` (lib/tarifario/vigencia.ts) y
+// `cargarCierresHoteles` (lib/tarifario/cierresHotel.ts) — los cuatro
+// `.in()` de este módulo cuyo universo de ids/hotel_id puede crecer sin
+// límite con el catálogo.
+export const LIMITE_BYTES_LOTE_IN = 4096; // presupuesto para el valor `in.(v1,v2,…)` YA codificado de UN lote — deja margen bajo un límite típico de URL de 8 KiB para el resto de la petición (host, ruta, `select=`, `order=`, el prefijo `col=`, etc.)
+
+const BYTES_PARENTESIS_IN = 3; // "(" o ")" percent-codificados: "%28"/"%29"
+const BYTES_SEPARADOR_IN = 3; // "," percent-codificada entre valores: "%2C"
+
+/** Trocea `valores` en lotes consecutivos cuyo valor codificado
+ * (`in.(v1,v2,…)`, con `(` `)` `,` ya percent-codificados — ver la nota de
+ * cabecera) no supere `limiteBytes`. Un valor ocupa siempre su propio lote
+ * si por sí solo ya alcanza el límite — nunca se descarta uno por exceder
+ * el presupuesto. */
+export function trocearPorBytes(valores: readonly number[], limiteBytes: number = LIMITE_BYTES_LOTE_IN): number[][] {
+  const lotes: number[][] = [];
+  let actual: number[] = [];
+  let bytesActual = 0; // bytes comprometidos por el lote actual, SIN contar el paréntesis de cierre final
+  for (const v of valores) {
+    const bytesV = String(v).length; // ids/hotel_id son enteros ASCII: 1 carácter = 1 byte, sin necesidad de medir UTF-8; nunca se percent-codifican (solo dígitos)
+    const incremento = actual.length === 0 ? BYTES_PARENTESIS_IN + bytesV : BYTES_SEPARADOR_IN + bytesV;
+    if (actual.length > 0 && bytesActual + incremento + BYTES_PARENTESIS_IN > limiteBytes) {
+      lotes.push(actual);
+      actual = [v];
+      bytesActual = BYTES_PARENTESIS_IN + bytesV;
+    } else {
+      actual.push(v);
+      bytesActual += incremento;
+    }
+  }
+  if (actual.length > 0) lotes.push(actual);
+  return lotes;
+}
+
+/**
+ * Lee TODAS las filas de un filtro `col IN (valores)`, dividiendo `valores`
+ * en lotes acotados por bytes codificados (`trocearPorBytes`, protege el
+ * límite de longitud de URL) y paginando cada lote por filas
+ * (`ejecutarConsultaPaginada`, protege el límite de filas por respuesta).
+ * `construirLote` recibe el lote de valores YA troceado más el rango de la
+ * página actual — arma su propio `.select(...).in(col, lote)...range(from,
+ * hasta)` y nada más, igual que `ejecutarConsultaPaginada`.
+ */
+export async function leerEnLotesPorBytes<T>(
+  valores: readonly number[],
+  limiteBytes: number,
+  construirLote: (lote: number[], from: number, hasta: number) => PromiseLike<{ data: T[] | null; error: unknown }>
+): Promise<{ data: T[] | null; error: unknown }> {
+  const filas: T[] = [];
+  for (const lote of trocearPorBytes(valores, limiteBytes)) {
+    const { data, error } = await ejecutarConsultaPaginada<T>((from, hasta) => construirLote(lote, from, hasta));
+    if (error) return { data: null, error };
+    filas.push(...(data ?? []));
+  }
+  return { data: filas, error: null };
+}

@@ -1,6 +1,7 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { Database } from "@/types/database";
-import { filtrarTarifarioVencidas, type ResultadoVigencia } from "./vigencia.ts";
+import { filtrarTarifarioVencidas, depurarPreciosResumen, type ResultadoVigencia } from "./vigencia.ts";
+import type { ProcedenciaTemporadaJSON } from "./procedenciaTarifario.ts";
 import { hoyISO } from "../calc/paquetes.ts";
 import { empaquetadoVigente, hoyBogota } from "../reservar/origen.ts";
 import { salidasDinamicasVigentes } from "../reservar/salidaDinamicaVigente.ts";
@@ -33,13 +34,31 @@ type FilaFiltrable = {
   hotel_id?: number | null;
   categoria?: string | null;
   regimen?: string | null;
+  // Acomodación EXACTA de la fila (toda fila real de `tarifario_resultado` la
+  // trae) — permite que la vigencia se verifique sobre su propia columna en
+  // vez de la de cualquier otra acomodación del mismo combo. Ausente = fila
+  // de resumen (agrupada, ver `opts.resumen` abajo) o caller que no la conoce.
+  acomodacion?: string | null;
+  // #1 (identidad de vigencia): procedencia EXACTA de esta fila/acomodación
+  // (`hotel_temporadas.id` que la generaron) — ausente/vacía/sin `temporada_id`
+  // en algún elemento = no verificable, se oculta (lib/tarifario/vigencia.ts).
+  procedencia_temporadas?: ProcedenciaTemporadaJSON[] | null;
   fecha_ida?: string | null;
   fecha_regreso?: string | null;
   noches?: number | null;
+  desde_entrada?: string | null;
+  desde_entrada_doble?: string | null;
   empaquetado_id?: number | null;
   salida_id?: number | null;
   paquete_id?: number | null;
   bloqueo_id?: number | null;
+  // Resumen (Tier 1, `tarifario_resumen`): precios agrupados por acomodación +
+  // el "desde" ya resuelto. Solo se leen/recalculan cuando `opts.resumen` es
+  // `true` (`depurarPreciosResumen`) — el resto de callers (filas por
+  // acomodación de Tier 2 / dashboard / exploración) nunca los traen.
+  precio_sencilla?: number | null; precio_doble?: number | null; precio_triple?: number | null; precio_multiple?: number | null;
+  precio_nino?: number | null; precio_nino2?: number | null; precio_infante?: number | null;
+  desde_adulto?: number | null; desde_general?: number | null;
 };
 
 export type ResultadoFiltrosPostCarga<T> = {
@@ -66,13 +85,19 @@ export type ResultadoFiltrosPostCarga<T> = {
 
 export async function aplicarFiltrosPostCarga<T extends FilaFiltrable>(
   admin: SupabaseClient<Database> | null,
-  filasIniciales: T[]
+  filasIniciales: T[],
+  // `resumen: true` — caller de Tier 1 (`lib/tarifario/resumen.ts`): las filas
+  // son de `tarifario_resumen` (agrupan hasta 7 acomodaciones por combo) y se
+  // depuran COLUMNA por COLUMNA (`depurarPreciosResumen`), no fila por fila.
+  // Default (Tier 2 / dashboard / exploración): filas con una acomodación
+  // exacta cada una → `filtrarTarifarioVencidas`.
+  opts?: { resumen?: boolean }
 ): Promise<ResultadoFiltrosPostCarga<T>> {
   let filas = filasIniciales;
   let resVigencia: ResultadoVigencia<T> | null = null;
 
   if (admin) {
-    resVigencia = await filtrarTarifarioVencidas(admin, filas);
+    resVigencia = opts?.resumen ? await depurarPreciosResumen(admin, filas) : await filtrarTarifarioVencidas(admin, filas);
     filas = resVigencia.filas;
   }
 

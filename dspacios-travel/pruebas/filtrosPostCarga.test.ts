@@ -22,7 +22,7 @@ function clienteFalso(tablas: Record<string, Fila>) {
     // siempre el fixture completo deja sin avanzar al bucle paginado.
     let rangeArgs: [number, number] | null = null;
     return {
-      select() { return this; }, eq() { return this; }, in() { return this; },
+      select() { return this; }, eq() { return this; }, in() { return this; }, gte() { return this; },
       order() { return this; },
       range(from: number, to: number) { rangeArgs = [from, to]; return this; },
       then(resolve: (v: { data: unknown; error: unknown }) => void) {
@@ -48,6 +48,7 @@ type FilaTest = {
   modulo: string; hotel_id: number | null; categoria: string | null; regimen: string | null;
   fecha_ida: string | null; fecha_regreso: string | null; noches: number | null; empaquetado_id: number | null;
   salida_id?: number | null;
+  procedencia_temporadas?: { temporada: string; temporada_id: number | null; es_promocion: boolean; precio_final_autoritativo: boolean }[] | null;
 };
 function filaBase(overrides: Partial<FilaTest>): FilaTest {
   return { modulo: "bloqueo", hotel_id: 1, categoria: null, regimen: null, fecha_ida: MANIANA, fecha_regreso: null, noches: 3, empaquetado_id: null, ...overrides };
@@ -146,11 +147,16 @@ describe("aplicarFiltrosPostCarga() — paquete EXCLUSIVAMENTE unidad (Bernalo):
 describe("aplicarFiltrosPostCarga() — combinación de los 3 filtros a la vez", () => {
   test("una fila que sobrevive los 3 filtros llega intacta al final", async () => {
     const admin = clienteFalso({
-      hotel_temporadas: { data: [{ hotel_id: 10, nombre: "ALTA", fecha_inicio: "2020-01-01", fecha_fin: "2030-01-01", prioridad: 1, compra_inicio: null, compra_fin: null, tipo: "tarifa", descuento_valor: null, rangos: null, blackouts: null, min_noches: null, regimen_restringido: null }], error: null },
-      tarifa_hotel: { data: [{ hotel_id: 10, tipo_habitacion: "Estandar", alimentacion: "PC", temporada: "ALTA", neto_sencilla: 100000, neto_doble: 100000, neto_triple: null, neto_multiple: null }], error: null },
+      // #1 (identidad de vigencia): `tarifa_hotel` ya no se lee para esto —
+      // `filtrarTarifarioVencidas` verifica por `id` de `hotel_temporadas`
+      // contra la `procedencia_temporadas` de la fila (ver más abajo).
+      hotel_temporadas: { data: [{ id: 1, hotel_id: 10, compra_inicio: null, compra_fin: null }], error: null },
       empaquetados: { data: [], error: null },
     });
-    const filas = [filaBase({ modulo: "bloqueo", hotel_id: 10, categoria: "Estandar", regimen: "PC", fecha_ida: MANIANA, empaquetado_id: null })];
+    const filas = [filaBase({
+      modulo: "bloqueo", hotel_id: 10, categoria: "Estandar", regimen: "PC", fecha_ida: MANIANA, empaquetado_id: null,
+      procedencia_temporadas: [{ temporada: "ALTA", temporada_id: 1, es_promocion: false, precio_final_autoritativo: false }],
+    })];
     const r = await aplicarFiltrosPostCarga(admin, filas);
     assert.equal(r.filas.length, 1, "vigente, fecha futura, sin empaquetado — debe sobrevivir los 3 filtros");
     assert.equal(r.errorSalida, null, "sin filas con salida_id no hay nada que verificar de salidas");

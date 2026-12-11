@@ -358,16 +358,18 @@ begin
   r := t216.escalar('service_role', null, t216.pago_sql(hp, 'admin', 1, 'p2-uno-mas'));
   perform t216.rechaza('P3.4 ni un peso más', r, 'Sobrepago rechazado');
 
-  -- USD con decimales (V11): NETO 1.956,50 USD; TRM 4.000.
+  -- USD con decimales (V11): NETO 1.956,44 USD; TRM 4.000.
+  -- (351) comisión ordinaria USD al CENTAVO: base 1.700,50 x 12 % = 204,06 EXACTO (antes de 351 subía a 204,00 por redondear
+  -- a la unidad entera; D = 204,06 + 40,00 participación = 244,06; NETO = 2.200,50 − 244,06 = 1.956,44).
   hh := t222.hija_de('V11', 922201, 'agencia', 'neto', true, 'admin', 'p-clave-usd1', false, false, 'USD');
-  perform t216.afirma('P4.1 USD: sello con decimales (D 244,00; NETO 1.956,50; moneda USD)',
-    (select neto_total = 1956.50 and descuento_total = 244.00 and moneda = 'USD' and costo_total = 1730.25 from public.cotizacion_neto where cotizacion_id = hh));
-  r := t216.escalar('service_role', null, t222.pago_sql(hh, 'admin', 1956.51, 'usd-sobre', t222.snap_neto(hh), 'USD', 4000));
+  perform t216.afirma('P4.1 USD: sello con decimales (D 244,06; NETO 1.956,44; moneda USD)',
+    (select neto_total = 1956.44 and descuento_total = 244.06 and moneda = 'USD' and costo_total = 1730.25 from public.cotizacion_neto where cotizacion_id = hh));
+  r := t216.escalar('service_role', null, t222.pago_sql(hh, 'admin', 1956.45, 'usd-sobre', t222.snap_neto(hh), 'USD', 4000));
   perform t216.rechaza('P4.2 USD: un centavo más que el NETO se rechaza', r, 'excede el total NETO');
   pid := t222.pagar_neto(hh, 848.96, 'usd-1', 'USD', 4000);
   select * into c from public.cotizaciones where id = hh;
-  perform t216.afirma('P4.3 USD: congelado 1.956,50 USD; exigido 848,96 USD = 3.395.840 COP',
-    c.precio_total_congelado = 1956.50 and c.monto_exigido_total = 848.96 and c.monto_exigido_total_cop = 3395840 and c.moneda_congelada = 'USD' and c.trm_autoritativa = 4000,
+  perform t216.afirma('P4.3 USD: congelado 1.956,44 USD; exigido 848,96 USD = 3.395.840 COP',
+    c.precio_total_congelado = 1956.44 and c.monto_exigido_total = 848.96 and c.monto_exigido_total_cop = 3395840 and c.moneda_congelada = 'USD' and c.trm_autoritativa = 4000,
     format('%s / %s / %s', c.precio_total_congelado, c.monto_exigido_total, c.monto_exigido_total_cop));
 end $$;
 
@@ -432,13 +434,13 @@ begin
   select count(*) into asi_p from public.asientos_contables a where a.origen = 'cxp' and a.referencia in (select 'cxp:' || id from public.cuentas_por_pagar where numero_contrato = numt);
   perform t216.afirma('C2.4 NETO y PVP generan las mismas CxP y asientos de costo', cxp_n = cxp_p and suma_n = suma_p and asi_n = asi_p);
 
-  -- USD (V11): se convierte con el NETO en dólares.
+  -- USD (V11): se convierte con el NETO en dólares. (351) comisión al centavo: descuento 244,06, NETO 1.956,44.
   ht := t222.hija_de('V11', 922201, 'agencia', 'neto', true, 'admin', 'c-clave-usd', false, false, 'USD');
   perform t222.pagar_neto(ht, 848.96, 'c-usd-1', 'USD', 4000);
   num := t216.escalar('service_role', null, t216.convertir_sql(ht));
   select * into v from public.ventas where numero_contrato = num;
-  perform t216.afirma('C3.1 USD: venta NETO en dólares (1.956,50; descuento 244,00; moneda USD)',
-    num ~ '^DTM-' and v.precio_venta = 1956.50 and v.comision_b2b = 244.00 and v.moneda = 'USD' and v.comision_estado = 'descontada', coalesce(num, ''));
+  perform t216.afirma('C3.1 USD: venta NETO en dólares (1.956,44; descuento 244,06; moneda USD)',
+    num ~ '^DTM-' and v.precio_venta = 1956.44 and v.comision_b2b = 244.06 and v.moneda = 'USD' and v.comision_estado = 'descontada', coalesce(num, ''));
 end $$;
 
 -- ═════════════════════════════════════════════════════════════════════════

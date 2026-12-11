@@ -37,6 +37,7 @@ function clienteFalso(tablas: Record<string, Fila>, datasetTarifario: FilaTarifa
       select() { return this; },
       eq() { return this; },
       in() { return this; },
+      gte() { return this; },
       not() { return this; },
       order() { return this; },
       range(from: number, to: number) { rangeArgs = [from, to]; return this; },
@@ -170,9 +171,20 @@ describe("cargarDatosTarifario() — módulo 'porcion_terrestre': NO se filtra p
 
 describe("cargarDatosTarifario() — empaquetados: fail-closed cuando no está activo/vigente", () => {
   test("empaquetado_id presente, activo=true y vigente: la fila se conserva", async () => {
-    const filas = [filaBase({ modulo: "dinamico", empaquetado_id: 5, fecha_ida: MANIANA })];
+    // #1 (identidad de vigencia): 'dinamico' también exige vigencia de la
+    // tarifa de HOTEL por identidad — este test quiere probar únicamente el
+    // gate de empaquetado, así que la fila lleva su propia `procedencia_
+    // temporadas` (hotel 10) apuntando a una `hotel_temporadas` vigente, para
+    // no quedar oculta por el gate de identidad.
+    const filas = [filaBase({
+      modulo: "dinamico", empaquetado_id: 5, fecha_ida: MANIANA,
+      procedencia_temporadas: [{ temporada: "GENERAL", temporada_id: 1, es_promocion: false, precio_final_autoritativo: false }],
+    })];
     const sb = clienteFalso(
-      tablasBase({ empaquetados: { data: [{ id: 5, activo: true, compra_inicio: null, compra_fin: null }], error: null } }),
+      tablasBase({
+        empaquetados: { data: [{ id: 5, activo: true, compra_inicio: null, compra_fin: null }], error: null },
+        hotel_temporadas: { data: [{ id: 1, hotel_id: 10, compra_inicio: null, compra_fin: null }], error: null },
+      }),
       filas
     );
     const r = await cargarDatosTarifario(sb, "test", "flujo1", sb); // admin = mismo cliente falso
@@ -244,16 +256,18 @@ describe("cargarDatosTarifario() — servicios: solo visibles como producto suel
 });
 
 describe("cargarDatosTarifario() — enriquecimiento de hotel: capacidades, infoPorHotel y tarifa de infante", () => {
-  // `filtrarTarifarioVencidas` (filtro_vigencia) exige que exista una
-  // temporada+tarifa real que "liquide" para hotel_id/categoria/regimen —
-  // si no, la fila queda fail-closed (oculta) ANTES de llegar al
-  // enriquecimiento que prueban estos dos tests, así que cada fixture debe
-  // incluir hotel_temporadas + tarifa_hotel (neto_doble, la acomodación de
-  // filaBase) suficientes para que la fila sobreviva ese filtro.
-  const TEMPORADA_VIGENTE = { nombre: "GENERAL", fecha_inicio: "2020-01-01", fecha_fin: "2030-12-31", prioridad: 1, compra_inicio: null, compra_fin: null, tipo: "tarifa", descuento_valor: null, rangos: null, blackouts: null, min_noches: null, regimen_restringido: null };
+  // #1 (identidad de vigencia): `filtrarTarifarioVencidas` (filtro_vigencia)
+  // exige que la `procedencia_temporadas` de la fila apunte a un
+  // `hotel_temporadas.id` real y con compra vigente — si no, la fila queda
+  // fail-closed (oculta) ANTES de llegar al enriquecimiento que prueban
+  // estos dos tests. `tarifa_hotel` sigue haciendo falta (SOLO para la
+  // lectura PARALELA de `neto_infante`/`nota_infante`, ajena a la vigencia).
+  const TEMPORADA_VIGENTE_ID = 1;
+  const TEMPORADA_VIGENTE = { id: TEMPORADA_VIGENTE_ID, nombre: "GENERAL", fecha_inicio: "2020-01-01", fecha_fin: "2030-12-31", prioridad: 1, compra_inicio: null, compra_fin: null, tipo: "tarifa", descuento_valor: null, rangos: null, blackouts: null, min_noches: null, regimen_restringido: null };
+  const PROCEDENCIA_VIGENTE = [{ temporada: "GENERAL", temporada_id: TEMPORADA_VIGENTE_ID, es_promocion: false, precio_final_autoritativo: false }];
 
   test("un hotel con hotel_acomodaciones + tarifa de infante: capPorHotel/infoPorHotel quedan poblados correctamente", async () => {
-    const filas = [filaBase({ modulo: "bloqueo", hotel_id: 20, fecha_ida: MANIANA })];
+    const filas = [filaBase({ modulo: "bloqueo", hotel_id: 20, fecha_ida: MANIANA, procedencia_temporadas: PROCEDENCIA_VIGENTE })];
     const sb = clienteFalso(
       tablasBase({
         hotel_temporadas: { data: [{ hotel_id: 20, ...TEMPORADA_VIGENTE }], error: null },
@@ -286,7 +300,7 @@ describe("cargarDatosTarifario() — enriquecimiento de hotel: capacidades, info
   });
 
   test("un hotel SIN tarifa de infante configurada (neto_infante ausente/0): infanteCargo=false (infante gratis, asimetría deliberada documentada en CLAUDE.md)", async () => {
-    const filas = [filaBase({ modulo: "bloqueo", hotel_id: 21, fecha_ida: MANIANA })];
+    const filas = [filaBase({ modulo: "bloqueo", hotel_id: 21, fecha_ida: MANIANA, procedencia_temporadas: PROCEDENCIA_VIGENTE })];
     const sb = clienteFalso(
       tablasBase({
         hotel_temporadas: { data: [{ hotel_id: 21, ...TEMPORADA_VIGENTE }], error: null },
@@ -349,17 +363,23 @@ describe("cargarDatosTarifario() — cupos_por_bloqueo y bloqueos_vuelo (origen)
 
 describe("cargarDatosTarifario() — hotel_acomodaciones y tarifa de infante se conservan de forma INDEPENDIENTE ante error de la otra", () => {
   // Mismo defecto que cupos/origen, en el segundo par de consultas
-  // combinadas de esta función. Se usa modulo 'dinamico' (en vez de
-  // 'bloqueo') a propósito: `esFilaHotelVerificable` (lib/tarifario/
-  // vigencia.ts) solo exige vigencia de hotel para 'bloqueo'/
-  // 'porcion_terrestre' — así esta fila NO dispara `filtrarTarifarioVencidas`
-  // contra `hotel_temporadas`/`tarifa_hotel` (hIds queda vacío), dejando
-  // limpio el mock de `tarifa_hotel` para aislar exclusivamente la consulta
-  // de tarifa de infante que sí prueban estos dos tests.
+  // combinadas de esta función. Se usaba modulo 'dinamico' a propósito para
+  // no disparar `filtrarTarifarioVencidas` contra `hotel_temporadas`/
+  // `tarifa_hotel` y dejar limpio el mock de `tarifa_hotel` para esta
+  // consulta aparte. ⚠️ Esa exención de 'dinamico' era EXACTAMENTE el
+  // defecto que corrige esta ronda (#1: una tarifa de hotel vencida de un
+  // paquete Dinámico no se verificaba) — ahora 'dinamico' SÍ exige vigencia,
+  // así que estos dos tests usan 'servicios' (el único módulo que de verdad
+  // no depende de la tarifa neta del hotel) con un `hotel_id` igual —
+  // mismo criterio que usa la fila de servicios de la línea 220 de este
+  // archivo, pero conservando `hotel_id` para seguir probando el
+  // enriquecimiento (`capPorHotel`/`infoPorHotel`, que es agnóstico al
+  // módulo: ver `hotelIds` en lib/tarifario/datos.ts).
   test("falla SOLO la tarifa de infante (tarifa_hotel): las acomodaciones válidas se conservan", async () => {
-    const filas = [filaBase({ modulo: "dinamico", hotel_id: 22, fecha_ida: MANIANA })];
+    const filas = [filaBase({ modulo: "servicios", paquete_id: 1, hotel_id: 22, fecha_ida: MANIANA })];
     const sb = clienteFalso(
       tablasBase({
+        armado_paquetes: { data: [{ id: 1 }], error: null },
         hoteles: { data: [{ id: 22, estrellas: 3, clasificacion: null, descripcion: null, ubicacion: null, video_url: null, pax_min: 1, pax_max: 4, edad_nino_min: null, edad_nino_max: null, edad_infante_min: null, edad_infante_max: null, nino_nota: null, adults_only: false, pet_friendly: false, pet_costo_neto: 0, pet_costo_desc: null, pet_nota: null }], error: null },
         hotel_acomodaciones: { data: [{ hotel_id: 22, acomodacion: "doble", pax_tarifa: 2, pax_max: 4, adt_min: 1, adt_max: 2, chd_min: 0, chd_max: 2, inf_min: 0, inf_max: 1 }], error: null },
         tarifa_hotel: { data: null, error: { code: "XX000" } },
@@ -374,9 +394,10 @@ describe("cargarDatosTarifario() — hotel_acomodaciones y tarifa de infante se 
   });
 
   test("falla SOLO hotel_acomodaciones: la tarifa de infante válida se conserva", async () => {
-    const filas = [filaBase({ modulo: "dinamico", hotel_id: 22, fecha_ida: MANIANA })];
+    const filas = [filaBase({ modulo: "servicios", paquete_id: 1, hotel_id: 22, fecha_ida: MANIANA })];
     const sb = clienteFalso(
       tablasBase({
+        armado_paquetes: { data: [{ id: 1 }], error: null },
         hoteles: { data: [{ id: 22, estrellas: 3, clasificacion: null, descripcion: null, ubicacion: null, video_url: null, pax_min: 1, pax_max: 4, edad_nino_min: null, edad_nino_max: null, edad_infante_min: null, edad_infante_max: null, nino_nota: null, adults_only: false, pet_friendly: false, pet_costo_neto: 0, pet_costo_desc: null, pet_nota: null }], error: null },
         hotel_acomodaciones: { data: null, error: { code: "XX000" } },
         tarifa_hotel: { data: [{ hotel_id: 22, neto_infante: 50000, nota_infante: "Comparte cama" }], error: null },
@@ -411,7 +432,7 @@ describe("cargarDatosTarifario() — error crítico de paginación: aborta con {
   test("un error en la paginación de tarifario_resultado propaga ok:false con el mensaje público fijo", async () => {
     const sbConError = {
       from(tabla: string) {
-        if (tabla !== "tarifario_resultado_publicable") return { select() { return this; }, eq() { return this; }, in() { return this; }, order() { return this; }, then(r: (v: unknown) => void) { r({ data: [], error: null }); } };
+        if (tabla !== "tarifario_resultado_publicable") return { select() { return this; }, eq() { return this; }, in() { return this; }, gte() { return this; }, order() { return this; }, then(r: (v: unknown) => void) { r({ data: [], error: null }); } };
         return {
           select() { return this; },
           eq() { return this; },

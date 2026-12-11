@@ -1,7 +1,11 @@
 "use client";
 
 import { DateInput } from "@/components/ui/DateInput";
-import { useEffect, useId, useMemo, useRef, useState, useTransition, type ReactNode, type CSSProperties } from "react";
+import { CargosMenoresUnidad } from "./CargosMenoresUnidad";
+import { DesgloseUnidad } from "./DesgloseUnidad";
+import { MENSAJE_EDADES_HOTEL_PUBLICO, validarEdadesGeneralesHotel } from "@/lib/calc/reglaEdadTarifa";
+import { useEscapeCerrar } from "@/components/ui/useEscapeCerrar";
+import { useEffect, useId, useMemo, useRef, useState, useTransition, type ReactNode, type CSSProperties, type ComponentProps } from "react";
 import { createPortal } from "react-dom";
 import Image from "next/image";
 import { formatMoneda } from "@/lib/utils";
@@ -49,6 +53,9 @@ import {
   type SalidaSeleccionadaBernaloEntrada,
 } from "./cotizacionBernaloActions";
 import type { HotelBernaloDescubierto, SalidaAereaBernalo } from "@/lib/tarifario/datosBernalo";
+import type { HotelBajoSolicitud } from "@/lib/tarifario/datosSolicitud";
+import { SolicitudHotelCard } from "./SolicitudHotelCard";
+import { itemRestoDeSolicitud, limitarPorPaquete, MAX_SOLICITUD_POR_PAQUETE_PORTADA, NOTA_RECOMENDADOS } from "@/lib/tarifario/solicitudVista";
 import { obtenerDetalleHotel } from "./detalle-actions";
 import { obtenerDetalleSalida } from "./detalle-actions";
 import { conCacheDetalle, claveDetalleHotel, type EstadoDetalle } from "@/lib/tarifario/detalleCliente";
@@ -61,9 +68,13 @@ import {
 import { claveOrigen, etiquetaOrigen } from "@/lib/iata";
 import { RegimenInfo, type PlanesInfo } from "./RegimenInfo";
 import { BuscadorBooking, Resultado, type EstadoBusquedaPorcion } from "./BuscadorBooking";
+import { useCotizacionTarjeta, type SeleccionTarjeta } from "./TarjetaHotelFechas";
+import { entradaSalida, useCotizacionSalidaModal, type CotizacionSalida } from "./cotizacionSalidaModal";
+type CotizadaTarjeta = Extract<Awaited<ReturnType<typeof import("./cotizarTarjetaActions").cotizarTarjetaHotel>>, { ok: true }>;
 import type { OpcionUnidadConfirmada } from "./busquedaUnidadActions";
 import { claveBusquedaUnidad, claveReservaUnidad, revalidarReservaUnidad } from "@/lib/tarifario/identidadReservaUnidad";
 import { BuscadorReceptivos } from "./BuscadorReceptivos";
+import { TextoCategoriaHotel, TextosCategoriaProvider, type TextosCategoriaPorHotel } from "./TextoCategoriaHotel";
 import { ExploraReceptivos } from "./ExploraReceptivos";
 import { ModoComparativaBooking } from "@/lib/cotizacion/comparativaBooking";
 import { BackgroundVideo } from "@/components/BackgroundVideo";
@@ -72,7 +83,7 @@ import { LoadingScreen } from "@/components/LoadingScreen";
 import type { FilaTarifario, CapHotel } from "./TarifarioPublic";
 import type { FilaResumen } from "@/lib/tarifario/resumen";
 import { tieneAcomodacionResumen } from "@/lib/tarifario/resumenCliente";
-import { desdeDoble } from "@/lib/tarifario/desdeDoble";
+import { desdeDoble, origenDesdeDoble, estadiaDesdeDoble, textoEstadiaDesde } from "@/lib/tarifario/desdeDoble";
 import type { DescripcionPaqueteRaw } from "@/lib/tarifario/descripcionPaquete";
 import { destinosPorcionPublica } from "@/lib/tarifario/destinosPorcion";
 import { EtiquetaOferta } from "./EtiquetaOferta";
@@ -82,7 +93,7 @@ import {
   type OfertaPrioridad, type GrupoOfertaUnidad,
 } from "@/lib/tarifario/recomendados";
 import {
-  ordenarYFiltrarResto, filtrarPorFiltros, filtrosVacios, filtrosEfectivos, restablecerFiltrosOcultos,
+  ordenarYFiltrarResto, filtrarPorFiltros, pasaFiltrosResto, filtrosVacios, filtrosEfectivos, restablecerFiltrosOcultos,
   zonasDisponibles, estrellasDisponibles,
   contarFiltrosActivos,
   type ItemResto, type OrdenResto, type FiltrosResto,
@@ -91,6 +102,8 @@ import { esNeutra } from "@/lib/cotizacion/condicionPago";
 import type { CondicionHotelFechas } from "@/lib/reservar/liquidacionHotel";
 import { combinarTernario, etiquetaCondicion, etiquetaPolitica, type EvidenciaTernaria } from "@/lib/tarifario/condicionOferta";
 import { personaCoincideFiltros, unidadCoincideFiltros, type FiltrosBusquedaBooking, type ComboPersonaElegido } from "@/lib/tarifario/filtrosBusqueda";
+import { EtiquetaDescuentoHotel } from "@/components/cotizacion/EtiquetaDescuentoHotel";
+import { EtiquetaPromocionHotel } from "@/components/cotizacion/EtiquetaPromocionHotel";
 import { ArrowUpDown, SlidersHorizontal, X, PawPrint, BadgeCheck, PlaneTakeoff, PlaneLanding, CalendarClock } from "lucide-react";
 
 const CAP_VACIA = { paxMin: null as number | null, paxMax: null as number | null, acom: [] as AcomConfig[] };
@@ -120,6 +133,8 @@ type HotelCard = {
   destino: string | null;
   foto: string | null;
   desde: number | null;
+  /** #43/#60 entrega 6: estadía que justifica el «desde» (porción con grupos); null = como siempre. */
+  desdeEstadia?: { entrada: string; salida: string; noches: number } | null;
   estrellas: number | null;
   clasificacion: string | null;
   descripcion: string | null;
@@ -208,6 +223,8 @@ type HotelUnidadCard = {
 type Tarjeta =
   | { tipo: "persona"; key: string; card: HotelCard; recomendada?: boolean }
   | { tipo: "unidad"; key: string; hotel: HotelUnidadCard; recomendada?: boolean }
+  // #120: hotel sin tarifa publicada («Tarifa y disponibilidad bajo solicitud»): sin precio, integrado entre los resultados de una búsqueda.
+  | { tipo: "solicitud"; key: string; hotel: HotelBajoSolicitud }
   | {
       tipo: "busqueda"; key: string; r: BusquedaResultado; recomendada?: boolean;
       catForzada?: string | null; regForzada?: string | null;
@@ -450,9 +467,11 @@ function PanelFiltrosResto({
 // "cuál modelo es" adentro de la tarjeta misma.
 export function TarjetaHotelCard({
   onClick, foto, fotos, hotelNombre, destino, estrellas = null, clasificacion = null,
-  adultsOnly = false, petFriendly = false, tieneCondicion, descripcion, desde = null, moneda,
-  badgeEsquina,
+  adultsOnly = false, petFriendly = false, tieneCondicion, descripcion, desde = null, desdeEstadia = null, moneda,
+  badgeEsquina, controlesFechas = null, precioFechas = null, etiquetaDescuento = null, etiquetaPromocion = null, calculando = false,
 }: {
+  /** #43/#60 entrega 6: noches y entrada de la estadía que produce el «desde» (porción con grupos). */
+  desdeEstadia?: { entrada: string; noches: number } | null;
   onClick: () => void;
   foto: string | null;
   /** Galería completa (portada primero); sin ella, solo `foto`. */
@@ -468,6 +487,15 @@ export function TarjetaHotelCard({
   desde?: number | null;
   moneda?: string | null;
   badgeEsquina?: ReactNode;
+  /** #90: controles para elegir fechas/salida DESDE la tarjeta (ver TarjetaHotelFechas.tsx). */
+  controlesFechas?: ReactNode;
+  /** #90: precio por persona calculado para las fechas elegidas (reemplaza al «desde» solo mientras sea vigente). */
+  precioFechas?: { total: number; moneda: string; rotulo: string } | null;
+  /** #90: regla EBB / Long Stay del MISMO cálculo que `precioFechas`; nunca junto al «desde». */
+  etiquetaDescuento?: { etiqueta: string } | null;
+  /** #126-D: promoción ganadora del mismo cálculo por fechas. */
+  etiquetaPromocion?: { etiqueta: string } | null;
+  calculando?: boolean;
 }) {
   return (
     // Tarjeta = contenedor + un solo botón de enlace estirado (z-10) que abre las opciones;
@@ -492,16 +520,28 @@ export function TarjetaHotelCard({
           <Categoria estrellas={estrellas} clasificacion={clasificacion} className="text-sm" />
           <EtiquetasHotel adultsOnly={adultsOnly} petFriendly={petFriendly} />
           {tieneCondicion !== undefined && <CondicionCompacta activo={tieneCondicion} />}
+          {precioFechas && <EtiquetaDescuentoHotel descuento={etiquetaDescuento} />}
+          {precioFechas && <EtiquetaPromocionHotel promocion={etiquetaPromocion} />}
         </div>
         <div className="mt-0.5 text-xs text-gray-500">{destino ?? ""}</div>
         {descripcion?.trim() && (
           <p className="mt-1 line-clamp-2 text-xs text-gray-400">{descripcion}</p>
         )}
+        {controlesFechas && <div className="relative z-20">{controlesFechas}</div>}
         <div className="mt-3 flex items-end justify-between">
-          {desde != null ? (
-            <div>
+          {calculando ? (
+            <div data-testid="precio-calculando"><div className="text-[10px] uppercase tracking-wide text-gray-400">precio para tus fechas</div><div className="text-sm text-gray-400">Calculando…</div></div>
+          ) : precioFechas ? (
+            <div data-testid="precio-fechas">
+              <div className="text-[10px] uppercase tracking-wide text-gray-400">para {precioFechas.rotulo}</div>
+              <div className="text-xl font-extrabold tracking-tight" style={{ color: "var(--brand-primary)" }}>{formatMoneda(precioFechas.total, precioFechas.moneda)}</div>
+              <div className="text-[10px] text-gray-400">por persona · hab. doble</div>
+            </div>
+          ) : desde != null ? (
+            <div data-testid="precio-desde">
               <div className="text-[10px] uppercase tracking-wide text-gray-400">desde</div>
               <div className="text-xl font-extrabold tracking-tight" style={{ color: "var(--brand-primary)" }}>{formatMoneda(desde, moneda)}</div>
+              {desdeEstadia && <div data-testid="estadia-desde" className="text-[11px] text-gray-500">por persona · {textoEstadiaDesde(desdeEstadia)}</div>}
               <div className="text-[10px] text-gray-400">por persona</div>
             </div>
           ) : <span className="text-sm text-gray-400">Consultar</span>}
@@ -514,11 +554,25 @@ export function TarjetaHotelCard({
   );
 }
 
+/** #90: la tarjeta «desde» con selector de fechas/salida; precio y etiqueta salen de UNA cotización y caducan juntos (selección o día de negocio distintos). */
+export function TarjetaHotelConFechas({ card, ventana, cotizar, hoy, onClick, ...resto }: Omit<ComponentProps<typeof TarjetaHotelCard>, "controlesFechas" | "precioFechas" | "etiquetaDescuento" | "etiquetaPromocion" | "calculando" | "onClick"> & {
+  /** Recibe la selección de la tarjeta para que «Ver opciones» la conserve. */
+  onClick: (seleccion: SeleccionTarjeta | null) => void;
+  card: Pick<HotelCard, "filas" | "paqueteId" | "hotelId">;
+  ventana?: { min: string | null; max: string | null };
+  cotizar?: Parameters<typeof useCotizacionTarjeta>[0]["cotizar"];
+  hoy?: () => string;
+}) {
+  const q = useCotizacionTarjeta({ filas: card.filas, paqueteId: card.paqueteId ?? 0, hotelId: card.hotelId, ventana, cotizar, hoy });
+  return <TarjetaHotelCard {...resto} onClick={() => onClick(q.seleccion)} controlesFechas={q.controles} precioFechas={q.precio} etiquetaDescuento={q.etiqueta} etiquetaPromocion={q.etiquetaPromocion} calculando={q.calculando} />;
+}
+
 type Opcion = {
   key: string;
   modulo: "bloqueo" | "porcion_terrestre" | "dinamico";
   paqueteId: number;
   bloqueoId: number | null;
+  empaquetadoId?: number | null;
   // Solo `dinamico`: la salida elegida en su modal (el servidor re-liquida con ESA salida).
   salidaId?: number | null;
   label: string;
@@ -558,6 +612,7 @@ export function VistaBooking({
   infoPorHotel = {},
   planesInfo = {},
   capPorHotel = {},
+  textosCategoria = {},
   soloAcom = null,
   filtroTexto = "",
   filtroCategoria = "",
@@ -565,6 +620,7 @@ export function VistaBooking({
   descripcionPorPaquete = {},
   filasAddon = [],
   hotelesBernalo = [],
+  hotelesSolicitud = [],
   hotelIdsUnidadAutoritativos = [],
   prioridadesRecomendados = {},
   condicionPorOferta = {},
@@ -619,6 +675,8 @@ export function VistaBooking({
   // pasan por `tarifario_resultado`/`filas` de arriba). Se muestran en su
   // propia sección, con "Consultar tarifa" en vez de un precio.
   hotelesBernalo?: HotelBernaloDescubierto[];
+  // #120: hoteles SIN tarifa publicada («Tarifa y disponibilidad bajo solicitud»): tarjeta sin precio y solicitud de cotización propia, fuera del carrito.
+  hotelesSolicitud?: HotelBajoSolicitud[];
   // Hallazgo confirmado (validación final): identidad AUTORITATIVA de "este
   // hotel es modelo unidad ahora mismo" (`lib/tarifario/datosBernalo.ts`) —
   // canal SEPARADO de `hotelesBernalo`, que en TarifarioPublic se filtra por
@@ -647,6 +705,8 @@ export function VistaBooking({
   // EXACTA buscada, nunca el rango genérico de exploración que usa
   // `condicionPorOferta`).
   restriccionPorPaquete?: Record<number, { condicionNoNeutra: boolean; restriccionNoNeutra: boolean }>;
+  /** #45 (303): descripción y «qué incluye» por categoría DENTRO de cada hotel (solo texto). */
+  textosCategoria?: TextosCategoriaPorHotel;
 }) {
   // Submódulos de la vista Booking.
   const [sub, setSub] = useState<"bloqueo" | "porcion_terrestre" | "receptivos">("bloqueo");
@@ -1028,6 +1088,8 @@ export function VistaBooking({
     // «Desde» (TASKS #92): SIEMPRE la tarifa DOBLE publicable de las filas que esta tarjeta realmente ofrece (ya filtradas por
     // paquete, salida, hotel y vigencia) y de SU moneda; sin DOBLE queda null → «Consultar». Nunca sencilla/triple/niño/infante.
     for (const c of arr) c.desde = desdeDoble(c.filas, c.moneda);
+    // #43/#60 entrega 6: la estadía que justifica ese mismo «desde» (porción con grupos); null = la tarjeta de siempre.
+    for (const c of arr) c.desdeEstadia = estadiaDesdeDoble(c.filas, c.moneda);
     return arr;
   }, [filas, fotosPorHotel, infoPorHotel, sub, cuposPorBloqueo, origenPorBloqueo, origenPorSalida, origenSel, destinoSel, destinoPorcionBusqueda, salidaSel, soloAcom]);
 
@@ -1046,6 +1108,20 @@ export function VistaBooking({
   // recomendados): Pet friendly/Adults Only YA NO filtran acá tampoco —
   // mismo criterio que `hoteles` arriba, se aplican DESPUÉS de seleccionar
   // recomendados vía `FiltrosResto` en el `tarjetas` final.
+  const hotelesSolicitudVisibles = useMemo(() => {
+    if (sub === "receptivos") return [];
+    const destinoPedido = sub === "bloqueo"
+      ? destinoSel
+      : destinoPorcionBusqueda;
+    return hotelesSolicitud.filter((h) => h.tipo === sub && (!destinoPedido || (h.destinoNombre ?? "") === destinoPedido));
+  }, [hotelesSolicitud, sub, destinoSel, destinoPorcionBusqueda]);
+
+  // Con búsqueda o destino, los «bajo solicitud» se integran entre los resultados y pasan por los MISMOS filtros; en la portada van en su propia sección (más abajo).
+  const itemsSolicitud = useMemo(
+    () => (destinoActivoSub !== "" || enBusquedaPorcion ? hotelesSolicitudVisibles.map(itemRestoDeSolicitud) : []),
+    [hotelesSolicitudVisibles, destinoActivoSub, enBusquedaPorcion]
+  );
+
   const hotelesUnidadVisibles = useMemo(() => {
     if (sub === "receptivos") return [];
     let arr = hotelesBernalo.filter((h) => h.tipo === sub);
@@ -1495,8 +1571,8 @@ export function VistaBooking({
   // estables mientras destino/búsqueda no cambien de verdad, así que tocar
   // un filtro/orden nunca las recalcula ni las "resetea".
   const universoFiltrable = useMemo(
-    () => [...datosBase.itemsRecomendados, ...datosBase.itemsRestoCandidatos],
-    [datosBase]
+    () => [...datosBase.itemsRecomendados, ...datosBase.itemsRestoCandidatos, ...itemsSolicitud],
+    [datosBase, itemsSolicitud]
   );
   const zonasRestoDisponibles = useMemo(() => zonasDisponibles(universoFiltrable), [universoFiltrable]);
   const estrellasRestoDisponibles = useMemo(() => estrellasDisponibles(universoFiltrable), [universoFiltrable]);
@@ -1536,11 +1612,23 @@ export function VistaBooking({
     const recomendadasFiltradas = filtrarPorFiltros(datosBase.itemsRecomendados, filtrosVistaEfectivos)
       .map((it) => datosBase.tarjetaPorClaveRecomendada.get(claveOferta(it.hotelId, it.paqueteId)))
       .filter((t): t is Tarjeta => t != null);
-    const restoOrdenado = ordenarYFiltrarResto(datosBase.itemsRestoCandidatos, { orden: ordenResto, filtros: filtrosVistaEfectivos })
-      .map((it) => datosBase.tarjetaPorClaveResto.get(claveOferta(it.hotelId, it.paqueteId)))
+    const solicitudPorClave = new Map<string, Tarjeta>(
+      hotelesSolicitudVisibles.map((h) => [claveOferta(h.hotelId, h.paqueteId), { tipo: "solicitud" as const, key: `s-${h.hotelId}-${h.paqueteId}`, hotel: h }])
+    );
+    const restoOrdenado = ordenarYFiltrarResto([...datosBase.itemsRestoCandidatos, ...itemsSolicitud], { orden: ordenResto, filtros: filtrosVistaEfectivos })
+      .map((it) => datosBase.tarjetaPorClaveResto.get(claveOferta(it.hotelId, it.paqueteId)) ?? solicitudPorClave.get(claveOferta(it.hotelId, it.paqueteId)))
       .filter((t): t is Tarjeta => t != null);
     return [...recomendadasFiltradas, ...restoOrdenado];
-  }, [datosBase, ordenResto, filtrosVistaEfectivos]);
+  }, [datosBase, itemsSolicitud, hotelesSolicitudVisibles, ordenResto, filtrosVistaEfectivos]);
+
+  // Portada (sin búsqueda ni destino): «Hoteles bajo solicitud» va DESPUÉS de los recomendados, con los mismos filtros siempre visibles
+  // (Pet friendly / Adults Only) y un máximo de tarjetas por paquete.
+  const solicitudesPortada = useMemo(
+    () => (destinoActivoSub !== "" || enBusquedaPorcion
+      ? []
+      : limitarPorPaquete(hotelesSolicitudVisibles.filter((h) => pasaFiltrosResto(itemRestoDeSolicitud(h), filtrosVistaEfectivos)), MAX_SOLICITUD_POR_PAQUETE_PORTADA)),
+    [hotelesSolicitudVisibles, destinoActivoSub, enBusquedaPorcion, filtrosVistaEfectivos]
+  );
 
   // El panel de orden/zona/estrellas/condición/política del RESTO solo tiene
   // sentido cuando el resto puede mostrarse (regla cerrada 1: en el estado
@@ -1558,6 +1646,8 @@ export function VistaBooking({
   // en el momento en que se llamó `abrirHotel`, no en el momento en que la
   // respuesta realmente llega.
   const claveAbiertaRef = useRef<string | null>(null);
+  // #90: fechas/salida elegidas en la tarjeta; el modal las conserva y muestra los importes calculados para ellas (null = precios publicados de referencia).
+  const [seleccionAbierta, setSeleccionAbierta] = useState<SeleccionTarjeta | null>(null);
 
   // Abrir un hotel dispara el detalle bajo demanda (Tier 2) — la tarjeta y el
   // resto de la grilla YA están pintadas (vienen del resumen); un error acá
@@ -1586,8 +1676,9 @@ export function VistaBooking({
   // CUALQUIER filtro y volver a abrir el MISMO hotel nunca reutiliza el
   // detalle cacheado de un alcance distinto, y el servidor nunca devuelve un
   // combo que el usuario ya no tiene visible.
-  function abrirHotel(h: HotelCard) {
+  function abrirHotel(h: HotelCard, seleccion: SeleccionTarjeta | null = null) {
     setAbierto(h);
+    setSeleccionAbierta(seleccion);
     setDetalleHotel({ estado: "cargando" });
     const esBloqueo = sub === "bloqueo";
     const dinamico = esOfertaDinamica(h.filas);
@@ -1612,6 +1703,7 @@ export function VistaBooking({
   function cerrarHotel() {
     claveAbiertaRef.current = null;
     setAbierto(null);
+    setSeleccionAbierta(null);
     setDetalleHotel(null);
   }
 
@@ -1754,6 +1846,7 @@ export function VistaBooking({
   const iconoBloqueoCls = (activo: boolean) => `pointer-events-none absolute left-2.5 top-1/2 h-4 w-4 -translate-y-1/2 ${activo ? "text-[var(--brand-success)]" : "text-slate-400"}`;
 
   return (
+    <TextosCategoriaProvider textos={textosCategoria}>
     <div>
       {subtabsSlot && createPortal(subtabsBotones, subtabsSlot)}
 
@@ -1859,6 +1952,19 @@ export function VistaBooking({
         </div>
       )}
 
+      {/* #102 — hoteles que NO se pudieron evaluar porque su política de edades de niño/infante es ambigua o está incompleta:
+          se declaran «en revisión» en vez de omitirlos en silencio o inventar una tarifa de menor. */}
+      {enBusquedaPorcion && !!busquedaPorcion?.enRevision?.length && (
+        <div className="mb-4 rounded-xl border border-amber-200 bg-amber-50 px-4 py-2.5 text-sm text-amber-800" data-testid="hoteles-en-revision">
+          <p className="font-medium">{busquedaPorcion.enRevision.length === 1 ? "1 hotel no se pudo cotizar" : `${busquedaPorcion.enRevision.length} hoteles no se pudieron cotizar`} con estas edades de menores:</p>
+          <ul className="mt-1 list-disc space-y-0.5 pl-5">
+            {busquedaPorcion.enRevision.map((h) => (
+              <li key={`${h.paqueteId}-${h.hotelId}`}>{h.motivo ?? `${h.hotelNombre ?? "Un hotel"}: su configuración de edades de niño/infante es ambigua o está incompleta y requiere revisión.`}</li>
+            ))}
+          </ul>
+        </div>
+      )}
+
       {sub === "porcion_terrestre" && buscandoPorcion ? (
         // Búsqueda de Porción terrestre EN VUELO: `onBusqueda(null)` ya limpió
         // `busquedaPorcion` de forma síncrona al arrancar (ver `buscar()` en
@@ -1875,7 +1981,9 @@ export function VistaBooking({
       <>
       <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
         <p className="text-xs font-semibold uppercase tracking-wide text-gray-400">
-          {sub === "bloqueo" ? (
+          {!mostrarControlesResto ? (
+            tarjetas.length ? "Hoteles recomendados" : ""
+          ) : sub === "bloqueo" ? (
             "Hoteles disponibles"
           ) : enBusquedaPorcion ? (
             // Modo búsqueda: la grilla de abajo ya no es el catálogo de
@@ -1894,6 +2002,9 @@ export function VistaBooking({
           <span className="ml-2 font-normal normal-case text-gray-400">({tarjetas.length})</span>
         </p>
       </div>
+      {!mostrarControlesResto && tarjetas.length > 0 && (
+        <p className="mb-3 rounded-lg bg-sky-50 px-3 py-2 text-sm text-sky-900" data-testid="nota-recomendados">{NOTA_RECOMENDADOS}</p>
+      )}
       <PanelFiltrosResto
         ordenResto={ordenResto}
         onOrdenChange={setOrdenResto}
@@ -1912,7 +2023,7 @@ export function VistaBooking({
           lista unificada — dos mensajes vacíos para la misma grilla dirían lo
           mismo dos veces, y el de acá además invitaría a "quitar filtros", que
           no es el problema cuando el resultado está cerrado por destino. */}
-      {!tarjetas.length && !enBusquedaPorcion && <p className="py-8 text-center text-sm text-gray-400">No hay alojamientos para los filtros aplicados. Prueba quitar filtros o cambiar de pestaña (Paquetes/Porción).</p>}
+      {!tarjetas.length && !enBusquedaPorcion && !solicitudesPortada.length && <p className="py-8 text-center text-sm text-gray-400">No hay alojamientos para los filtros aplicados. Prueba quitar filtros o cambiar de pestaña (Paquetes/Porción).</p>}
       {/* Estado vacío ÚNICO de la búsqueda — uno solo para persona y unidad,
           porque la lista es una sola. Distingue dos situaciones que NO son la
           misma y no se resuelven igual:
@@ -1957,7 +2068,9 @@ export function VistaBooking({
       )}
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
         {tarjetas.map((t) =>
-          t.tipo === "busqueda" ? (
+          t.tipo === "solicitud" ? (
+            <SolicitudHotelCard key={t.key} hotel={t.hotel} />
+          ) : t.tipo === "busqueda" ? (
             // Fila persona ya liquidada para estas fechas y ocupación; `Resultado`
             // (BuscadorBooking) conoce el carrito por persona. IncluyeSalida: «Incluye» de ESTA salida.
             <IncluyeSalida key={t.key} fechaIda={t.r.fechaIda} incluidos={t.r.incluidosDeLaSalida ?? null}>
@@ -1975,9 +2088,11 @@ export function VistaBooking({
             />
             </IncluyeSalida>
           ) : t.tipo === "persona" ? (
-            <TarjetaHotelCard
+            <TarjetaHotelConFechas
               key={t.key}
-              onClick={() => abrirHotel(t.card)}
+              card={t.card}
+              ventana={ventanaPorPaquete[t.card.paqueteId ?? -1]}
+              onClick={(s) => abrirHotel(t.card, s)}
               foto={t.card.foto}
               fotos={galeriaPorHotel[t.card.hotelId]}
               hotelNombre={t.card.hotelNombre}
@@ -1989,6 +2104,7 @@ export function VistaBooking({
               tieneCondicion={t.card.tieneCondicion}
               descripcion={t.card.descripcion}
               desde={t.card.desde}
+              desdeEstadia={t.card.desdeEstadia ?? null}
               moneda={t.card.moneda}
               badgeEsquina={(() => {
                 // Cupos disponibles (solo para bloqueos con datos)
@@ -2082,15 +2198,24 @@ export function VistaBooking({
           )
         )}
       </div>
+      {solicitudesPortada.length > 0 && (
+        <section className="mt-10 border-t-2 border-gray-200 pt-6" data-testid="hoteles-bajo-solicitud" aria-labelledby="titulo-bajo-solicitud">
+          <h2 id="titulo-bajo-solicitud" className="text-xs font-semibold uppercase tracking-wide text-gray-500">Hoteles bajo solicitud</h2>
+          <p className="mb-3 mt-1 text-sm text-gray-500">Sin tarifa publicada: pide la cotización y un asesor confirma disponibilidad y precio.</p>
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
+            {solicitudesPortada.map((h) => <SolicitudHotelCard key={`${h.paqueteId}-${h.hotelId}`} hotel={h} />)}
+          </div>
+        </section>
+      )}
       </>
       )}
       </>
       )}
 
       {abierto && (
-        esOfertaDinamica(abierto.filas) ? <DinamicoModal hotel={abierto} detalle={detalleHotel} onReintentar={() => abrirHotel(abierto)} descripcionPorPaquete={descripcionPorPaquete} acceso={accesoCotizacionDinamica({ puedeReservar })} onClose={cerrarHotel}
-          cotizador={(salidaId, filasDetalle) => <CotizadorDinamico salidaId={salidaId} filas={filasDetalle} hotel={abierto} puedeReservar={puedeReservar} planesInfo={planesInfo} cap={capPorHotel[abierto.hotelId] ?? CAP_VACIA} onAgregado={cerrarHotel} />} /> :
-        <HotelModal hotel={abierto} detalle={detalleHotel} onReintentar={() => abrirHotel(abierto)} cuposPorBloqueo={cuposPorBloqueo} origenPorBloqueo={origenPorBloqueo} puedeReservar={puedeReservar} ventanaPorPaquete={ventanaPorPaquete} planesInfo={planesInfo} cap={capPorHotel[abierto.hotelId] ?? CAP_VACIA} descripcionPorPaquete={descripcionPorPaquete} addonsPorPaquete={addonsPorPaquete} onClose={cerrarHotel} />
+        esOfertaDinamica(abierto.filas) ? <DinamicoModal origenDesde={(() => { const o = origenDesdeDoble(abierto.filas, abierto.moneda); return o ? { salidaId: o.salida_id, categoria: o.categoria, regimen: o.regimen } : null; })()} hotel={abierto} detalle={detalleHotel} onReintentar={() => abrirHotel(abierto, seleccionAbierta)} salidaInicial={seleccionAbierta?.tipo === "salida" ? seleccionAbierta.salida.salidaId : null} semilla={seleccionAbierta?.tipo === "salida" && seleccionAbierta.salida.salidaId != null ? { salidaId: seleccionAbierta.salida.salidaId, cot: seleccionAbierta.cot } : null} descripcionPorPaquete={descripcionPorPaquete} acceso={accesoCotizacionDinamica({ puedeReservar })} onClose={cerrarHotel}
+          cotizador={(salidaId, filasDetalle, cotizacion, comboInicial) => <CotizadorDinamico salidaId={salidaId} cotizada={cotizacion.cot} cotizacion={cotizacion} comboInicial={comboInicial} filas={filasDetalle} hotel={abierto} puedeReservar={puedeReservar} planesInfo={planesInfo} cap={capPorHotel[abierto.hotelId] ?? CAP_VACIA} onAgregado={cerrarHotel} />} /> :
+        <HotelModal hotel={abierto} seleccion={seleccionAbierta} detalle={detalleHotel} onReintentar={() => abrirHotel(abierto, seleccionAbierta)} cuposPorBloqueo={cuposPorBloqueo} origenPorBloqueo={origenPorBloqueo} puedeReservar={puedeReservar} ventanaPorPaquete={ventanaPorPaquete} planesInfo={planesInfo} cap={capPorHotel[abierto.hotelId] ?? CAP_VACIA} descripcionPorPaquete={descripcionPorPaquete} addonsPorPaquete={addonsPorPaquete} onClose={cerrarHotel} />
       )}
 
       {modalBernalo && (
@@ -2108,6 +2233,7 @@ export function VistaBooking({
         <ReceptivoModal receptivo={receptivoAbierto} onClose={() => setReceptivoAbierto(null)} />
       )}
     </div>
+    </TextosCategoriaProvider>
   );
 }
 
@@ -2134,10 +2260,11 @@ type ServiciosEditor = ServiciosTarjeta & {
 const SIN_SELECCION: readonly number[] = [];
 const SIN_ADDONS: Receptivo[] = [];
 
-function HotelModal({
-  hotel, detalle, onReintentar, cuposPorBloqueo, origenPorBloqueo, puedeReservar, ventanaPorPaquete, planesInfo, cap, descripcionPorPaquete, addonsPorPaquete, onClose,
+export function HotelModal({
+  hotel, seleccion = null, detalle, onReintentar, cuposPorBloqueo, origenPorBloqueo, puedeReservar, ventanaPorPaquete, planesInfo, cap, descripcionPorPaquete, addonsPorPaquete, onClose,
 }: {
   hotel: HotelCard;
+  seleccion?: SeleccionTarjeta | null;
   // Detalle bajo demanda (Tier 2) — mientras no llegue en "ok", el modal ya
   // está ABIERTO (mismo diseño de siempre) pero sin opciones para elegir
   // todavía. Un error acá nunca toca la tarjeta/grilla de fuera.
@@ -2161,7 +2288,7 @@ function HotelModal({
         const c = cuposPorBloqueo[f.bloqueo_id];
         if (c !== undefined && c <= 0) continue;
       }
-      const key = `${f.modulo}|${f.bloqueo_id ?? ""}|${f.paquete_id ?? ""}|${f.fecha_ida ?? ""}|${f.fecha_regreso ?? ""}`;
+      const key = `${f.modulo}|${f.bloqueo_id ?? ""}|${f.empaquetado_id ?? ""}|${f.paquete_id ?? ""}|${f.fecha_ida ?? ""}|${f.fecha_regreso ?? ""}`;
       let o = map.get(key);
       if (!o) {
         o = {
@@ -2169,6 +2296,7 @@ function HotelModal({
           modulo: f.modulo as "bloqueo" | "porcion_terrestre",
           paqueteId: f.paquete_id as number,
           bloqueoId: f.bloqueo_id ?? null,
+          empaquetadoId: f.empaquetado_id ?? null,
           label: f.modulo === "bloqueo" ? (f.bloqueo_label ?? "Salida") : (f.paquete_nombre ?? "Paquete"),
           destino: f.destino_nombre,
           origen: f.modulo === "bloqueo" && f.bloqueo_id != null ? (origenPorBloqueo[f.bloqueo_id] ?? null) : null,
@@ -2198,8 +2326,25 @@ function HotelModal({
   // actuales (llegaron opciones nuevas, o todavía no hay ninguna), cae a la
   // primera — sin depender de un efecto ni de cuándo se montó el componente.
   const [opKey, setOpKey] = useState("");
-  const opKeyEfectivo = opciones.some((o) => o.key === opKey) ? opKey : (opciones[0]?.key ?? "");
+  // #90: sin elección manual, arranca en la salida que se eligió en la tarjeta.
+  const opDeTarjeta = seleccion?.tipo === "salida" ? opciones.find((o) => o.paqueteId === seleccion.paqueteId && o.fechaIda === seleccion.salida.fechaIda && o.fechaRegreso === seleccion.salida.fechaRegreso && (seleccion.salida.bloqueoId == null || o.bloqueoId === seleccion.salida.bloqueoId) && (seleccion.salida.empaquetadoId == null || o.empaquetadoId === seleccion.salida.empaquetadoId)) : undefined;
+  // #90: sin selección de la tarjeta, el modal abre en la oferta/salida y la combinación que ORIGINAN el «desde» anunciado (no en la primera fila publicada).
+  const origenDesde = useMemo(() => origenDesdeDoble(hotel.filas, hotel.moneda), [hotel.filas, hotel.moneda]);
+  const opDeDesde = seleccion == null && origenDesde
+    ? opciones.find((o) => o.paqueteId === origenDesde.paquete_id && o.bloqueoId === (origenDesde.bloqueo_id ?? null) && (o.empaquetadoId ?? null) === (origenDesde.empaquetado_id ?? null) && o.fechaIda === origenDesde.fecha_ida && o.fechaRegreso === origenDesde.fecha_regreso)
+    : undefined;
+  const opKeyEfectivo = opciones.some((o) => o.key === opKey) ? opKey : (opDeTarjeta?.key ?? opDeDesde?.key ?? opciones[0]?.key ?? "");
   const opcion = opciones.find((o) => o.key === opKeyEfectivo);
+  // #90: con salida elegida en la tarjeta o en el propio modal, la salida ACTIVA se calcula con el mismo motor de la tarjeta; sin elección se conservan los precios publicados.
+  const [eligio, setEligio] = useState(false);
+  const entradaActiva = useMemo(
+    () => (opcion && opcion.modulo === "bloqueo" && (eligio || seleccion?.tipo === "salida") ? entradaSalida(opcion.filas, opcion.paqueteId, hotel.hotelId) : null),
+    [opcion, eligio, seleccion, hotel.hotelId],
+  );
+  const cotizacionSalida = useCotizacionSalidaModal({
+    activa: entradaActiva,
+    semilla: seleccion?.tipo === "salida" ? { clave: seleccion.salida.clave, cot: seleccion.cot } : null,
+  });
 
   // Descripción manual del paquete (migración 169): incluye/no incluye/
   // tarifas especiales/condiciones comerciales — texto libre configurado UNA
@@ -2213,6 +2358,7 @@ function HotelModal({
   // Subelección de servicios de ESTE paquete (se vacía si cambia el paquete).
   const seleccionServicios = useSeleccionServicios(opcion?.paqueteId ?? null);
   const serviciosTarjeta: ServiciosTarjeta = { addons, seleccion: seleccionServicios.seleccion, quitar: seleccionServicios.quitar };
+  useEscapeCerrar(true, onClose); // Escape = «Cerrar»
 
   return (
     <>
@@ -2269,7 +2415,7 @@ function HotelModal({
                       <button
                         key={o.key}
                         type="button"
-                        onClick={() => setOpKey(o.key)}
+                        onClick={() => { setOpKey(o.key); setEligio(true); }}
                         className="rounded-lg border px-3 py-2 text-left text-sm transition-colors"
                         style={opKeyEfectivo === o.key
                           ? { borderColor: "var(--brand-accent)", backgroundColor: "rgba(38,187,217,0.08)" }
@@ -2307,6 +2453,9 @@ function HotelModal({
                   opcion={opcion}
                   hotel={hotel}
                   ventana={ventanaPorPaquete[opcion.paqueteId] ?? { min: null, max: null }}
+                  fechasIniciales={seleccion?.tipo === "porcion" && seleccion.paqueteId === opcion.paqueteId ? { ida: seleccion.fechaIda, regreso: seleccion.fechaRegreso }
+                    // #43/#60 entrega 6: sin fechas elegidas, la cotización abre con la estadía que justifica el «desde» anunciado (se recalcula en vivo).
+                    : seleccion == null && hotel.desdeEstadia && origenDesde?.paquete_id === opcion.paqueteId ? { ida: hotel.desdeEstadia.entrada, regreso: hotel.desdeEstadia.salida } : undefined}
                   planesInfo={planesInfo}
                   cap={cap}
                   servicios={serviciosTarjeta}
@@ -2319,8 +2468,11 @@ function HotelModal({
                 />
               ) : (
                 <Selector
-                  key={opcion.key}
+                  key={`${opcion.modulo}|${opcion.paqueteId}`} /* estable entre salidas: conserva categoría, alimentación y composición */
                   opcion={opcion}
+                  cotizada={cotizacionSalida.cot}
+                  cotizacion={cotizacionSalida}
+                  comboInicial={opDeDesde && opDeDesde.key === opcion.key && origenDesde?.categoria && origenDesde.regimen ? { categoria: origenDesde.categoria, regimen: origenDesde.regimen } : undefined}
                   hotel={hotel}
                   puedeReservar={puedeReservar}
                   planesInfo={planesInfo}
@@ -2747,8 +2899,12 @@ export function TarjetaUnidadBusqueda({
             </select>
           </label>
         </div>
+        <TextoCategoriaHotel hotelId={hotel.hotelId} categoria={catEff} />
 
         {errorAgregar && <p className="text-xs text-red-600">{errorAgregar}</p>}
+
+        <CargosMenoresUnidad menores={opcionSel.menores} moneda={opcionSel.moneda} className="space-y-0.5 text-[11px] text-gray-500" />
+        <DesgloseUnidad precioVenta={opcionSel.precioVenta} moneda={opcionSel.moneda} ocupacion={opcionSel.ocupacion} menores={opcionSel.menores} />
 
         <div className="flex items-end justify-between">
           <div>
@@ -2897,6 +3053,7 @@ function HotelBernaloCotizarModal({
     openDrawer();
     onClose();
   }
+  useEscapeCerrar(true, onClose); // Escape = «Cerrar»
   return (
     <>
     <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/40 p-0 sm:items-center sm:p-4" onClick={onClose}>
@@ -3009,48 +3166,66 @@ function HotelBernaloCotizarModal({
 }
 
 function Selector({
-  opcion, hotel, puedeReservar, planesInfo, cap, onAgregar, servicios,
+  opcion, cotizada = null, cotizacion, comboInicial, hotel, puedeReservar, planesInfo, cap, onAgregar, servicios,
 }: {
+  /** #90: categoría/régimen que originan el «desde» de la tarjeta (sin selección de fechas/salida): apertura del modal sobre los precios PUBLICADOS. */
+  comboInicial?: { categoria: string; regimen: string };
+  /** #90: estado del cálculo de la salida activa. Mientras no esté "ok" no se muestra ni se agrega ningún importe (ni el publicado ni uno anterior). */
+  cotizacion?: CotizacionSalida;
   opcion: Opcion; hotel: HotelCard; puedeReservar: boolean; planesInfo: PlanesInfo;
+  /** #90: cotización de la tarjeta para ESTA salida (importes con la regla de hoy). null = precios publicados de referencia, sin afirmar descuento. */
+  cotizada?: CotizadaTarjeta | null;
   cap: { paxMin: number | null; paxMax: number | null; acom: AcomConfig[] };
   onAgregar: (item: Omit<HotelCartItemPersona, "id">, servicios: TourSinVinculo[]) => void;
   servicios?: ServiciosTarjeta;
 }) {
-  const cats = useMemo(() => [...new Set(opcion.filas.map((f) => f.categoria).filter((x): x is string => !!x))], [opcion]);
-  const [cat, setCat] = useState(cats[0] ?? "");
+  const cc = cotizada?.combos.length ? cotizada.combos : null;
+  const cats = useMemo(() => cc ? [...new Set(cc.map((c) => c.categoria))] : [...new Set(opcion.filas.map((f) => f.categoria).filter((x): x is string => !!x))], [opcion, cc]);
+  const [cat, setCat] = useState(cc ? cotizada!.categoria : (comboInicial?.categoria ?? cats[0] ?? ""));
+  // #90: sin elección explícita del usuario, la selección SIGUE a la cotización ganadora (la categoría/régimen que originan el precio de la tarjeta), aunque la cotización llegue
+  // después del montaje. En cuanto el usuario elige, su elección manda (y sobrevive al cambio de salida mientras siga siendo válida).
+  const [elegido, setElegido] = useState(false);
+  const catGuia = cc ? cotizada!.categoria : comboInicial?.categoria; // combinación que origina el precio anunciado (cotizada, o publicada si no hay fechas)
+  const regGuia = cc ? cotizada!.regimen : comboInicial?.regimen;
+  const catBase = !elegido && catGuia ? catGuia : cat;
   // catEff/regEff: valor efectivo válido aunque el seleccionado quede obsoleto.
-  const catEff = cats.includes(cat) ? cat : (cats[0] ?? "");
+  const catEff = cats.includes(catBase) ? catBase : (cats[0] ?? "");
   const regs = useMemo(
-    () => [...new Set(opcion.filas.filter((f) => f.categoria === catEff).map((f) => f.regimen).filter((x): x is string => !!x))],
-    [opcion, catEff]
+    () => cc ? [...new Set(cc.filter((c) => c.categoria === catEff).map((c) => c.regimen))] : [...new Set(opcion.filas.filter((f) => f.categoria === catEff).map((f) => f.regimen).filter((x): x is string => !!x))],
+    [opcion, catEff, cc]
   );
-  const [reg, setReg] = useState(regs[0] ?? "");
-  const regEff = regs.includes(reg) ? reg : (regs[0] ?? "");
+  const [reg, setReg] = useState(cc && cat === cotizada!.categoria ? cotizada!.regimen : (regs[0] ?? ""));
+  const regBase = !elegido && regGuia && catEff === catGuia ? regGuia : reg;
+  const regEff = regs.includes(regBase) ? regBase : (regs[0] ?? "");
+  const comboCot = cc?.find((c) => c.categoria === catEff && c.regimen === regEff) ?? null;
 
   // Mapa de PVP por acomodación para la (categoría, régimen) elegidas.
   const pvp = useMemo(() => {
+    if (cc) return comboCot?.precios ?? {}; // #90: importes calculados para la selección de la tarjeta; nunca mezclados con los publicados
     const m: Record<string, number> = {};
     for (const f of opcion.filas) {
       if (f.categoria === catEff && f.regimen === regEff && f.acomodacion) m[f.acomodacion] = f.precio_pvp;
     }
     return m;
-  }, [opcion, catEff, regEff]);
+  }, [opcion, catEff, regEff, cc, comboCot]);
 
   // Precio de un MENOR DE 2 AÑOS por clase de hotel (migración 226): fee de infante del vuelo + servicios con su
   // precio de infante + hotel de su clase. Vacío en un tarifario anterior a la 226.
   const pvpMenor2 = useMemo(() => {
+    if (cc) return comboCot?.preciosMenor2 ?? {};
     const m: Record<string, number> = {};
     for (const f of opcion.filas) {
       if (f.categoria === catEff && f.regimen === regEff && f.acomodacion && f.precio_pvp_menor2 != null) m[f.acomodacion] = f.precio_pvp_menor2;
     }
     return m;
-  }, [opcion, catEff, regEff]);
+  }, [opcion, catEff, regEff, cc, comboCot]);
 
   // PVP fijo del infante (254): precio normal de la clase infante por ruta cuando el fijo la reemplazó; null = el fijo no se aplicó.
   const pvpInfanteSinFijo = useMemo(() => {
+    if (cc) return comboCot?.infanteSinFijo ?? { mayor2: null, menor2: null }; // el mismo que usará el cómputo del servidor
     const f = opcion.filas.find((x) => x.categoria === catEff && x.regimen === regEff && x.acomodacion === "infante");
     return { mayor2: f?.precio_pvp_sin_fijo ?? null, menor2: f?.precio_pvp_menor2_sin_fijo ?? null };
-  }, [opcion, catEff, regEff]);
+  }, [opcion, catEff, regEff, cc, comboCot]);
 
   const selCls = "rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm";
 
@@ -3067,18 +3242,32 @@ function Selector({
       moneda: hotel.moneda ?? "COP",
     }, serviciosConjunto);
 
+  // #90: la elección del cliente sobrevive al cambio de salida; si deja de existir en la nueva, se usa una disponible y se avisa.
+  const regsDe = (c: string) => cc ? [...new Set(cc.filter((x) => x.categoria === c).map((x) => x.regimen))] : [...new Set(opcion.filas.filter((f) => f.categoria === c).map((f) => f.regimen).filter((x): x is string => !!x))];
+  const eligioOtra = elegido && cotizacion?.estado === "ok" && (cat !== catEff || reg !== regEff);
+  const esperando = cotizacion != null && (cotizacion.estado === "cargando" || cotizacion.estado === "error");
+
   return (
     <div className="space-y-4 rounded-xl border border-gray-200 p-4">
+      {cotizacion?.estado === "cargando" && <p role="status" data-testid="modal-calculando" className="py-2 text-center text-sm text-gray-500">Calculando el precio de esta salida…</p>}
+      {cotizacion?.estado === "error" && (
+        <div role="alert" data-testid="modal-error-precio" className="py-2 text-center">
+          <p className="text-sm text-red-600">{cotizacion.error}</p>
+          <button type="button" onClick={cotizacion.reintentar} className="mt-2 text-xs font-medium" style={{ color: "var(--brand-accent)" }}>Reintentar</button>
+        </div>
+      )}
+      {/* Oculto (no desmontado) mientras no hay precio vigente: conserva la composición y nunca deja agregar un importe obsoleto. */}
+      <div hidden={esperando} className="space-y-4">
       <div className="flex flex-wrap gap-3">
         <div>
           <label className="mb-1 block text-xs font-medium text-gray-600">Categoría</label>
-          <select value={catEff} onChange={(e) => setCat(e.target.value)} className={selCls}>
+          <select value={catEff} onChange={(e) => { const c = e.target.value; const rs = regsDe(c); setElegido(true); setCat(c); setReg(rs.includes(regEff) ? regEff : (rs[0] ?? "")); }} className={selCls}>
             {cats.map((c) => <option key={c} value={c}>{c}</option>)}
           </select>
         </div>
         <div>
           <label className="mb-1 block text-xs font-medium text-gray-600">Alimentación</label>
-          <select value={regEff} onChange={(e) => setReg(e.target.value)} className={selCls}>
+          <select value={regEff} onChange={(e) => { setElegido(true); setCat(catEff); setReg(e.target.value); }} className={selCls}>
             {regs.map((r) => <option key={r} value={r}>{r}</option>)}
           </select>
           {regEff && (
@@ -3088,7 +3277,10 @@ function Selector({
           )}
         </div>
       </div>
+      <TextoCategoriaHotel hotelId={hotel.hotelId} categoria={catEff} />
 
+      {eligioOtra && <p role="status" data-testid="modal-seleccion-ajustada" className="text-xs text-amber-700">Tu elección anterior no está disponible en esta salida: te mostramos {catEff} · {regEff}.</p>}
+      {cc && <div data-testid="modal-precio-fechas" className="text-xs text-gray-500">Importes calculados para la salida que elegiste{comboCot?.descuento && <span className="ml-2"><EtiquetaDescuentoHotel descuento={comboCot.descuento} /></span>}{comboCot?.promocion && <span className="ml-2"><EtiquetaPromocionHotel promocion={comboCot.promocion} /></span>}</div>}
       <EditorPax pvp={pvp} pvpMenor2={pvpMenor2} pvpInfanteSinFijo={pvpInfanteSinFijo} acomConfig={cap.acom} paxMin={cap.paxMin} paxMax={cap.paxMax} moneda={hotel.moneda} edadesNota={textoEdadesHotel(hotel)} edadInfanteMax={hotel.infMax} edadNinoMax={hotel.ninoMax} nota={!puedeReservar ? "El valor es una estimación con tarifas publicadas; el precio final se confirma al generar la cotización." : undefined} onAgregar={agregarItem}
         servicios={servicios ? {
           ...servicios, paqueteId: opcion.paqueteId, hotelNombre: hotel.hotelNombre,
@@ -3097,6 +3289,7 @@ function Selector({
           firma: JSON.stringify([opcion.key, catEff, regEff]),
           recorrido: opcion.modulo === "bloqueo" && opcion.bloqueoId != null ? { modulo: "bloqueo" as const, bloqueoId: opcion.bloqueoId } : null,
         } : undefined} />
+      </div>
     </div>
   );
 }
@@ -3104,8 +3297,8 @@ function Selector({
 // Cotizador de UNA salida dinámica dentro de `DinamicoModal`: el mismo `Selector` (categoría/alimentación, habitaciones,
 // edades) y el mismo carrito público que Bloqueo — de ahí a /tarifario/checkout, que no exige sesión y re-liquida en el
 // servidor con `computarReserva` sobre esta salida. Fechas = las de la salida (fijas, como las del record de un Bloqueo).
-function CotizadorDinamico({ salidaId, filas, hotel, puedeReservar, planesInfo, cap, onAgregado }: {
-  salidaId: number; filas: FilaTarifario[]; hotel: HotelCard; puedeReservar: boolean; planesInfo: PlanesInfo;
+function CotizadorDinamico({ salidaId, cotizada = null, cotizacion, comboInicial, filas, hotel, puedeReservar, planesInfo, cap, onAgregado }: {
+  salidaId: number; cotizada?: CotizadaTarjeta | null; cotizacion?: CotizacionSalida; comboInicial?: { categoria: string; regimen: string }; filas: FilaTarifario[]; hotel: HotelCard; puedeReservar: boolean; planesInfo: PlanesInfo;
   cap: { paxMin: number | null; paxMax: number | null; acom: AcomConfig[] };
   onAgregado: () => void;
 }) {
@@ -3119,7 +3312,7 @@ function CotizadorDinamico({ salidaId, filas, hotel, puedeReservar, planesInfo, 
     fechaIda: f0.fecha_ida, fechaRegreso: f0.fecha_regreso, noches: f0.noches, filas: deSalida,
   };
   return (
-    <Selector key={opcion.key} opcion={opcion} hotel={hotel} puedeReservar={puedeReservar} planesInfo={planesInfo} cap={cap}
+    <Selector key="dinamico" /* estable entre salidas: conserva categoría, alimentación y composición */ opcion={opcion} cotizada={cotizada} cotizacion={cotizacion} comboInicial={comboInicial} hotel={hotel} puedeReservar={puedeReservar} planesInfo={planesInfo} cap={cap}
       onAgregar={(item, servicios) => { addConjunto(item, servicios); openDrawer(); onAgregado(); }} />
   );
 }
@@ -3264,10 +3457,10 @@ function EditorPax({
   }
   const hayHab = adultos > 0;
 
-  // Umbrales reales del hotel (mismo default que el motor de reservas —
-  // computo.ts — cuando el hotel no los configuró: 2 años infante, 10 niño).
-  const infanteMax = edadInfanteMax ?? 2;
-  const ninoMax = edadNinoMax ?? 10;
+  // Umbrales reales del hotel. O3: ya NO hay default (2/10): si el hotel no los configuró, con menores no se cotiza y se muestra el motivo accionable.
+  const gEdadesHotel = validarEdadesGeneralesHotel({ infanteMax: edadInfanteMax ?? null, ninoMax: edadNinoMax ?? null });
+  const infanteMax = gEdadesHotel.ok ? gEdadesHotel.regla.infanteMax : 0;
+  const ninoMax = gEdadesHotel.ok ? gEdadesHotel.regla.ninoMax : 0;
 
   const edadesParsed = edadesTxt.map(parseEdadMenor);
   const edadesValidas = edadesParsed.every((p) => p.error == null);
@@ -3282,7 +3475,7 @@ function EditorPax({
   let clasifError: string | null = null;
   let ninos = 0, ninos2 = 0, infantes = 0;
   if (cantidadMenores > 0 && edadesValidas) {
-    const rClas = clasificarMenoresPorEdad(edades, infanteMax, ninoMax);
+    const rClas = gEdadesHotel.ok ? clasificarMenoresPorEdad(edades, infanteMax, ninoMax) : { ok: false as const, error: MENSAJE_EDADES_HOTEL_PUBLICO };
     if (!rClas.ok) {
       clasifError = rClas.error;
     } else {
@@ -3751,9 +3944,17 @@ function EditorPax({
                 <div className="text-xl font-bold" style={{ color: "var(--brand-primary)" }}>
                   {formatMoneda(resultadoCotizacion.pvp, resultadoCotizacion.moneda)}
                 </div>
-                <div className="text-[11px] text-gray-400">
-                  ≈ {formatMoneda(resultadoCotizacion.promedioPorViajero, resultadoCotizacion.moneda)} por viajero (referencia)
-                </div>
+                {/* O-2: el total se explica con base de la unidad + cargos propios de menores (+ equivalente por adulto cuando es honesto); sin eso queda el promedio de referencia de siempre. */}
+                {!!resultadoCotizacion.menores && payloadBernalo.length > 0 && (
+                  <DesgloseUnidad precioVenta={resultadoCotizacion.pvp} moneda={resultadoCotizacion.moneda}
+                    ocupacion={payloadBernalo.map((h) => ({ acom: h.acom, adultos: h.adultos }))} menores={resultadoCotizacion.menores}
+                    className="mt-1.5 w-full space-y-0.5 rounded-md bg-slate-50 px-2 py-1.5 text-[11px] text-slate-500" />
+                )}
+                {!(resultadoCotizacion.menores && payloadBernalo.length > 0) && (
+                  <div className="text-[11px] text-gray-400">
+                    ≈ {formatMoneda(resultadoCotizacion.promedioPorViajero, resultadoCotizacion.moneda)} por viajero (referencia)
+                  </div>
+                )}
               </div>
             </div>
           )}
@@ -3795,9 +3996,11 @@ function EditorPax({
 // Motor por fechas (porción/dinámico): el usuario elige las fechas reales y se
 // liquida la tarifa noche por noche (cotizarPorFechas, service-role, solo PVP).
 function SelectorPorFechas({
-  opcion, hotel, ventana, planesInfo, cap, onAgregar, servicios,
+  opcion, hotel, ventana, fechasIniciales, planesInfo, cap, onAgregar, servicios,
 }: {
   opcion: Opcion; hotel: HotelCard; ventana: { min: string | null; max: string | null }; planesInfo: PlanesInfo;
+  /** #90: fechas elegidas en la tarjeta; se conservan y se cotizan solas con la regla vigente. */
+  fechasIniciales?: { ida: string; regreso: string };
   cap: { paxMin: number | null; paxMax: number | null; acom: AcomConfig[] };
   onAgregar: (item: Omit<HotelCartItemPersona, "id">, servicios: TourSinVinculo[]) => void;
   servicios?: ServiciosTarjeta;
@@ -3807,9 +4010,9 @@ function SelectorPorFechas({
   const hoy = new Date().toISOString().slice(0, 10);
   const minIda = ventana.min && ventana.min > hoy ? ventana.min : hoy;
   const base = opcion.fechaIda ?? ventana.min ?? hoy;
-  const idaInicial = base < minIda ? minIda : base;
+  const idaInicial = fechasIniciales?.ida ?? (base < minIda ? minIda : base);
   const [fIda, setFIda] = useState(idaInicial);
-  const [fReg, setFReg] = useState("");
+  const [fReg, setFReg] = useState(fechasIniciales?.regreso ?? "");
   const [combos, setCombos] = useState<ComboCotizado[] | null>(null);
   const [nochesCot, setNochesCot] = useState<number | null>(null);
   // Badge de condición de pago/restricción (migración 164/165) — resuelto por
@@ -3837,6 +4040,8 @@ function SelectorPorFechas({
   // el precio mostrado no es el final — nunca se muestran como si fueran
   // gratis para cobrarlos después (decisión del dueño, revisión PR #294).
   const [serviciosGrupo, setServiciosGrupo] = useState<string[]>([]);
+  // #90: regla EBB / Long Stay que usó esta cotización por fechas (null = sin descuento). Solo aquí, nunca junto al precio base de la vitrina.
+  const [descuentoHotel, setDescuentoHotel] = useState<{ etiqueta: string } | null>(null);
 
   function cotizar(overrideIda?: string, overrideRegreso?: string, desdeSugerencia = false) {
     setErr("");
@@ -3850,13 +4055,20 @@ function SelectorPorFechas({
         setCat(r.combos[0]?.categoria ?? ""); setReg(r.combos[0]?.regimen ?? "");
         setSugerencias([]); setViaSugerencia(desdeSugerencia);
         setServiciosGrupo(r.serviciosGrupoPendientes ?? []);
+        setDescuentoHotel(r.descuentoHotel ?? null);
       } else {
         setCombos(null); setCondicion(null); setErr(r.error); setSugerencias(r.sugerencias); setViaSugerencia(false);
-        setServiciosGrupo([]);
+        setServiciosGrupo([]); setDescuentoHotel(null);
       }
       setSugerenciaAplicando(null);
     });
   }
+
+  // #90: con fechas traídas de la tarjeta, cotiza al abrir (mismo cálculo que el botón Cotizar).
+  useEffect(() => {
+    if (fechasIniciales) queueMicrotask(() => cotizar(fechasIniciales.ida, fechasIniciales.regreso));
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- solo al montar
+  }, []);
 
   // Pulsar una sugerencia: completa ida/regreso, conserva hotel (nada más
   // cambia de contexto — habitaciones/edades todavía no se han elegido en
@@ -3925,6 +4137,9 @@ function SelectorPorFechas({
           <p className="mt-1 text-[11px] text-gray-400">Rango del paquete: {ventana.min ?? "—"} → {ventana.max ?? "—"}</p>
         )}
         {err && <p className="mt-2 text-sm text-red-600">{err}</p>}
+        {/* Entrega 5: el combo elegido trae su etiqueta si la precedencia decidió distinto por acomodación. */}
+        {combos && (comboCot && "descuentoHotel" in comboCot ? comboCot.descuentoHotel : descuentoHotel) && <div className="mt-2"><EtiquetaDescuentoHotel descuento={comboCot && "descuentoHotel" in comboCot ? comboCot.descuentoHotel : descuentoHotel} /></div>}
+        {combos && comboCot?.promocionHotel && <div className="mt-2" data-testid="promocion-del-combo"><EtiquetaPromocionHotel promocion={comboCot.promocionHotel} /></div>}
         {serviciosGrupo.length > 0 && (
           <p className="mt-2 rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-700">
             Este plan incluye {serviciosGrupo.join(", ")} con tarifa por grupo: su valor depende del
@@ -3977,6 +4192,7 @@ function SelectorPorFechas({
             </div>
             {nochesCot != null && <div className="self-end pb-2 text-xs text-gray-400">{nochesCot} noche(s)</div>}
           </div>
+          <TextoCategoriaHotel hotelId={hotel.hotelId} categoria={catEff} />
           <div className="mt-1"><CondicionHotelBadges condicion={condicion} /></div>
           <EditorPax pvp={pvp} pvpMenor2={pvpMenor2Cot} pvpInfanteSinFijo={pvpInfanteSinFijoCot} acomConfig={cap.acom} paxMin={cap.paxMin} paxMax={cap.paxMax} moneda={hotel.moneda} edadesNota={textoEdadesHotel(hotel)} edadInfanteMax={hotel.infMax} edadNinoMax={hotel.ninoMax} onAgregar={agregarItem}
             servicios={servicios ? {

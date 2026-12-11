@@ -381,7 +381,7 @@ function tablasGenerar(o: Parameters<typeof tablasBase>[0] = {}, extra: Tablas =
   return {
     ...t,
     armado_hoteles: [{ paquete_id: PAQUETE_ID, hotel_id: 217, categorias: null, regimenes: null }],
-    hoteles: [{ id: 217, nombre: "Hotel JD", moneda: "COP", modelo_tarifario: "persona", adults_only: false }],
+    hoteles: [{ id: 217, nombre: "Hotel JD", moneda: "COP", modelo_tarifario: "persona", adults_only: false, edad_infante_max: 2, edad_nino_max: 10 }],
     armado_servicios: [],
     hotel_temporadas: [{
       hotel_id: 217, nombre: "Base", fecha_inicio: "2000-01-01", fecha_fin: "2099-12-31", prioridad: 1,
@@ -509,13 +509,16 @@ function tablasPrecio(o: Parameters<typeof tablasBase>[0] = {}, filasTarifa: Fil
       neto_sencilla: null, neto_doble: 300000, neto_triple: null, neto_multiple: null, neto_nino: null, neto_nino2: null, neto_infante: null,
       nota_infante: null, notas: null, edad_infante_min: null, edad_infante_max: null, edad_nino_min: null, edad_nino_max: null, precio_final_autoritativo: false,
     }],
-    hotel_blackouts: [], armado_servicios: [], servicios_adicionales: [],
+    hotel_blackouts: [], hotel_reglas_descuento: [], armado_servicios: [], servicios_adicionales: [],
   };
 }
 const filaTarifa = (extra: Fila): Fila => ({
   paquete_id: PAQUETE_ID, hotel_id: 217, categoria: "Estándar", regimen: "PAE", salida_id: null, bloqueo_id: null, empaquetado_id: null,
   acomodacion: "doble", precio_pvp: 1_630_000, hotel_nombre: "Hotel JD", destino_nombre: "JUAN DOLIO",
-  fecha_ida: "2026-12-10", fecha_regreso: "2026-12-14", moneda: "COP", impuesto: 100_000, ...extra,
+  fecha_ida: "2026-12-10", fecha_regreso: "2026-12-14", moneda: "COP", impuesto: 100_000,
+  // #1 (identidad de vigencia): referencia el id=1 de `hotel_temporadas` ("Base") fijado arriba.
+  procedencia_temporadas: [{ temporada: "Base", temporada_id: 1, es_promocion: false, precio_final_autoritativo: false }],
+  ...extra,
 });
 function inputBloqueo(over: Record<string, unknown> = {}) {
   return {

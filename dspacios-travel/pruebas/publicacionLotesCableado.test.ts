@@ -42,13 +42,16 @@ describe("publicación por lotes — cableado en «Generar tarifario»", () => {
   test("un descarte (generación vieja, fuente cambiada, cálculo distinto) se mide como descartado; un rechazo de integridad o un error de la base es un fallo técnico, nunca «obsoleta»", () => {
     assert.match(cuerpo, /rp\.estado === "descartada" \|\| rp\.estado === "conflicto"\) \{\s*\n\s*medir\("descartado"\);/);
     assert.match(cuerpo, /rp\.estado === "rechazada"\) \{\s*\n\s*return await fallarTecnico\(/);
-    assert.match(cuerpo, /\} catch \(e\) \{\s*\n\s*return await fallarTecnico\(e instanceof Error \? e\.message : String\(e\)\);/);
+    // #352: fallarTecnico() recibe el error COMPLETO (`e`, sin extraer .message) para poder clasificarlo por SQLSTATE real.
+    assert.match(cuerpo, /\} catch \(e\) \{\s*\n\s*return await fallarTecnico\(e\);/);
   });
 
   test("las filas exactas llevan neto_hotel del MOTOR; «desde» (porción) y la fila de infante sintética no (no verificables)", () => {
     assert.match(cuerpo, /neto_hotel: netoHotelExacto,/);
-    assert.match(cuerpo, /publicarFila\(acom, costoHotel, procedencia, masBarato \? null : costoHotel\);/);
-    assert.match(cuerpo, /publicarFila\("infante", 0, procedenciaHab\);/);
+    // #43/#60 entrega 6: quinto argumento = entrada que justifica el «desde» (porción con grupos); neto_hotel sigue null en «desde».
+    assert.match(cuerpo, /publicarFila\(acom, costoHotel, procedencia, masBarato \? null : costoHotel, desdeReal\?\.desde\?\.justificacion\.entrada \?\? testigo\);/);
+    // #127 G1: la fila sintética de infante hereda el testigo vendible del «desde» (o no se publica si un cierre toca la ventana y no hay testigo); neto_hotel sigue null.
+    assert.match(cuerpo, /publicarFila\("infante", 0, procedenciaHab, null, testigoHab\);/);
   });
 
   test("la pantalla usa el bucle reanudable: si todo está en la base solo CONSULTA (no recalcula), se detiene si se desmonta y ofrece «Continuar publicación» al reabrir", () => {
@@ -71,8 +74,11 @@ describe("publicación por lotes — cableado en «Generar tarifario»", () => {
       const linea = src.slice(i, src.indexOf("\n", i));
       assert.match(linea, /\.order\("orden"\)\.order\("id"\)/, `${rel}: la carga debe ordenar por (orden, id)`);
     }
-    const vig = leer("lib/tarifario/vigencia.ts");
-    assert.match(vig, /\.from\("hotel_temporadas"\)[\s\S]{0,400}?\.order\("orden"\)\s*\n\s*\.order\("id"\)/);
+    // #1 (identidad de vigencia): `lib/tarifario/vigencia.ts` DEJÓ de elegir
+    // entre vigencias candidatas (nunca liquida) — lee `hotel_temporadas`
+    // POR `id` exacto (`.in("id", temporadaIds)`), la identidad que ya trae
+    // `procedencia_temporadas`. Sin selección entre varias filas de igual
+    // prioridad, el desempate (orden, id) no aplica a este archivo.
   });
 
   test("la composición de la 258 sale de lo que se hornea en cada salida de bloqueo/dinámico y viaja en el manifiesto (ya no es [])", () => {
@@ -96,7 +102,9 @@ describe("publicación por lotes — cableado en «Generar tarifario»", () => {
     for (const fn of ["regenerarTarifariosDeHotel", "regenerarTarifariosDeBloqueo", "regenerarTarifariosDeServicio"]) {
       assert.match(actions, new RegExp(`export async function ${fn}\\(\\w+: number, inicioMs\\?: number\\)`), `${fn} recibe la ventana de la acción que llama`);
     }
-    assert.match(actions, /Promise\.allSettled\(ids\.map\(\(id\) => generarTarifario\(id, enSegundoPlano\(inicioMs\)\)\)\)/);
+    // #43/#60: las regeneraciones por hotel/bloqueo/servicio pasaron de «todas en paralelo» a ACOTADAS (CONCURRENCIA_REGENERACION a la vez,
+    // con resultados como allSettled: un paquete que falla no detiene a los demás).
+    assert.match(actions, /ejecutarAcotado\(ids, CONCURRENCIA_REGENERACION, \(id\) => generarTarifario\(id, enSegundoPlano\(inicioMs\)\)\)/);
     // varias regeneraciones en bucle comparten UNA sola ventana (la de la acción), no una por paquete/hotel
     assert.match(leer("app/(dashboard)/dashboard/producto/hoteles/actions.ts"), /const inicioRegen = Date\.now\(\); for \(const hid of tocados\) await regenerarTarifariosDeHotel\(hid, inicioRegen\)/);
     assert.match(leer("app/(dashboard)/dashboard/vuelos/actions.ts"), /inicioMs: inicioRegen/);

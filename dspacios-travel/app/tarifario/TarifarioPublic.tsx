@@ -4,15 +4,31 @@ import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { Star, Plane, Bus, Search, X, UtensilsCrossed, BedDouble, Tag } from "lucide-react";
 import { formatMoneda } from "@/lib/utils";
+import { ImagenCatalogo } from "@/components/ImagenCatalogo";
 import { VistaBooking } from "./VistaBooking";
+import type { TextosCategoriaPorHotel } from "@/lib/tarifario/textosCategoria";
+import { PorDinamicos, type EvaluarSeleccionFn } from "./PorDinamicos";
+import type { DinamicoPublico } from "@/lib/paqueteDinamico/publico";
 import { RegimenInfo, type PlanesInfo } from "./RegimenInfo";
 import { BriefFlyerButton } from "./BriefFlyerButton";
+import { EtiquetaDescuentoHotel } from "@/components/cotizacion/EtiquetaDescuentoHotel";
+import { EtiquetaPromocionHotel } from "@/components/cotizacion/EtiquetaPromocionHotel";
+import { entradaSalida, useCotizacionesHoteles } from "./cotizacionSalidaModal";
+import { BuscadorBooking, type EstadoBusquedaPorcion } from "./BuscadorBooking";
+import { TablaResultadosBusqueda } from "./TablaResultadosBusqueda";
+import type { SugerenciaFecha } from "@/lib/reservar/liquidacionHotel";
+import { destinosPorcionPublica } from "@/lib/tarifario/destinosPorcion";
+import type { ProcedenciaTemporadaJSON } from "@/lib/tarifario/procedenciaTarifario";
+import { ResponsiveTableShell } from "@/components/ui/ResponsiveTableShell";
+
 import { textoEdadesHotel, type AcomConfig } from "@/lib/acomodaciones";
 import { obtenerDetalleSalida, obtenerDetallePaquete, obtenerDetalleServicios } from "./detalle-actions";
 import { conCacheDetalle, claveDetalleSalida, claveDetallePaquete, type EstadoDetalle } from "@/lib/tarifario/detalleCliente";
+import { claveDetalleEmpaquetado } from "@/lib/tarifario/detalleCliente";
 import type { FilaResumen } from "@/lib/tarifario/resumen";
 import type { DescripcionPaqueteRaw } from "@/lib/tarifario/descripcionPaquete";
 import type { HotelBernaloDescubierto } from "@/lib/tarifario/datosBernalo";
+import type { HotelBajoSolicitud } from "@/lib/tarifario/datosSolicitud";
 import { destinosParaFiltro } from "@/lib/programas/destinoFijo";
 
 export type CapHotel = Record<number, { paxMin: number | null; paxMax: number | null; acom: AcomConfig[] }>;
@@ -64,6 +80,10 @@ export type FilaTarifario = {
   descripcion?: string | null;
   recargo_individual?: number | null;
   moneda?: string | null;
+  /** #43/#60 entrega 6 (302): entrada de la estadía que justifica el «desde» de una porción con grupos. */
+  desde_entrada?: string | null;
+  /** #1 (identidad de vigencia): procedencia exacta de ESTE precio — ver lib/tarifario/vigencia.ts. Nunca se muestra; solo la lee la verificación de vigencia. */
+  procedencia_temporadas?: ProcedenciaTemporadaJSON[] | null;
 };
 
 const MODULOS: { key: FilaTarifario["modulo"]; label: string }[] = [
@@ -132,6 +152,13 @@ function pivotar(filas: FilaTarifario[]): Pivotada[] {
     (a, b) => a.hotel.localeCompare(b.hotel) || a.categoria.localeCompare(b.categoria) || a.regimen.localeCompare(b.regimen)
   );
 }
+
+// #90: precio de una fila de Vista tabla calculado con el motor de la tarjeta (promoción vigente HOY para ESA salida). Mientras no sea "ok" no se muestra ninguna tarifa base.
+type FilaVivo =
+  | { estado: "ok"; precios: Record<string, number>; preciosMenor2: Record<string, number>; descuento: { etiqueta: string } | null; promocion?: { etiqueta: string } | null }
+  | { estado: "cargando" }
+  | { estado: "error"; mensaje: string; reintentar: () => void }
+  | { estado: "sin" };
 
 type ModuloKey = FilaTarifario["modulo"] | "programas";
 
@@ -306,6 +333,10 @@ function EstadoCargaTabla({ detalle, onReintentar }: { detalle: EstadoDetalle<Fi
 export function TarifarioPublic({
   filas,
   programas = [],
+  dinamicos = [],
+  evaluarDinamico,
+  vistaInicial,
+  dinAbierto = null,
   puedeReservar = false,
   cuposPorBloqueo = {},
   origenPorBloqueo = {},
@@ -317,9 +348,11 @@ export function TarifarioPublic({
   infoPorHotel = {},
   planesInfo = {},
   capPorHotel = {},
+  textosCategoria = {},
   descripcionPorPaquete = {},
   filasAddon = [],
   hotelesBernalo = [],
+  hotelesSolicitud = [],
   hotelIdsUnidadAutoritativos = [],
   prioridadesRecomendados = {},
   condicionPorOferta = {},
@@ -332,6 +365,12 @@ export function TarifarioPublic({
   // demanda (Tier 2, app/tarifario/detalle-actions.ts).
   filas: FilaResumen[];
   programas?: ProgramaResumen[];
+  dinamicos?: DinamicoPublico[];
+  /** Server Action de vista previa del paquete dinámico (la pasa la página; ver PorDinamicos). */
+  evaluarDinamico?: EvaluarSeleccionFn;
+  /** Volver desde el checkout dinámico: abre la pestaña «Dinámicos» y la tarjeta que se estaba cotizando. */
+  vistaInicial?: "dinamicos";
+  dinAbierto?: string | null;
   puedeReservar?: boolean;
   cuposPorBloqueo?: Record<number, number>;
   origenPorBloqueo?: Record<number, string>;
@@ -351,6 +390,8 @@ export function TarifarioPublic({
   filasAddon?: FilaResumen[];
   // Fase 3E Bernalo — descubrimiento PARALELO, ver `lib/tarifario/datosBernalo.ts`.
   hotelesBernalo?: HotelBernaloDescubierto[];
+  // #120: hoteles sin tarifa publicada (a solicitud): lib/tarifario/datosSolicitud.ts.
+  hotelesSolicitud?: HotelBajoSolicitud[];
   // Hallazgo confirmado (validación final): identidad AUTORITATIVA de "este
   // hotel es modelo unidad ahora mismo" (`lib/tarifario/datosBernalo.ts`,
   // `hotelIdsUnidadAutoritativos`) — a diferencia de `hotelesBernalo`, NUNCA
@@ -376,8 +417,10 @@ export function TarifarioPublic({
   // exacta buscada), nunca con `condicionPorOferta`/`politicaPorOferta`
   // (que reflejan el rango genérico de exploración).
   restriccionPorPaquete?: Record<number, { condicionNoNeutra: boolean; restriccionNoNeutra: boolean }>;
+  /** #45 (303): textos por categoría dentro de cada hotel (solo presentación). */
+  textosCategoria?: TextosCategoriaPorHotel;
 }) {
-  const [vista, setVista] = useState<"tabla" | "booking" | "programas">("booking");
+  const [vista, setVista] = useState<"tabla" | "booking" | "programas" | "dinamicos">(vistaInicial === "dinamicos" && dinamicos.length ? "dinamicos" : "booking");
   const [q, setQ] = useState("");
   const [fCat, setFCat] = useState("");
   const [fReg, setFReg] = useState("");
@@ -442,6 +485,19 @@ export function TarifarioPublic({
         return true;
       }),
     [hotelesBernalo, q, fCat, fReg]
+  );
+  // #120: hoteles bajo solicitud con los filtros PERTINENTES (texto, categoría y régimen contra el catálogo configurado del propio hotel). Sin tarifa no tienen acomodaciones,
+  // así que el filtro de acomodación los excluye (igual que a los hoteles por unidad).
+  const hotelesSolicitudFiltrados = useMemo(
+    () =>
+      hotelesSolicitud.filter((h) => {
+        if (fAcom) return false;
+        if (q.trim() && !`${h.hotelNombre} ${h.destinoNombre ?? ""}`.toLowerCase().includes(q.trim().toLowerCase())) return false;
+        if (fCat && !h.categorias.includes(fCat)) return false;
+        if (fReg && !h.regimenes.some((r) => r.codigo === fReg)) return false;
+        return true;
+      }),
+    [hotelesSolicitud, q, fCat, fReg, fAcom]
   );
   const hayFiltro = !!(q.trim() || fCat || fReg || fAcom);
 
@@ -528,7 +584,7 @@ export function TarifarioPublic({
         <div ref={setSubtabsSlot} className="flex flex-wrap items-center gap-2" />
         <div className="flex flex-wrap items-center gap-2">
           <div className="inline-flex items-center gap-1 rounded-xl border border-slate-200 bg-white p-1.5 shadow-sm">
-            {([...(puedeReservar ? [["tabla", "Vista tabla"] as const] : []), ["booking", "Vista Booking"], ...(programas.length ? [["programas", "Programas"] as const] : [])] as const).map(([v, label]) => (
+            {([...(puedeReservar ? [["tabla", "Vista tabla"] as const] : []), ["booking", "Vista Booking"], ...(programas.length ? [["programas", "Programas"] as const] : []), ...(dinamicos.length ? [["dinamicos", "Dinámicos"] as const] : [])] as const).map(([v, label]) => (
               <button
                 key={v}
                 type="button"
@@ -558,7 +614,7 @@ export function TarifarioPublic({
               filtros activos, el borde/ícono se pone verde (acento de
               "filtro activo") para que siga siendo reconocible con el panel
               cerrado — no solo el número entre paréntesis. */}
-          {vista !== "programas" && (
+          {vista !== "programas" && vista !== "dinamicos" && (
             <button
               type="button"
               onClick={() => setFiltrosAbiertos((v) => !v)}
@@ -575,7 +631,7 @@ export function TarifarioPublic({
           siempre visible como fila compacta de acceso rápido; en móvil solo
           aparece al abrir "Filtros" (arriba), para no interponer un segundo
           panel completo antes del buscador del modo activo. */}
-      {vista !== "programas" && (
+      {vista !== "programas" && vista !== "dinamicos" && (
         <div className={filtrosAbiertos ? "mb-3 rounded-2xl border border-slate-200 bg-white p-3 sm:border-0 sm:bg-transparent sm:p-0" : "mb-3 hidden sm:block"}>
           {panelFiltros}
           {hayFiltro && (
@@ -592,10 +648,12 @@ export function TarifarioPublic({
         </div>
       )}
 
-      {vista === "programas" ? (
+      {vista === "dinamicos" ? (
+        <PorDinamicos dinamicos={dinamicos} evaluar={evaluarDinamico ?? (async () => ({ ok: false as const, error: "No disponible." }))} abierta={dinAbierto} />
+      ) : vista === "programas" ? (
         <PorProgramas programas={programas} puedeReservar={puedeReservar} />
       ) : vista === "booking" ? (
-        <VistaBooking filas={filasFiltradas} subtabsSlot={subtabsSlot} fotosPorHotel={fotosPorHotel} galeriaPorHotel={galeriaPorHotel} fotosPorServicio={fotosPorServicio} cuposPorBloqueo={cuposPorBloqueo} origenPorBloqueo={origenPorBloqueo} origenPorSalida={origenPorSalida} puedeReservar={puedeReservar} ventanaPorPaquete={ventanaPorPaquete} infoPorHotel={infoPorHotel} planesInfo={planesInfo} capPorHotel={capPorHotel} soloAcom={fAcom || null} filtroTexto={q} filtroCategoria={fCat} filtroRegimen={fReg} descripcionPorPaquete={descripcionPorPaquete} filasAddon={filasAddon} hotelesBernalo={fAcom ? [] : hotelesBernaloFiltrados} hotelIdsUnidadAutoritativos={hotelIdsUnidadAutoritativos} prioridadesRecomendados={prioridadesRecomendados} condicionPorOferta={condicionPorOferta} politicaPorOferta={politicaPorOferta} restriccionPorPaquete={restriccionPorPaquete} />
+        <VistaBooking filas={filasFiltradas} subtabsSlot={subtabsSlot} fotosPorHotel={fotosPorHotel} galeriaPorHotel={galeriaPorHotel} fotosPorServicio={fotosPorServicio} cuposPorBloqueo={cuposPorBloqueo} origenPorBloqueo={origenPorBloqueo} origenPorSalida={origenPorSalida} puedeReservar={puedeReservar} ventanaPorPaquete={ventanaPorPaquete} infoPorHotel={infoPorHotel} planesInfo={planesInfo} capPorHotel={capPorHotel} soloAcom={fAcom || null} filtroTexto={q} filtroCategoria={fCat} filtroRegimen={fReg} descripcionPorPaquete={descripcionPorPaquete} filasAddon={filasAddon} hotelesBernalo={fAcom ? [] : hotelesBernaloFiltrados} hotelesSolicitud={hotelesSolicitudFiltrados} hotelIdsUnidadAutoritativos={hotelIdsUnidadAutoritativos} prioridadesRecomendados={prioridadesRecomendados} condicionPorOferta={condicionPorOferta} politicaPorOferta={politicaPorOferta} restriccionPorPaquete={restriccionPorPaquete} textosCategoria={textosCategoria} />
       ) : (
         <>
           {/* Tabs de módulos */}
@@ -624,7 +682,7 @@ export function TarifarioPublic({
           ) : modulo === "dinamico" ? (
             <PorSalida filas={filasFiltradas.filter((f) => f.modulo === "dinamico")} puedeReservar={puedeReservar} soloAcom={fAcom || null} infoPorHotel={infoPorHotel} planesInfo={planesInfo} />
           ) : modulo === "porcion_terrestre" ? (
-            <PorPaquete filas={filasFiltradas.filter((f) => f.modulo === "porcion_terrestre")} puedeReservar={puedeReservar} soloAcom={fAcom || null} infoPorHotel={infoPorHotel} planesInfo={planesInfo} />
+            <PorcionTerrestreTabla filas={filasFiltradas.filter((f) => f.modulo === "porcion_terrestre")} puedeReservar={puedeReservar} soloAcom={fAcom || null} infoPorHotel={infoPorHotel} planesInfo={planesInfo} q={q.trim()} fCat={fCat} fReg={fReg} hotelesUnidad={hotelesBernalo} />
           ) : (
             <PorServicios q={q.trim()} fCat={fCat} fReg={fReg} puedeReservar={puedeReservar} />
           )}
@@ -651,7 +709,7 @@ function PorSalida({ filas, puedeReservar, cuposPorBloqueo = {}, soloAcom = null
   const salidas = useMemo(() => {
     const map = new Map<string, FilaResumen>();
     for (const f of filasConCupo) {
-      const key = `${f.destino_nombre}|||${f.bloqueo_label}|||${f.fecha_ida}`;
+      const key = `${f.destino_nombre}|||${f.bloqueo_label}|||${f.fecha_ida}|||${f.empaquetado_id ?? ""}`;
       if (!map.has(key)) map.set(key, f);
     }
     return [...map.entries()].map(([key, f]) => ({ key, f }));
@@ -684,14 +742,51 @@ function PorSalida({ filas, puedeReservar, cuposPorBloqueo = {}, soloAcom = null
   }, [filasConCupo, moduloSel, selFila]);
   const claveDetalle =
     moduloSel === "bloqueo" && selFila?.bloqueo_id != null ? claveDetalleSalida("bloqueo", selFila.bloqueo_id, combosSalida)
+      : moduloSel === "bloqueo" && selFila?.empaquetado_id != null ? claveDetalleEmpaquetado(selFila.empaquetado_id, combosSalida)
       : moduloSel === "dinamico" && selFila?.salida_id != null ? claveDetalleSalida("dinamico", selFila.salida_id, combosSalida)
       : null;
   const [detalle, reintentarDetalle] = useDetalleTabla(claveDetalle, () =>
     moduloSel === "bloqueo"
-      ? obtenerDetalleSalida({ modulo: "bloqueo", bloqueoId: selFila!.bloqueo_id, combos: combosSalida })
+      ? (selFila!.bloqueo_id != null
+        ? obtenerDetalleSalida({ modulo: "bloqueo", bloqueoId: selFila!.bloqueo_id, combos: combosSalida })
+        : obtenerDetalleSalida({ modulo: "bloqueo", empaquetadoId: selFila!.empaquetado_id, combos: combosSalida }))
       : obtenerDetalleSalida({ modulo: "dinamico", salidaId: selFila!.salida_id, combos: combosSalida })
   );
-  const rows = useMemo(() => pivotar(detalle?.estado === "ok" ? detalle.filas : []), [detalle]);
+  // Solo las filas de la salida elegida (un empaquetado distinto con las mismas fechas es otra oferta).
+  const filasSalida = useMemo(
+    () => (detalle?.estado === "ok" ? detalle.filas.filter((f) => (f.empaquetado_id ?? null) === (selFila?.empaquetado_id ?? null)) : []),
+    [detalle, selFila],
+  );
+  const rows = useMemo(() => pivotar(filasSalida), [filasSalida]);
+  // #90: UNA cotización por hotel de la salida elegida (no de las demás), con concurrencia limitada.
+  const { entradas, claveDe } = useMemo(() => {
+    const porHotel = new Map<string, FilaTarifario[]>();
+    for (const r of rows) {
+      const k = `${r.hotel_id}|${r.paquete_id}`;
+      if (!porHotel.has(k)) porHotel.set(k, []);
+    }
+    for (const f of filasSalida) porHotel.get(`${f.hotel_id}|${f.paquete_id}`)?.push(f);
+    const lista: { clave: string; input: Record<string, unknown> }[] = [];
+    const mapa = new Map<string, string>();
+    for (const [k, fs2] of porHotel) {
+      const e = fs2[0]?.paquete_id != null && fs2[0]?.hotel_id != null ? entradaSalida(fs2, fs2[0].paquete_id, fs2[0].hotel_id) : null;
+      if (!e) continue;
+      const clave = `${e.clave}|${k}`;
+      lista.push({ clave, input: e.input });
+      mapa.set(k, clave);
+    }
+    return { entradas: lista, claveDe: mapa };
+  }, [rows, filasSalida]);
+  const cotizaciones = useCotizacionesHoteles({ entradas });
+  const vivo = (r: Pivotada): FilaVivo => {
+    const clave = claveDe.get(`${r.hotel_id}|${r.paquete_id}`);
+    if (!clave) return { estado: "sin" };
+    const c = cotizaciones.de(clave);
+    if (c.estado === "cargando") return c;
+    if (c.estado === "error") return { estado: "error", mensaje: c.mensaje, reintentar: () => cotizaciones.reintentar(clave) };
+    const combo = c.cot.combos.find((x) => x.categoria === r.categoria && x.regimen === r.regimen);
+    return combo ? { estado: "ok", precios: combo.precios, preciosMenor2: combo.preciosMenor2, descuento: combo.descuento, promocion: combo.promocion ?? null } : { estado: "sin" };
+  };
 
   return (
     <div className="space-y-4">
@@ -735,7 +830,7 @@ function PorSalida({ filas, puedeReservar, cuposPorBloqueo = {}, soloAcom = null
           </p>
         )}
         {detalle?.estado === "ok" ? (
-          <TablaHorizontal rows={rows} puedeReservar={puedeReservar} soloAcom={soloAcom} infoPorHotel={infoPorHotel} planesInfo={planesInfo} />
+          <TablaHorizontal rows={rows} vivo={vivo} puedeReservar={puedeReservar} soloAcom={soloAcom} infoPorHotel={infoPorHotel} planesInfo={planesInfo} />
         ) : (
           <EstadoCargaTabla detalle={detalle} onReintentar={reintentarDetalle} />
         )}
@@ -744,8 +839,57 @@ function PorSalida({ filas, puedeReservar, cuposPorBloqueo = {}, soloAcom = null
   );
 }
 
+// ── Módulo PORCIÓN TERRESTRE (#102): buscador externo + matriz del paquete ─────
+// El buscador es el MISMO de Vista Booking (mismas entradas, mismo motor: una sola llamada a \`buscarHoteles\`
+// para todo el destino). Con una búsqueda vigente la tabla muestra SUS resultados (estadía + una noche adicional);
+// sin ella, la matriz de tarifas por paquete de siempre. Los hoteles por unidad se evalúan en la misma búsqueda (una acción más por clic) y la tabla los muestra en su propia sección, por habitación.
+function PorcionTerrestreTabla({ filas, puedeReservar, soloAcom = null, infoPorHotel = {}, planesInfo = {}, q, fCat, fReg, hotelesUnidad = [] }: {
+  filas: FilaResumen[]; puedeReservar: boolean; soloAcom?: string | null; infoPorHotel?: InfoHotel; planesInfo?: PlanesInfo; q: string; fCat: string; fReg: string; hotelesUnidad?: HotelBernaloDescubierto[];
+}) {
+  const [busqueda, setBusqueda] = useState<EstadoBusquedaPorcion | null>(null);
+  const [buscando, setBuscando] = useState(false);
+  // O4: «extender el regreso 1 noche» reutiliza el mecanismo de sugerencias del buscador: aplica ida/regreso, conserva destino, habitaciones, viajeros y filtros, y repite UNA búsqueda por clic (nonce).
+  const [extension, setExtension] = useState<(SugerenciaFecha & { nonce: number }) | null>(null);
+  // Owner 2026-11-18: la unión persona + unidad es la MISMA de Vista Booking; con `[]` un destino que solo existe por hoteles de unidad (CARTAGENA U1) nunca se podía elegir en la tabla.
+  const destinos = useMemo(() => destinosPorcionPublica(filas, hotelesUnidad), [filas, hotelesUnidad]);
+  return (
+    <div className="space-y-4">
+      <BuscadorBooking modo="tabla" destinos={destinos} onBusqueda={setBusqueda} onPendingChange={setBuscando} sugerenciaPedida={extension} />
+      {busqueda?.avisoUnidad && <p className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-2 text-xs text-amber-800">{busqueda.avisoUnidad}</p>}
+      {!!busqueda?.enRevision?.length && (
+        <div className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-2 text-xs text-amber-800" data-testid="hoteles-en-revision">
+          <p className="font-medium">{busqueda.enRevision.length === 1 ? "1 hotel no se pudo cotizar" : `${busqueda.enRevision.length} hoteles no se pudieron cotizar`} con estas edades de menores:</p>
+          <ul className="mt-1 list-disc space-y-0.5 pl-5">
+            {busqueda.enRevision.map((h) => (
+              <li key={`${h.paqueteId}-${h.hotelId}`}>{h.motivo ?? `${h.hotelNombre ?? "Un hotel"}: su configuración de edades de niño/infante es ambigua o está incompleta y requiere revisión.`}</li>
+            ))}
+          </ul>
+        </div>
+      )}
+      {buscando ? (
+        <p className="py-8 text-center text-sm text-gray-400" role="status">Buscando tarifas…</p>
+      ) : busqueda ? (
+        <TablaResultadosBusqueda
+          estado={busqueda} q={q} fCat={fCat} fReg={fReg} puedeReservar={puedeReservar} extendiendo={buscando}
+          onExtenderRegreso={(e) => setExtension({ fechaIda: e.fechaIda, fechaRegreso: e.fechaRegreso, noches: e.noches, etiqueta: "Regreso extendido 1 noche", nonce: (extension?.nonce ?? 0) + 1 })}
+          hotelExtras={(id) => (
+            <>
+              <CategoriaInline info={infoPorHotel[id]} />
+              <AdultsOnlyBadge info={infoPorHotel[id]} />
+              <PetFriendlyBadge info={infoPorHotel[id]} />
+              {rangoEdades(infoPorHotel[id]) && <span className="mt-0.5 block text-[11px] font-normal text-gray-400">{rangoEdades(infoPorHotel[id])}</span>}
+            </>
+          )}
+        />
+      ) : (
+        <PorPaquete filas={filas} puedeReservar={puedeReservar} soloAcom={soloAcom} infoPorHotel={infoPorHotel} planesInfo={planesInfo} conNocheAdicional />
+      )}
+    </div>
+  );
+}
+
 // ── Módulo PORCIÓN TERRESTRE: elige un paquete ─────────────────────────────
-function PorPaquete({ filas, puedeReservar, soloAcom = null, infoPorHotel = {}, planesInfo = {} }: { filas: FilaResumen[]; puedeReservar: boolean; soloAcom?: string | null; infoPorHotel?: InfoHotel; planesInfo?: PlanesInfo }) {
+function PorPaquete({ filas, puedeReservar, soloAcom = null, infoPorHotel = {}, planesInfo = {}, conNocheAdicional = false }: { filas: FilaResumen[]; puedeReservar: boolean; soloAcom?: string | null; infoPorHotel?: InfoHotel; planesInfo?: PlanesInfo; conNocheAdicional?: boolean }) {
   const paquetes = useMemo(() => {
     const map = new Map<string, FilaResumen>();
     for (const f of filas) {
@@ -799,12 +943,28 @@ function PorPaquete({ filas, puedeReservar, soloAcom = null, infoPorHotel = {}, 
         </div>
       </div>
       <div className="min-w-0">
+        {conNocheAdicional && selFila && (
+          <div className="mb-2 flex flex-wrap items-baseline gap-x-3 gap-y-0.5">
+            <h3 className="text-sm font-bold text-slate-800">Paquete de {selFila.noches} noche{selFila.noches === 1 ? "" : "s"}</h3>
+            <span className="text-[11px] uppercase tracking-wide text-slate-400">Tarifa por persona para las {selFila.noches} noches del paquete</span>
+          </div>
+        )}
         {detalle?.estado === "ok" ? (
-          <TablaHorizontal rows={rows} puedeReservar={puedeReservar} soloAcom={soloAcom} infoPorHotel={infoPorHotel} planesInfo={planesInfo} />
+          <TablaHorizontal rows={rows} referencia puedeReservar={puedeReservar} soloAcom={soloAcom} infoPorHotel={infoPorHotel} planesInfo={planesInfo} />
         ) : (
           <EstadoCargaTabla detalle={detalle} onReintentar={reintentarDetalle} />
         )}
       </div>
+      {conNocheAdicional && (
+        <section aria-labelledby="sec-noche-info" className="rounded-xl border border-dashed border-slate-300 bg-slate-50 px-4 py-3" data-testid="noche-adicional-info">
+          <h3 id="sec-noche-info" className="text-sm font-bold text-slate-800">Una noche adicional</h3>
+          <p className="mt-0.5 text-xs leading-relaxed text-slate-600">
+            El valor de UNA noche más depende de la fecha de esa noche (temporada, grupo de días y promociones), por eso no hay un precio único.
+            Elige las fechas de la estadía, las habitaciones y los viajeros en el buscador de arriba: la tabla mostrará, como <b>valor referencial</b>, lo que cambia al sumar
+            la noche del día de regreso. Ese valor no se suma a ningún total: para reservar con una noche más se recalcula la estadía completa.
+          </p>
+        </section>
+      )}
     </div>
   );
 }
@@ -907,7 +1067,7 @@ function reservarHref(r: Pivotada): string {
   return `/dashboard/reservar/nuevo?${p.toString()}`;
 }
 
-function TablaHorizontal({ rows, puedeReservar = false, soloAcom = null, infoPorHotel = {}, planesInfo = {} }: { rows: Pivotada[]; puedeReservar?: boolean; soloAcom?: string | null; infoPorHotel?: InfoHotel; planesInfo?: PlanesInfo }) {
+export function TablaHorizontal({ rows, vivo, referencia = false, puedeReservar = false, soloAcom = null, infoPorHotel = {}, planesInfo = {} }: { rows: Pivotada[]; /** Precio calculado por fila (salida con fechas); sin él, el importe es el publicado. */ vivo?: (r: Pivotada) => FilaVivo; /** Importes publicados SIN fechas: son una referencia, no el precio de una promoción. */ referencia?: boolean; puedeReservar?: boolean; soloAcom?: string | null; infoPorHotel?: InfoHotel; planesInfo?: PlanesInfo }) {
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
 
   // Filtro de acomodación: restringe las columnas a esa acomodación y deja solo
@@ -935,15 +1095,27 @@ function TablaHorizontal({ rows, puedeReservar = false, soloAcom = null, infoPor
   }
 
   return (
-    <div className="overflow-x-auto rounded-xl border border-gray-200 bg-white">
-      <table className="w-full min-w-[760px] text-sm">
+    // #102: anchos de columna coherentes (hotel/categoría/alimentación fijos, el resto repartido por igual), precios
+    // alineados a la derecha con cifras tabulares y, bajo el ancho útil del contenedor, cada fila se apila como tarjeta
+    // (mismo patrón ResponsiveTableShell que el resto del sistema) en vez de recortar columnas.
+    <ResponsiveTableShell minWidth={760} className="overflow-hidden rounded-xl border border-gray-200 bg-white">
+      {referencia && (
+        <p data-testid="tabla-referencia" className="border-b border-gray-100 bg-amber-50 px-3 py-2 text-[11px] text-amber-800">
+          Importes publicados de referencia, sin fechas. Las promociones (EBB / Long Stay) se calculan al elegir fechas concretas en Vista Booking.
+        </p>
+      )}
+      <table className="w-full min-w-[760px] table-fixed text-sm">
+        <colgroup>
+          <col className="w-[24%]" /><col className="w-[12%]" /><col className="w-[10%]" />
+          {cols.map(([k]) => <col key={k} />)}
+        </colgroup>
         <thead>
-          <tr className="bg-gray-50 text-left text-xs uppercase tracking-wide text-gray-400">
-            <th className="px-3 py-2">Hotel</th>
-            <th className="px-3 py-2">Categoría</th>
-            <th className="px-3 py-2">R.A.</th>
+          <tr className="bg-gray-50 text-left text-[11px] font-semibold uppercase tracking-wide text-slate-400">
+            <th className="px-3 py-2.5">Hotel</th>
+            <th className="px-3 py-2.5">Categoría</th>
+            <th className="px-3 py-2.5">Alimentación</th>
             {cols.map(([k, label]) => (
-              <th key={k} className="px-3 py-2 text-right">{label}</th>
+              <th key={k} className="px-3 py-2.5 text-right">{label}</th>
             ))}
           </tr>
         </thead>
@@ -954,10 +1126,15 @@ function TablaHorizontal({ rows, puedeReservar = false, soloAcom = null, infoPor
             const ocultas = hrows.length - 1;
             return (
               <Fragment key={hotel}>
-                {visibles.map((r, i) => (
-                  <tr key={`${hotel}-${i}`} className="border-t border-gray-100">
-                    <td className="px-3 py-2 font-medium text-gray-800">
-                      {i === 0 ? r.hotel : ""}
+                {visibles.map((r, i) => {
+                  const v = vivo?.(r);
+                  const precios = v?.estado === "ok" ? v.precios : r.precios;
+                  const preciosMenor2 = v?.estado === "ok" ? v.preciosMenor2 : r.preciosMenor2;
+                  const listo = !vivo || v?.estado === "ok";
+                  return (
+                  <tr key={`${hotel}-${i}`} className={i === 0 ? "border-t border-gray-200" : "border-t border-gray-100"}>
+                    <td className="px-3 py-2.5 align-top font-medium text-gray-800" data-label="">
+                      {i === 0 ? <span className="font-semibold text-slate-800">{r.hotel}</span> : <span className="text-slate-500">{r.hotel}</span>}
                       {i === 0 && r.hotel_id != null && <CategoriaInline info={infoPorHotel[r.hotel_id]} />}
                       {i === 0 && r.hotel_id != null && <AdultsOnlyBadge info={infoPorHotel[r.hotel_id]} />}
                       {i === 0 && r.hotel_id != null && <PetFriendlyBadge info={infoPorHotel[r.hotel_id]} />}
@@ -967,36 +1144,53 @@ function TablaHorizontal({ rows, puedeReservar = false, soloAcom = null, infoPor
                       {i === 0 && r.hotel_id != null && notasNinoInfante(infoPorHotel[r.hotel_id]) && (
                         <span className="mt-0.5 block text-[11px] font-normal text-amber-600">{notasNinoInfante(infoPorHotel[r.hotel_id])}</span>
                       )}
-                      {i === 0 && puedeReservar && r.paquete_id != null && r.hotel_id != null && (
+                      {i === 0 && listo && puedeReservar && r.paquete_id != null && r.hotel_id != null && (
                         <Link href={reservarHref(r)} className="mt-0.5 block text-xs font-normal" style={{ color: "var(--brand-accent)" }}>
                           Reservar →
                         </Link>
                       )}
-                      {i === 0 && puedeReservar && (
+                      {i === 0 && listo && puedeReservar && (
                         <BriefFlyerButton
                           className="mt-0.5 block"
                           datos={{
                             destino: r.destino, hotel: r.hotel, categoria: r.categoria, regimen: r.regimen,
-                            noches: r.noches, precios: r.precios,
+                            noches: r.noches, precios,
                             edadNino: r.hotel_id != null ? rangoEdades(infoPorHotel[r.hotel_id]) : null,
                           }}
                         />
                       )}
                     </td>
-                    <td className="px-3 py-2 text-gray-600">{r.categoria}</td>
-                    <td className="px-3 py-2 text-gray-600">
+                    <td className="px-3 py-2.5 align-top text-gray-600" data-label="Categoría">
+                      {r.categoria}
+                      {v?.estado === "ok" && v.descuento && <div className="mt-1"><EtiquetaDescuentoHotel descuento={v.descuento} className="rounded-lg! whitespace-normal" /></div>}
+                      {v?.estado === "ok" && v.promocion && <div className="mt-1"><EtiquetaPromocionHotel promocion={v.promocion} /></div>}
+                      {/* El estado va junto a la categoría (siempre visible), no al final de una tabla que en móvil se desplaza. */}
+                      {v && v.estado !== "ok" && (
+                        <div data-testid="fila-sin-precio" className="mt-1 max-w-[11rem] whitespace-normal text-xs text-gray-500">
+                          {v.estado === "cargando" && "Calculando el precio de esta salida…"}
+                          {v.estado === "sin" && "Sin precio calculado para esta combinación."}
+                          {v.estado === "error" && (
+                            <span role="alert"><span className="text-red-600">{v.mensaje}</span>{" "}
+                              <button type="button" onClick={v.reintentar} className="font-medium" style={{ color: "var(--brand-accent)" }}>Reintentar</button></span>
+                          )}
+                        </div>
+                      )}
+                    </td>
+                    <td className="px-3 py-2.5 align-top text-gray-600" data-label="Alimentación">
                       <RegimenInfo codigo={r.regimen} info={planesInfo[(r.regimen ?? "").trim().toUpperCase()]} />
                     </td>
-                    {cols.map(([k]) => {
+                    {v && v.estado !== "ok" ? (
+                      <td colSpan={cols.length} className="px-3 py-2 text-center text-gray-300" data-label="">—</td>
+                    ) : cols.map(([k, label]) => {
                       // En habitaciones, 0 = no aplica (no gratis) → "—". En niños
                       // (nino/nino2) e infante el 0 es válido (gratis) y sí se muestra.
                       const esRoom = k !== "nino" && k !== "nino2" && k !== "infante";
                       // Infante = menor de 2 años: su precio (fee de vuelo + servicios de
                       // infante), no el de un niño de 2 años clasificado infante por el hotel.
-                      const v = k === "infante" ? (r.preciosMenor2?.infante ?? r.precios.infante) : r.precios[k];
+                      const v = k === "infante" ? (preciosMenor2?.infante ?? precios.infante) : precios[k];
                       const mostrar = v != null && (!esRoom || v > 0);
                       return (
-                        <td key={k} className="px-3 py-2 text-right tabular-nums">
+                        <td key={k} className="px-3 py-2.5 text-right align-top tabular-nums" data-label={label}>
                           {mostrar ? (
                             <span style={{ color: "var(--brand-primary)" }}>{formatMoneda(v, r.moneda)}</span>
                           ) : (
@@ -1006,10 +1200,11 @@ function TablaHorizontal({ rows, puedeReservar = false, soloAcom = null, infoPor
                       );
                     })}
                   </tr>
-                ))}
+                  );
+                })}
                 {ocultas > 0 && (
                   <tr>
-                    <td colSpan={3 + cols.length} className="px-3 pb-2 pt-0.5">
+                    <td colSpan={3 + cols.length} className="px-3 pb-2 pt-0.5" data-label="">
                       <button
                         type="button"
                         onClick={() => toggle(hotel)}
@@ -1032,7 +1227,7 @@ function TablaHorizontal({ rows, puedeReservar = false, soloAcom = null, infoPor
           Desde los 2 años, el vuelo y los servicios se cobran como adulto (el hotel aplica su propia edad de niño e infante).
         </p>
       )}
-    </div>
+    </ResponsiveTableShell>
   );
 }
 
@@ -1103,15 +1298,16 @@ function PorProgramas({ programas, puedeReservar = false }: { programas: Program
         <p className="py-12 text-center text-gray-400">No hay programas para ese filtro.</p>
       ) : (
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
-          {filtrados.map((p) => (
+          {filtrados.map((p, i) => (
             <div
               key={p.id}
               className="flex flex-col justify-between overflow-hidden rounded-2xl border border-gray-100 bg-white shadow-sm transition-all hover:-translate-y-0.5 hover:border-[var(--brand-primary)] hover:shadow-lg"
             >
           <Link href={`/tarifario/programa/${p.id}`} className="block">
             {p.portada_url ? (
-              // eslint-disable-next-line @next/next/no-img-element
-              <img src={p.portada_url} alt={p.nombre} className="h-40 w-full object-cover" />
+              <div className="relative h-40 w-full bg-gray-100">
+                <ImagenCatalogo src={p.portada_url} alt={p.nombre} prioridad={i === 0} />
+              </div>
             ) : (
               // Portada por defecto: degradado de marca con el nombre del programa.
               <div className="bg-brand-gradient flex h-40 w-full items-end p-4">

@@ -80,8 +80,10 @@ const VUELO = {
 function montar(e: Escenario) {
   const tablasConsultadas: string[] = [];
   const v = VUELO[e.vuelo];
+  const temporadaBaseId = 1;
+  const procedenciaTemporadas = [{ temporada: "Base", temporada_id: temporadaBaseId, es_promocion: false, precio_final_autoritativo: false }];
   const origenFila = { salida_id: SALIDA_ID, empaquetado_id: null, bloqueo_id: null };
-  const base = { ...origenFila, paquete_id: PAQUETE_ID, hotel_id: HOTEL_ID, categoria: CAT, regimen: REGIMEN, hotel_nombre: "Hotel Dinámico", destino_nombre: "CARTAGENA", fecha_ida: IDA, fecha_regreso: REG, moneda: e.publicacion };
+  const base = { ...origenFila, paquete_id: PAQUETE_ID, hotel_id: HOTEL_ID, categoria: CAT, regimen: REGIMEN, hotel_nombre: "Hotel Dinámico", destino_nombre: "CARTAGENA", fecha_ida: IDA, fecha_regreso: REG, moneda: e.publicacion, procedencia_temporadas: procedenciaTemporadas };
   const semilla: Record<string, Fila[]> = {
     usuarios: [{ id: "u-arnes", rol: "superadmin", activo: true, tenant: "mayorista", nombre: "Asesor" }],
     cotizaciones: [], aliados: [],
@@ -104,7 +106,7 @@ function montar(e: Escenario) {
     tarifario_composicion_publicada: [{ paquete_id: PAQUETE_ID, fecha_ida: IDA, generacion: 3, regla: 1, servicios_incluidos: [900] }],
     hotel_acomodaciones: [{ hotel_id: HOTEL_ID, acomodacion: "doble", pax_tarifa: 2, pax_max: 4, adt_min: 1, adt_max: 2, chd_min: 0, chd_max: 2, inf_min: 0, inf_max: 2 }],
     hotel_temporadas: [{
-      id: 1, hotel_id: HOTEL_ID, nombre: "Base", fecha_inicio: "2000-01-01", fecha_fin: "2099-12-31", prioridad: 1, compra_inicio: null, compra_fin: null,
+      id: temporadaBaseId, hotel_id: HOTEL_ID, nombre: "Base", fecha_inicio: "2000-01-01", fecha_fin: "2099-12-31", prioridad: 1, compra_inicio: null, compra_fin: null,
       tipo: "tarifa", descuento_valor: null, rangos: null, blackouts: null, min_noches: null, regimen_restringido: null,
     }],
     tarifa_hotel: [{
@@ -502,16 +504,17 @@ test("B2B en USD: el plan (comisión sobre PVP − BNC, compra neta) se congela 
   const cot = await crearCotizacion(pedido({ tipoAsesor: "agencia", agenciaNombre: "Agencia Uno", aliadoId: 900, modoCompra: "neta" }) as never);
   assert.equal(cot.ok, true, JSON.stringify(cot));
   if (!cot.ok) return;
-  // PVP 889 − BNC (2 × 290 = 580) = base 309 → comisión 10 % = 30,9 → 31 (el redondeo al entero es el de siempre del plan B2B).
+  // PVP 889 − BNC (2 × 290 = 580) = base 309 → comisión 10 % = 30,90 (351: la comisión ordinaria B2B se
+  // liquida AL CENTAVO en USD, no al dólar entero — antes de esa migración daba 31/858).
   const snap = bd.filas("p63_oferta")[0]?.snapshot as { b2b: Record<string, unknown> | null; cabecera: Record<string, unknown> };
-  assert.deepEqual(snap.b2b, { aliado_id: 900, tipo_asesor: "agencia", pct: 0.1, base: 309, comision: 31, modo_compra: "neta", comision_estado: "descontada", precio_final: 858 });
+  assert.deepEqual(snap.b2b, { aliado_id: 900, tipo_asesor: "agencia", pct: 0.1, base: 309, comision: 30.9, modo_compra: "neta", comision_estado: "descontada", precio_final: 858.1 });
   assert.equal(snap.cabecera.moneda, "USD");
   const r = await convertirCotizacion(cot.id, PASAJEROS as never);
   assert.equal(r.ok, true, JSON.stringify(r));
   const [venta] = bd.filas("ventas");
   assert.equal(venta?.moneda, "USD");
-  assert.equal(venta?.precio_venta, 858);
-  assert.equal(venta?.comision_b2b, 31);
+  assert.equal(venta?.precio_venta, 858.1);
+  assert.equal(venta?.comision_b2b, 30.9);
   assert.equal(bd.filas("aliados_b2b").length, 1);
 });
 

@@ -133,7 +133,7 @@ describe("Una sola lista de resultados — persona + unidad en la MISMA grilla",
   });
 
   test("un solo estado vacío por modo: el de exploración NO se pinta en modo búsqueda (y viceversa)", () => {
-    assert.match(codigoVista, /\{!tarjetas\.length && !enBusquedaPorcion && <p/, "el vacío de exploración debe estar apagado en modo búsqueda");
+    assert.match(codigoVista, /\{!tarjetas\.length && !enBusquedaPorcion( && !solicitudesPortada.length)? && <p/, "el vacío de exploración debe estar apagado en modo búsqueda");
     assert.match(codigoVista, /\{enBusquedaPorcion && !tarjetas\.length && \(/, "el único vacío de la búsqueda");
     assert.doesNotMatch(codigoVista, /hotel\(es\) disponibles para tu búsqueda<\/p>/, "no puede sobrevivir el contador crudo del buscador");
   });
@@ -372,11 +372,10 @@ describe("BuscadorBooking — canal de búsqueda hacia VistaBooking (requisito A
     ]) {
       assert.ok(codigoBuscador.includes(control), `un control de criterio no invalida los resultados: ${control}`);
     }
-    // ...y los cuatro handlers que cambian habitaciones, acomodación, cantidad
+    // ...y los handlers que cambian la cantidad de habitaciones (#102: ya no hay tipo por habitación), cantidad
     // de menores y edad de un menor.
     for (const ancla of [
       "function setCantidad(n: number)",
-      "const setHab = (i: number, acom: AcomRoom) =>",
       "function setCantidadMenores(nRaw: number)",
       "const setEdadAt = (i: number, v: string) =>",
     ]) {
@@ -570,7 +569,7 @@ describe("VistaBooking — modo búsqueda (requisito A)", () => {
   });
 
   test("con la búsqueda vigente hay UN solo estado vacío (el de la grilla unificada) — el de exploración no se pinta", () => {
-    assert.match(codigoVista, /\{!tarjetas\.length && !enBusquedaPorcion && <p/);
+    assert.match(codigoVista, /\{!tarjetas\.length && !enBusquedaPorcion( && !solicitudesPortada.length)? && <p/);
   });
 
   test("el estado vacío de la búsqueda distingue 'lo ocultaron los filtros' de 'la búsqueda no encontró nada'", () => {
@@ -886,7 +885,7 @@ describe("busquedaUnidadActions.ts — frontera pública (requisitos C y D)", ()
     assert.doesNotMatch(decl, /ofertas: HotelBernaloDescubierto\[\]/, "nunca debe volver el arreglo completo de ofertas sin verificar");
     assert.match(decl, /hotelId: number; estado: "sin_disponibilidad"/);
     assert.doesNotMatch(decl, /costoNeto|snapshot|proveedor|comision/i);
-    assert.match(codigoAction, /export type ResultadoBusquedaUnidad =\s*\n\s*\| \{ ok: true; disponibilidad: DisponibilidadUnidadHotel\[\]; incompleto: boolean \}\s*\n\s*\| \{ ok: false; error: string \};/);
+    assert.match(codigoAction, /export type ResultadoBusquedaUnidad =\s*\n\s*\| \{ ok: true; disponibilidad: DisponibilidadUnidadHotel\[\]; incompleto: boolean; enRevision: HotelEnRevisionUnidad\[\] \}\s*\n\s*\| \{ ok: false; error: string \};/);
     // `OpcionUnidadConfirmada` (el shape de cada elemento de `opciones`) en
     // sí: identidad + PRECIO PÚBLICO saneado (precioVenta/moneda/paxTotal) +
     // fechas + ocupación — nunca costo/snapshot/proveedor/comisión, y nunca
@@ -923,7 +922,7 @@ describe("busquedaUnidadActions.ts — frontera pública (requisitos C y D)", ()
     assert.match(codigoAction, /return \{ ok: false, error: "No se pudieron consultar las tarifas\/temporadas de los hoteles\." \};/);
     // Solo el caso LEGÍTIMO (no hay ningún hotel unidad en este destino, sin
     // ningún error) sigue devolviendo una lista vacía — nunca un error.
-    assert.match(codigoAction, /if \(!ofertasPorHotel\.size\) return \{ ok: true, disponibilidad: \[\], incompleto: false \};/);
+    assert.match(codigoAction, /if \(!ofertasPorHotel\.size\) return \{ ok: true, disponibilidad: \[\], incompleto: false, enRevision: \[\] \};/);
   });
 
   test("un hotel sin fila maestra o Adults Only con menores declarados nunca se anuncia como disponible (cobertura real de ambos casos en evaluarDisponibilidadUnidad.test.ts)", () => {
@@ -935,7 +934,8 @@ describe("busquedaUnidadActions.ts — frontera pública (requisitos C y D)", ()
   test("un hotel inconcluyente marca la búsqueda como INCOMPLETA y registra el motivo real — nunca desaparece en silencio (el defecto original)", () => {
     assert.match(codigoAction, /incompleto = true;/);
     assert.match(codigoAction, /console\.error\(`\[buscarAlojamientosUnidadPorFechas\] etapa=evaluacion hotelId=\$\{v\.hotelId\} motivo=\$\{v\.motivo\}`\);/);
-    assert.match(codigoAction, /return \{ ok: true, disponibilidad, incompleto \};/);
+    // O-1: el motivo de configuración (campos de edades, ruta de Producto) solo sale para personal interno; el resto recibe la lista vacía.
+    assert.match(codigoAction, /return \{ ok: true, disponibilidad, incompleto, enRevision: interno \? enRevision : \[\] \};/);
   });
 
   test("no escribe nada (solo lectura): ninguna mutación en la acción", () => {

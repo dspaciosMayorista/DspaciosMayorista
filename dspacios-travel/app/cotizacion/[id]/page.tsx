@@ -19,8 +19,12 @@ import { PaginaImprimibleComparativa } from "@/lib/cotizacion/comparativaDocumen
 import { hoyBogota } from "@/lib/cotizacion/vigencia";
 import { netoTotalExigibleDeDetalle } from "@/lib/cotizacion/asistidaB2B";
 import type { SnapshotPaquete } from "@/lib/cotizacion/tarifaPaquete";
-import { snapshotDelDocumento } from "@/lib/cotizacion/paqueteSnapshotDocumento";
+import { snapshotDelDocumento, terminosNetoAjusteDelDocumento } from "@/lib/cotizacion/paqueteSnapshotDocumento";
 import { cargarAgenciaDeCotizacion } from "@/lib/cotizacion/agenciaCotizacion";
+import { logoParaDocumentoPorId, type AdminLogo } from "@/lib/aliados/logoServidor";
+import { createAdminClient } from "@/lib/supabase/admin";
+import { SolicitudPendiente, type DatosSolicitudHotel } from "@/components/cotizacion/SolicitudPendiente";
+import { estaPendienteTarifa } from "@/lib/reservar/solicitudHotel";
 
 export async function generateMetadata({
   params,
@@ -70,6 +74,8 @@ type Detalle = {
   tituloPaquete?: string | null;
   // Cobertura de cada adicional y su NETO, derivados al cotizar (sin comisión ni plan). Ausente en cotizaciones anteriores: sin él no se reparte por pasajero.
   paqueteSnapshot?: SnapshotPaquete | null;
+  // #94/#52: resumen de precios congelado al cotizar (se valida contra el acuerdo dentro del documento).
+  resumenPrecios?: unknown;
 };
 
 const PRINT_STYLES = `
@@ -94,7 +100,7 @@ export default async function CotizacionImprimiblePage({
 
   const { data: cot } = await sb
     .from("cotizaciones")
-    .select("codigo, detalle, vigencia_hasta, tipo, payload, created_at, tenant, modo")
+    .select("codigo, detalle, vigencia_hasta, tipo, payload, created_at, tenant, modo, estado")
     .eq("id", Number(id))
     .maybeSingle();
 
@@ -108,6 +114,10 @@ export default async function CotizacionImprimiblePage({
   const ctx = await contextoCotizacion();
   if (!autorizaTenant(ctx, cot.tenant)) notFound();
 
+  // #120: una solicitud pendiente de tarifa se imprime sin ningún importe.
+  if (estaPendienteTarifa(cot.estado))
+    return <SolicitudPendiente codigo={cot.codigo} datos={(cot.detalle as { solicitudHotel?: DatosSolicitudHotel }).solicitudHotel ?? null} />;
+
   // #35: la comparativa se imprime con importes POR OPCIÓN, sin total global.
   if (cot.modo === "comparativa") {
     const { data: madre } = await sb.from("cotizaciones").select("*").eq("id", Number(id)).maybeSingle();
@@ -120,6 +130,8 @@ export default async function CotizacionImprimiblePage({
   // Falla explícita (no se imprime el RNT de otra agencia): error técnico, fila ausente o sin RNT en Minorista.
   if (!agenciaRes.ok) throw new Error(agenciaRes.mensaje);
   const agencia = agenciaRes.agencia;
+  // #32: logo del aliado dueño de la cotización (la lectura va por service-role; el acceso a esta página ya se autorizó arriba). El emisor legal no cambia.
+  const logoAliado = await logoParaDocumentoPorId(createAdminClient() as unknown as AdminLogo, Number(id), `/cotizacion/${id}`);
 
   const volverLink = (
     <div className="mx-auto mb-4 flex max-w-3xl items-center justify-between px-4 print:hidden">
@@ -162,6 +174,7 @@ export default async function CotizacionImprimiblePage({
               vigenciaHasta={cot.vigencia_hasta}
               fechaEmision={cot.created_at ? String(cot.created_at).slice(0, 10) : null}
               agencia={agencia}
+              logoAliado={logoAliado}
             />
           </div>
         </div>
@@ -175,6 +188,10 @@ export default async function CotizacionImprimiblePage({
   // #102: en una venta B2B asistida en NETO el documento del comprador muestra SOLO el total exigible (PVP − comisión) y los valores por ítem
   // prorrateados a NETO; nunca el PVP original ni la comisión (esos viven en la ficha interna). En PVP con comisión el documento es el de siempre.
   const netoTotalExigible = netoTotalExigibleDeDetalle(d.b2bExterno);
+  // (ronda dic-2026, 4ª vuelta): términos congelados del plan B2B (`cot.payload.b2bAsistido`, ya leído arriba
+  // para esta misma página) — para trasladar el efecto del ajuste de redondeo (#120) con la MISMA liquidación
+  // que calculó `netoTotalExigible`, nunca una razón aproximada.
+  const terminosNetoAjuste = terminosNetoAjusteDelDocumento(cot.payload);
 
   return (
     <div className="min-h-screen bg-gray-100 py-6">
@@ -194,10 +211,13 @@ export default async function CotizacionImprimiblePage({
             codigo={cot.codigo}
             vigenciaHasta={cot.vigencia_hasta}
             netoTotalExigible={netoTotalExigible}
+            terminosNetoAjuste={terminosNetoAjuste}
             agencia={agencia}
+            logoAliado={logoAliado}
             incluye={d.incluye ?? null}
             noIncluye={d.noIncluye ?? null}
             tituloPaquete={d.tituloPaquete ?? null}
+            resumenPrecios={d.resumenPrecios ?? null}
             paqueteSnapshot={snapshotDelDocumento(d, cot.payload)}
           />
         </div>

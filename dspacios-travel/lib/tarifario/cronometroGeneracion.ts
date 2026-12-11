@@ -10,13 +10,17 @@
 
 export type ResultadoGeneracion = "ok" | "pendiente" | "descartado" | "fallo_negocio" | "fallo_tecnico" | "timeout";
 
-/** SQLSTATE 57014 (query_canceled) o el texto de statement_timeout / lock_timeout. Acepta el error de PostgREST o solo su mensaje. */
+/** Condición TRANSITORIA de Postgres — nunca un fallo definitivo del intento, aunque haga que ese intento puntual se
+ *  pierda: SQLSTATE 57014 (query_canceled/statement_timeout), 55P03 (lock_not_available/lock_timeout) o 40P01
+ *  (deadlock_detected) — o el texto equivalente de cualquiera de las tres. Acepta el error de PostgREST o solo su
+ *  mensaje. #352: la misma clasificación decide si el aviso de regeneración automática fallida al INICIAR se enciende —
+ *  ninguna de estas tres debe encenderlo, solo un fallo REALMENTE definitivo del intento vigente. */
 export function esTimeoutPostgres(e: unknown): boolean {
-  if (typeof e === "string") return /statement timeout|lock timeout|57014/i.test(e);
+  if (typeof e === "string") return /statement timeout|lock timeout|deadlock detected|57014|55P03|40P01/i.test(e);
   if (typeof e === "object" && e !== null) {
     const o = e as { code?: unknown; message?: unknown };
-    if (o.code === "57014" || o.code === "55P03") return true;
-    if (typeof o.message === "string") return /statement timeout|lock timeout/i.test(o.message);
+    if (o.code === "57014" || o.code === "55P03" || o.code === "40P01") return true;
+    if (typeof o.message === "string") return /statement timeout|lock timeout|deadlock detected/i.test(o.message);
   }
   return false;
 }

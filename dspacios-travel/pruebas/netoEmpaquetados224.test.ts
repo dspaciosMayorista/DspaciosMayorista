@@ -207,6 +207,12 @@ describe("inventario de lectores de la tabla base `empaquetados` en la aplicaci�
   const LECTORES = new Map<string, { cliente: "sesion" | "servicio"; roles: string }>([
     ["app/(dashboard)/dashboard/paquetes/[id]/page.tsx", { cliente: "sesion", roles: "modulo paquetes (sin venta)" }],
     ["app/(dashboard)/dashboard/paquetes/actions.ts", { cliente: "sesion", roles: "armado interno (sin venta)" }],
+    // #82: catálogo del montaje del paquete dinámico total (ruta bajo /dashboard/paquetes: LECTURA_MODULO/proxy.ts la cierran a `venta`; la RLS de la tabla base también).
+    ["app/(dashboard)/dashboard/paquetes/total/catalogos.ts", { cliente: "sesion", roles: "modulo paquetes (sin venta)" }],
+    // #82 (276): al guardar, el servidor relee la ruta del empaquetado vinculado (nunca la del navegador); `contexto()` ya exige ROLES_PRODUCTO.
+    // #82 (277): horarios y números de vuelo del empaquetado vinculado, para mostrarlo como en el checkout normal (cliente admin; columnas operativas, SIN tarifas).
+    ["lib/paqueteDinamico/fichas.ts", { cliente: "servicio", roles: "service-role: solo aerolínea, ruta, vuelos y horarios (sin tarifa_proveedor ni fee)" }],
+    ["app/(dashboard)/dashboard/paquetes/total/actions.ts", { cliente: "sesion", roles: "ROLES_PRODUCTO (sin venta)" }],
     ["app/(dashboard)/dashboard/vuelos/page.tsx", { cliente: "sesion", roles: "modulo vuelos (sin venta)" }],
     ["app/(dashboard)/dashboard/vuelos/historico/page.tsx", { cliente: "sesion", roles: "modulo vuelos (sin venta)" }],
     ["app/(dashboard)/dashboard/vuelos/empaquetados/[id]/page.tsx", { cliente: "sesion", roles: "modulo vuelos (sin venta)" }],
@@ -219,9 +225,17 @@ describe("inventario de lectores de la tabla base `empaquetados` en la aplicaci�
     // #90 D: lee SOLO `id`/`ruta`/`moneda` del vuelo vinculado (la moneda real de la fuente); nunca columnas de costo. Lo llaman el panel y el
     // generador del armado (sin venta) y la cotización de la oferta #63 (service-role).
     ["lib/reservar/fuentesMoneda90.ts", { cliente: "sesion", roles: "armado interno (sin venta) o service-role" }],
+    // #85: vuelos del contrato en el portal B2B. Cliente de servicio que lee SOLO columnas operativas del empaquetado vinculado (record, ruta, vuelos, fechas y horas) para contratos PROPIOS ya
+    // autorizados por cargarConjuntoPortal; sin tarifas, fee, notas ni estados de pago. Protegido por pruebas/portalVuelos85.test.ts (selección explícita, sin columnas financieras, DTO sin record, participación excluida).
+    ["lib/portal/vuelosPortalServidor.ts", { cliente: "servicio", roles: "service-role: columnas operativas de vuelos, contratos propios ya autorizados (sin tarifas ni notas)" }],
     ["lib/tarifario/datos.ts", { cliente: "servicio", roles: "service-role" }],
     ["lib/tarifario/composicionIncluidos.ts", { cliente: "servicio", roles: "service-role (solo fecha_ida de empaquetados: no lee precios ni costos)" }],
     ["lib/tarifario/datosBernalo.ts", { cliente: "servicio", roles: "service-role" }],
+    // #120: hotel bajo solicitud. datosSolicitud y solicitudHotelActions leen SOLO fechas/estado/ruta del empaquetado vinculado (sin costos, a la página pública);
+    // solicitudHotelServidor lee tarifa_para_empaquetar/fee_infante con service-role SOLO para calcular el precio de la cotización (nunca viaja al navegador).
+    ["lib/tarifario/datosSolicitud.ts", { cliente: "servicio", roles: "service-role (fechas y estado; sin costos)" }],
+    ["app/tarifario/solicitudHotelActions.ts", { cliente: "servicio", roles: "service-role (fechas y estado; sin costos)" }],
+    ["lib/reservar/solicitudHotelServidor.ts", { cliente: "servicio", roles: "service-role (costo del vuelo solo para calcular el precio)" }],
     ["lib/tarifario/filtrosPostCarga.ts", { cliente: "servicio", roles: "service-role" }],
     // computo.ts ya NO está aquí: lee con la SESIÓN de quien reserva (incl. `venta`) y pasó a la vista (línea 258).
   ]);

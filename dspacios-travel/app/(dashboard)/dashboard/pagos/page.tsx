@@ -1,3 +1,5 @@
+import { identidadDe } from "@/lib/contrato/identidad";
+import { uidEmbebido } from "@/lib/contrato/uidEmbebido";
 import { createClient } from "@/lib/supabase/server";
 import { getTenant } from "@/lib/tenant.server";
 import { sumarRetencionesPorCuenta } from "@/lib/finanzas/retenciones";
@@ -31,12 +33,15 @@ export default async function PagosPage() {
   const { data: cxp } = await sb
     .from("cuentas_por_pagar")
     .select(
-      "id, numero_contrato, proveedor, tipo_proveedor, servicio, valor_total, moneda, fecha_obligacion, fecha_vencimiento, aplica_retencion, pct_retencion, clasificacion, base_gravable, iva_proveedor"
+      "id, numero_contrato, proveedor, tipo_proveedor, servicio, valor_total, moneda, fecha_obligacion, fecha_vencimiento, aplica_retencion, pct_retencion, clasificacion, base_gravable, iva_proveedor, ventas(contrato_uid)"
     )
     .eq("tenant", tenant)
     .order("fecha_vencimiento", { ascending: true, nullsFirst: false });
 
   const cxpIds = (cxp ?? []).map((c) => c.id);
+  // Equivalente en COP congelado a la TRM de costos (migración 236): consulta APARTE y tolerante — si la base aún no tiene esas columnas, la lista de pagos sigue funcionando igual (sin equivalente).
+  const { data: eqRows } = cxpIds.length ? await sb.from("cuentas_por_pagar").select("id, valor_cop_costo, trm_costo").in("id", cxpIds) : { data: [] as { id: number; valor_cop_costo: number | null; trm_costo: number | null }[] };
+  const equivalentePorCuenta = new Map((eqRows ?? []).map((e) => [e.id, e] as const));
   const [{ data: retenciones }, { data: pagosCxp }] = cxpIds.length
     ? await Promise.all([
         sb.from("retenciones_cxp").select("cuenta_por_pagar_id, valor").in("cuenta_por_pagar_id", cxpIds),
@@ -61,11 +66,15 @@ export default async function PagosPage() {
     return {
       id: c.id,
       numero_contrato: c.numero_contrato,
+      // #75: el uid sale del embed de la MISMA consulta que trajo la cuenta (cuentas_por_pagar → ventas).
+      identidad: identidadDe(c.numero_contrato, uidEmbebido((c as { ventas?: unknown }).ventas)),
       proveedor: c.proveedor,
       tipo_proveedor: c.tipo_proveedor,
       servicio: c.servicio,
       valor_total: valorTotal,
       moneda: c.moneda ?? "COP",
+      valor_cop_costo: equivalentePorCuenta.get(c.id)?.valor_cop_costo == null ? null : Number(equivalentePorCuenta.get(c.id)?.valor_cop_costo),
+      trm_costo: equivalentePorCuenta.get(c.id)?.trm_costo == null ? null : Number(equivalentePorCuenta.get(c.id)?.trm_costo),
       fecha_obligacion: c.fecha_obligacion as string | null,
       fecha_vencimiento: c.fecha_vencimiento as string | null,
       aplica_retencion: c.aplica_retencion,

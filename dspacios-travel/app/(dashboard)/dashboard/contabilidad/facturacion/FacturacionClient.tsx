@@ -6,6 +6,7 @@ import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { formatMoneda } from "@/lib/utils";
 import { liquidarFacturacion } from "@/lib/contabilidad/facturacion";
+import type { IdentidadContrato } from "@/lib/contrato/identidad";
 import { guardarFacturacion, quitarFacturacion, marcarDian, contabilizarAbonosPendientes, type RevisionFueraLibros } from "./actions";
 import { useRouter } from "next/navigation";
 import { AlertTriangle, ChevronDown, ChevronRight, Lock } from "lucide-react";
@@ -13,6 +14,8 @@ import { ResponsiveTableShell } from "@/components/ui/ResponsiveTableShell";
 
 export type FactRow = {
   numero_contrato: string;
+  /** Identidad del contrato tal como la leyó la página; se reenvía a cada acción. */
+  identidad: IdentidadContrato;
   cliente: string | null;
   destino: string | null;
   mes: string;
@@ -20,6 +23,7 @@ export type FactRow = {
   moneda: string;           // siempre "COP" para facturar
   monedaOrig: string;       // moneda original del contrato (USD/COP)
   trm: number | null;       // TRM usada si el contrato era USD
+  copProvisional?: boolean; // #126-A: USD con saldo por cobrar; el COP mezcla lo cobrado con una estimación
   estado: string;
   irtProveedores: number;
   dianEmitida: boolean;
@@ -110,8 +114,8 @@ function DianTab({ rows }: { rows: FactRow[] }) {
   const sinFacturar = rows.filter((r) => !r.dianEmitida && fil(r));
   const facturados = rows.filter((r) => r.dianEmitida && fil(r));
   // 208: el resultado se muestra (antes se ignoraba); la marca DIAN no se deshace.
-  const toggle = (nc: string, emitida: boolean) => start(async () => {
-    const r = await marcarDian(nc, emitida);
+  const toggle = (nc: string, emitida: boolean, identidad: IdentidadContrato) => start(async () => {
+    const r = await marcarDian(nc, emitida, identidad);
     setErrores((e) => {
       const resto = { ...e };
       delete resto[nc];
@@ -126,12 +130,12 @@ function DianTab({ rows }: { rows: FactRow[] }) {
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
         <Columna titulo={`Sin facturar a la DIAN (${sinFacturar.length})`} tono="#C0392B">
           {sinFacturar.length === 0 ? <ColVacia>Todo facturado.</ColVacia> : sinFacturar.map((r) => (
-            <DianFila key={r.numero_contrato} row={r} marcado={false} disabled={pending} error={errores[r.numero_contrato]} onToggle={() => toggle(r.numero_contrato, true)} />
+            <DianFila key={r.numero_contrato} row={r} marcado={false} disabled={pending} error={errores[r.numero_contrato]} onToggle={() => toggle(r.numero_contrato, true, r.identidad)} />
           ))}
         </Columna>
         <Columna titulo={`Facturados / emitidos (${facturados.length})`} tono="var(--brand-success)">
           {facturados.length === 0 ? <ColVacia>Aún no marcas ninguno.</ColVacia> : facturados.map((r) => (
-            <DianFila key={r.numero_contrato} row={r} marcado bloqueado disabled={pending} error={errores[r.numero_contrato]} onToggle={() => toggle(r.numero_contrato, false)} />
+            <DianFila key={r.numero_contrato} row={r} marcado bloqueado disabled={pending} error={errores[r.numero_contrato]} onToggle={() => toggle(r.numero_contrato, false, r.identidad)} />
           ))}
         </Columna>
       </div>
@@ -190,7 +194,7 @@ function Fila({ row, ivaPct }: { row: FactRow; ivaPct: number }) {
           </Link>
         </td>
         <td className="px-4 py-2.5 text-gray-700" data-label="Cliente">{row.cliente ?? "—"}</td>
-        <td className="px-4 py-2.5 text-right tabular-nums" data-label="PVP">{fmt(row.precio_venta)}</td>
+        <td className="px-4 py-2.5 text-right tabular-nums" data-label="PVP">{fmt(row.precio_venta)}{row.copProvisional && <span data-testid="pvp-provisional" className="block text-[10px] font-medium text-amber-700">provisional (saldo USD abierto)</span>}</td>
         <td className="px-4 py-2.5 text-right tabular-nums text-gray-500" data-label="IRT">{liq ? fmt(liq.irt) : "—"}</td>
         <td className="px-4 py-2.5 text-right tabular-nums text-gray-500" data-label="Ingreso propio">{liq ? fmt(liq.ingresoPropio) : "—"}</td>
         <td className="px-4 py-2.5 text-center" data-label="Estado">
@@ -244,7 +248,7 @@ function Editor({ row, ivaPct }: { row: FactRow; ivaPct: number }) {
         tipoExento,
         observacion: obs,
         ...(revision && revisado ? { hashRevision: revision.hash, notaRevision: nota } : {}),
-      });
+      }, row.identidad);
       if (!r.ok) {
         setError(r.error);
         if ("revision" in r && r.revision !== undefined) {
@@ -261,7 +265,7 @@ function Editor({ row, ivaPct }: { row: FactRow; ivaPct: number }) {
   function quitar() {
     setError(null); setOk(false); setAviso(null);
     start(async () => {
-      const r = await quitarFacturacion(row.numero_contrato);
+      const r = await quitarFacturacion(row.numero_contrato, row.identidad);
       if (!r.ok) { setError(r.error); return; }
       router.refresh();
     });
@@ -269,7 +273,7 @@ function Editor({ row, ivaPct }: { row: FactRow; ivaPct: number }) {
   function contabilizar() {
     setError(null); setAviso(null);
     start(async () => {
-      const r = await contabilizarAbonosPendientes(row.numero_contrato);
+      const r = await contabilizarAbonosPendientes(row.numero_contrato, row.identidad);
       if (!r.ok) { setError(r.error); return; }
       setRevision(null); setRevisado(false);
       setAviso(`${r.contabilizados} abono(s) contabilizado(s). Vuelve a guardar la factura.`);
@@ -282,7 +286,7 @@ function Editor({ row, ivaPct }: { row: FactRow; ivaPct: number }) {
       <div className="space-y-3 rounded-lg border border-gray-200 bg-white p-4">
         <p className="text-xs font-semibold uppercase tracking-wide text-gray-400">Configuración</p>
         <div className="flex items-center justify-between rounded-md bg-gray-50 px-3 py-2 text-sm">
-          <span className="text-gray-500">PVP del contrato{row.monedaOrig === "USD" && row.trm ? <span className="ml-1 text-[11px] text-gray-400">(USD → COP a TRM {formatMoneda(row.trm, "COP")})</span> : null}</span>
+          <span className="text-gray-500">PVP del contrato{row.monedaOrig === "USD" && row.trm ? <span className="ml-1 text-[11px] text-gray-400">(USD → COP a TRM {formatMoneda(row.trm, "COP")}{row.copProvisional ? ", provisional: saldo en USD por cobrar" : ""})</span> : null}</span>
           <b className="tabular-nums text-gray-800">{fmt(row.precio_venta)}</b>
         </div>
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">

@@ -97,17 +97,40 @@ test("una venta directa con descuento comercial sigue siendo PVP, nunca NETO B2B
 test("documento: un contrato que no es NETO conserva total y saldo por suma de ítems", () => {
   assert.deepEqual(
     presentacionValoresContrato({ totalItems: 2_000_000, totalPagado: 500_000, netoTotalExigible: null }),
-    { total: 2_000_000, saldo: 1_500_000, mostrarValoresItems: true },
+    { total: 2_000_000, saldo: 1_500_000, mostrarValoresItems: true, sinDetalleItems: false },
   );
   assert.deepEqual(
     presentacionValoresContrato({ totalItems: 2_000_000, totalPagado: 500_000 }),
-    { total: 2_000_000, saldo: 1_500_000, mostrarValoresItems: true },
+    { total: 2_000_000, saldo: 1_500_000, mostrarValoresItems: true, sinDetalleItems: false },
   );
+});
+
+// #53 · hallazgo reproducido con el importador de histórico de Minorista: ventas con precio y NINGÚN ítem imprimían «Total $0» y «Saldo $0».
+test("documento: sin NINGUNA línea de ítem y con precio registrado, el total es ese precio y el saldo descuenta lo pagado (se avisa; no se inventa desglose)", () => {
+  assert.deepEqual(
+    presentacionValoresContrato({ totalItems: 0, totalPagado: 1_000_000, cantidadItems: 0, precioRegistrado: 3_000_000 }),
+    { total: 3_000_000, saldo: 2_000_000, mostrarValoresItems: true, sinDetalleItems: true },
+  );
+});
+test("documento: la excepción es ESTRECHA — con ítems (aunque sumen 0), sin precio, o NETO, todo sigue como siempre", () => {
+  const conItems = presentacionValoresContrato({ totalItems: 0, totalPagado: 0, cantidadItems: 2, precioRegistrado: 3_000_000 });
+  assert.deepEqual(conItems, { total: 0, saldo: 0, mostrarValoresItems: true, sinDetalleItems: false });
+  assert.equal(presentacionValoresContrato({ totalItems: 0, totalPagado: 0, cantidadItems: 0, precioRegistrado: 0 }).sinDetalleItems, false);
+  assert.equal(presentacionValoresContrato({ totalItems: 0, totalPagado: 0, cantidadItems: 0, precioRegistrado: null }).sinDetalleItems, false);
+  const neto = presentacionValoresContrato({ totalItems: 0, totalPagado: 100, cantidadItems: 0, precioRegistrado: 3_000_000, netoTotalExigible: 1_840_000 });
+  assert.deepEqual(neto, { total: 1_840_000, saldo: 1_839_900, mostrarValoresItems: false, sinDetalleItems: false });
+});
+test("documento: el aviso de «sin detalle de ítems» está en el documento y el total sale del precio registrado", () => {
+  const src = leer("components/contrato/ContratoDocumento.tsx");
+  assert.match(src, /cantidadItems: items\.length,/);
+  assert.match(src, /precioRegistrado: Number\(\(venta as \{ precio_venta\?: number \| string \| null \}\)\.precio_venta\) \|\| null,/);
+  assert.match(src, /sinDetalleItems && \(/);
+  assert.match(src, /Este contrato no tiene detalle de ítems \(registro histórico\)/);
 });
 
 test("documento NETO: total y saldo del total exigible, valores por ítem ocultos", () => {
   const p = presentacionValoresContrato({ totalItems: PVP, totalPagado: 840_000, netoTotalExigible: 1_840_000 });
-  assert.deepEqual(p, { total: 1_840_000, saldo: 1_000_000, mostrarValoresItems: false });
+  assert.deepEqual(p, { total: 1_840_000, saldo: 1_000_000, mostrarValoresItems: false, sinDetalleItems: false });
   assert.notEqual(p.total, PVP);
   // Pagado el total exigible, el saldo es 0 (antes quedaban 160.000 "por pagar").
   assert.equal(presentacionValoresContrato({ totalItems: PVP, totalPagado: 1_840_000, netoTotalExigible: 1_840_000 }).saldo, 0);
@@ -156,9 +179,13 @@ test("modalidad del contrato: si la lectura falla, no adivina (no vuelve a impri
 
 test("documento: ContratoDocumento calcula total/saldo NETO y prorratea los importes visibles", () => {
   const src = leer("components/contrato/ContratoDocumento.tsx");
-  assert.match(src, /presentacionValoresContrato\(\{\s*totalItems: totalVisibleContratoItems\(items\),\s*totalPagado,\s*netoTotalExigible,\s*\}\)/);
+  assert.match(src, /presentacionValoresContrato\(\{\s*totalItems: totalVisibleContratoItems\(items\),\s*totalPagado,\s*netoTotalExigible,\s*cantidadItems: items\.length,[\s\S]*?\}\)/);
   assert.doesNotMatch(src, /const total = totalVisibleContratoItems\(items\);/, "volvió a sumar los ítems a PVP como total");
-  assert.match(src, /valoresNetosDocumento\(items, total\)/);
+  // (ronda dic-2026, 2ª vuelta): el reparto NETO EXCLUYE la fila de ajuste (y le resta su importe crudo al
+  // total objetivo) para que `valoresNetosDocumento` nunca reciba un peso negativo (el ajuste admite signo
+  // negativo) — `plegarAjusteRedondeoNetoValores` suma después ese mismo importe crudo al TOTAL de las
+  // habitaciones, nunca a su tarifa.
+  assert.match(src, /valoresNetosDocumento\(itemsSinAjusteParaValores, totalSinAjuste\)/);
   assert.match(src, /const mostrarDesglose = mostrarValoresItems \|\| valoresDoc !== null/);
   assert.doesNotMatch(src, /Valor total acordado para el paquete/);
 });
@@ -176,17 +203,24 @@ test("documento por enlace compartido: usa el total exigible de la fila que ya l
   assert.match(src, /netoTotalExigible=\{desgloseNetoB2B\(venta\)\?\.totalExigible \?\? null\}/);
 });
 
-test("documentos de cotización: solo reciben el total exigible NETO de una venta B2B asistida (#102), nunca el de un contrato ni la comisión", () => {
+test("documentos de cotización: solo reciben el total exigible NETO de una venta B2B asistida (#102), nunca el PVP original ni la comisión cruda — el ajuste de redondeo (#120) sí relee el plan para CALCULAR su efecto, nunca para imprimirlo", () => {
   // Antes de #102 una cotización nunca era NETO y estos documentos no recibían `netoTotalExigible`. Ahora una cotización B2B asistida en NETO
   // lo recibe, y únicamente a través del dato externo-seguro `detalle.b2bExterno` (derivado del plan congelado al cotizar).
+  // (ronda dic-2026, 4ª vuelta, instrucción del dueño): EXCEPCIÓN deliberada — el efecto NETO del ajuste de
+  // redondeo (#120) sí relee el plan congelado (`payload.b2bAsistido`) para liquidarlo con la MISMA fórmula
+  // real, pero SOLO por la función dedicada `terminosNetoAjusteDelDocumento(Publico)`
+  // (lib/cotizacion/paqueteSnapshotDocumento.ts) — el BNC/% crudos nunca se imprimen, solo alimentan un
+  // cálculo cuyo resultado (centavos en el total de una fila) ya es tan seguro de mostrar como
+  // `netoTotalExigible` mismo.
   for (const rel of ["app/cot/[token]/page.tsx", "app/cotizacion/[id]/page.tsx"]) {
     const src = leer(rel);
     assert.match(src, /netoTotalExigible=\{netoTotalExigible\}/, rel);
     assert.match(src, /const netoTotalExigible = netoTotalExigibleDeDetalle\(d\.b2bExterno\);/, rel);
-    // No usan ninguna fuente de contrato ni de comisión: el PVP original y la comisión del aliado no pueden llegar al documento.
-    assert.doesNotMatch(src, /netoTotalExigibleDeContrato|desgloseNetoB2B|esVentaNetoDescontada|comision_b2b|leerPlanB2BDePayload|b2bAsistido/, rel);
+    assert.match(src, /terminosNetoAjusteDelDocumento/, rel);
+    // Ninguna fuente de CONTRATO ni la comisión cruda: el PVP original y la comisión del aliado no llegan al documento por ningún otro camino.
+    assert.doesNotMatch(src, /netoTotalExigibleDeContrato|desgloseNetoB2B|esVentaNetoDescontada|comision_b2b/, rel);
   }
-  // El enlace público no lee `payload` (datos personales y términos internos): su consulta no cambió.
+  // El enlace público no lee `payload` en su consulta PRINCIPAL (datos personales y términos internos): el select no cambió — el ajuste lo relee aparte, por su propia función dedicada (mismo criterio que `paqueteSnapshot`).
   assert.match(leer("app/cot/[token]/page.tsx"), /\.select\("codigo, detalle, vigencia_hasta(, tenant)?(, estado, fecha_salida)?"\)/);
 });
 

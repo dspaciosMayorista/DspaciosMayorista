@@ -25,25 +25,33 @@
 // ─────────────────────────────────────────────────────────────────────────
 
 import {
-  liquidarHotelNoches, liquidarHotelNochesConTemporadas, marcar, componerTarifa, precioMenorDeDos, toTemporadaRango, minNochesAplicable,
-  factorLiquidacion, normRangos, hoyISO, type TemporadaRango,
+  marcar, componerTarifa, precioMenorDeDos, toTemporadaRango, minNochesAplicable,
+  factorLiquidacion, normRangos, hoyISO, type TemporadaRango, type NocheNinoGratis,
 } from "../calc/paquetes.ts";
+import { basesPromoDeFilas, claveFilaTarifa, clavesPrecioFinal, netosDeColumna } from "../calc/netosPorTemporada.ts";
+import { ajustarNochesNinoGratis } from "./ninoGratisPrecio.ts";
 import {
-  resolverReglaEdadEstadiaSegura, type FilaTarifaHotelEdadCruda, type ReglaEdadGeneralParcial,
+  resolverReglaEdadEstadiaSegura, REGLA_SIN_MENORES, type FilaTarifaHotelEdadCruda, type ReglaEdadGeneralParcial,
 } from "../calc/reglaEdadTarifa.ts";
-import { type AcomRoom } from "../acomodaciones.ts";
+import { PAX_TARIFA_DEFAULT, type AcomConfig, type AcomRoom } from "../acomodaciones.ts";
+import { resolverDescuentoHotel, aplicarDescuentoNeta, type ReglaDescuentoHotel, type DescuentoAplicado } from "../calc/descuentoHotel.ts";
+import { liquidarConPrecedencia, mismoDescuento, type DescuentoMostrado } from "../calc/precedenciaPromociones.ts";
+import { promocionesAplicadasDe, type PromoAplicada, type PromocionMostrada } from "../calc/promoMostrada.ts";
+import { evaluarComposicionHotel } from "./composicionHotelBusqueda.ts";
 import {
   clasificarMenoresPorEdad, verificarTarifasMenoresDisponibles, type ClasificacionMenores,
 } from "./edadesMenores.ts";
 import { distribuirPorHabitaciones, type HabitacionConsultada } from "./distribucionHabitaciones.ts";
 import { normalizarCategoriaServicio, type ServicioGrupoIncluido } from "./serviciosPaquete.ts";
-import { incluidoEnEstadia, incluidoSeOmite, type VigenciasServicio } from "../calc/servicioVigencias.ts";
+import { incluidoPorUnidades, incluidoSeOmite, netoTotalPersona, tramosDeUnidades, type VigenciasServicio } from "../calc/servicioVigencias.ts";
 import { aplicaPvpInfanteFijo } from "../paquetes/pvpInfanteFijo.ts";
 import {
   condicionHotelEstadia, barridoRestriccionEstadia, type VigenciaHotelCondicion,
 } from "../cotizacion/snapshotCondiciones.ts";
 import { condicionDeVigenciaHotel, type HotelTemporadaCatalogo } from "../cotizacion/condicionDesdeCatalogo.ts";
 import { type CondicionTipo } from "../cotizacion/condicionPago.ts";
+import { type BaseMotor } from "../cotizacion/composicionPrecio.ts";
+import { resolverCierresEstadia } from "../tarifario/cierresHotel.ts";
 
 const MS_DIA = 86_400_000;
 
@@ -58,6 +66,18 @@ const COL_NETO: Record<string, string> = {
 
 export type ComboCotizado = {
   categoria: string; regimen: string; precios: Record<string, number>; netos?: Record<string, number>;
+  // #43/#60 entrega 4 (reparto exacto): neto EXACTO de UNA habitación en la estadía (con EBB/redondeo aplicados una vez)
+  // y el descuento por habitación aplicado. Solo para acomodaciones con descuento por habitación.
+  // Entrega 5: EBB / Long Stay de las acomodaciones donde la precedencia con una promoción decidió OTRO descuento que el de
+  // la estadía (`descuentoHotel` del resultado). Ausente = todas usan el de la estadía.
+  descuentoPorAcom?: Record<string, DescuentoAplicado | null>;
+  // Lo que se MUESTRA de ese EBB / Long Stay para este combo (lo arma cotizarPorFechas; mixto si difiere por acomodación).
+  descuentoHotel?: DescuentoMostrado | null;
+  // #126-D: lo que se MUESTRA de la promoción ganadora de este combo (lo arma cotizarPorFechas desde `promosPorAcom`; sin costos). Ausente/null = ninguna.
+  promocionHotel?: PromocionMostrada | null;
+  // #126-D: promociones que REALMENTE ganaron en la estadía de cada acomodación de habitación (de la procedencia del liquidador; vacío = ninguna), con su alcance. Solo para la etiqueta.
+  promosPorAcom?: Record<string, PromoAplicada[]>;
+  netosHabitacion?: Record<string, { ocupantes: number; total: number; descuento: number }>;
   // Tarifa de infante (migración 226): precio de un MENOR DE 2 AÑOS por clase de
   // hotel (infante / nino / nino2) — parte de hotel de esa clase + servicios
   // incluidos con su precio de infante (o el de adulto si el servicio no lo
@@ -98,6 +118,9 @@ export type ComboCotizado = {
   // `temporadasTarifaPorAcom` (la regla de edad sigue exactamente igual),
   // solo amplía el conjunto que se usa para buscar condiciones de tarifa.
   temporadasCondicionPorAcom?: Record<string, string[]>;
+  // #125: noches que ganó una promoción con «un niño gratis por habitación»: neto PAGADERO (ya con la promoción de estadía repartida) y con el EBB/Long Stay + redondeo de `netos` aplicados
+  // al total de la promoción (Σ noches = lo que el niño paga de alojamiento por esa promoción). Ausente si ninguna.
+  ninoGratisNoches?: Partial<Record<"nino" | "nino2", NocheNinoGratis[]>>;
 };
 
 // ── Datos crudos, YA CONSULTADOS por el llamador (una sola vez por hotel/
@@ -119,6 +142,8 @@ export type FilaArmadoHotel = {
   hotel_moneda: string | null;
   // Adults Only: sin niños ni infantes, así que no se publica fila de infante.
   hotel_adults_only?: boolean | null;
+  // #43/#60 entrega 4: `hotel_acomodaciones.pax_tarifa` por acomodación (sin fila = PAX_TARIFA_DEFAULT, como la reserva).
+  hotel_pax_tarifa?: Partial<Record<string, number>> | null;
 } | null; // null = no hay fila armado_hoteles para este par (mismo comportamiento que antes: sin filtro, moneda COP)
 export type FilaTemporadaHotelRaw = {
   // `id`/`condicion_pago_*` = migración 164 (condiciones de pago por
@@ -134,6 +159,13 @@ export type FilaTemporadaHotelRaw = {
   condicion_pago_tipo?: string | null;
   condicion_pago_pct_inicial?: number | null;
   condicion_pago_dias_saldo?: number | null;
+  // #43/#60: grupos de días incrustados en la misma lectura (solo cuentan los activos).
+  hotel_temporada_grupos?: unknown;
+  // #43/#60 entrega 4: promociones (misma lectura, `SELECT_PROMO_VIGENCIA`).
+  promo_base_id?: number | null; promo_sigue_base?: boolean | null;
+  nino_gratis?: boolean | null; nino_gratis_edad_min?: number | null; nino_gratis_edad_max?: number | null;
+  descuento_unidad?: string | null; noche_gratis_regla?: string | null;
+  dias_promo?: unknown; hotel_promocion_reglas?: unknown;
 };
 export type FilaTarifaHotelRaw = Record<string, unknown>; // tipo_habitacion, alimentacion, temporada, neto_*
 export type FilaServicioIncluidoRaw = {
@@ -147,7 +179,7 @@ export type FilaServicioIncluidoRaw = {
   servicio_id: number; modo: string | null; nombre: string | null; categoria: string | null;
   proveedor_id: number | null;
   rangos_grupo: { pax_desde: number; pax_hasta: number; precio: number }[];
-  // Vigencias y rangos del servicio (SIN «GENERAL»): el precio horneado sale de la vigencia del día de ida.
+  // Vigencias y rangos del servicio (más la tarifa base, solo para un traslado sin vigencia): el precio horneado sale de la vigencia del día de ida.
   vigencias?: VigenciasServicio;
 };
 export type FilaBlackoutHotelRaw = { fecha_inicio: string; fecha_fin: string; total: boolean; acomodaciones: string[] | null; categorias: string[] | null };
@@ -159,10 +191,22 @@ export type DatosHotelPaquete = {
   tarifas: FilaTarifaHotelRaw[];
   serviciosIncluidos: FilaServicioIncluidoRaw[];
   blackouts: FilaBlackoutHotelRaw[];
+  // #120: aporte del vuelo del paquete (bloqueo/empaquetado) cuando se liquida un hotel a solicitud. Ausente = sin vuelo (comportamiento de siempre).
+  vuelo?: { aporte: number; feeInfante: number };
+  // #120: la neta de una solicitud se reparte entre personas y noches (decimales); se lleva a centavos para que el ruido de coma flotante no suba un millar al redondear la venta.
+  redondeoCentavos?: boolean;
+  // #90: reglas EBB / Long Stay del hotel y fecha de reserva que entrega el SERVIDOR (fechaNegocio). Sin reglas = tarifa base de siempre.
+  reglasDescuento?: ReglaDescuentoHotel[];
+  fechaReserva?: string;
 };
 
 export type ResultadoHotelFechas = {
   combos: ComboCotizado[]; destinoNombre: string | null; hotelNombre: string | null; minNoches: number; moneda: string;
+  // #90: descuento EBB/Long Stay aplicado a la neta hotelera de esta estadía (null = ninguno).
+  descuentoHotel?: DescuentoAplicado | null;
+  // Entrega 5: alguna acomodación no se vende porque una promoción coincide con EBB / Long Stay sin configuración (o con
+  // configuraciones contradictorias). Texto para quien cotiza; nunca se elige un descuento implícito.
+  precedenciaSinResolver?: string;
   // Servicios incluidos con cobro POR GRUPO: NO están dentro de `combos`
   // (su costo depende del pax, que este motor no conoce). Quien sí conoce el
   // pax les suma el cargo con `cargoGrupoIncluido`; quien no, muestra la marca
@@ -174,6 +218,9 @@ export type ResultadoHotelFechas = {
   serviciosEfectivos?: { servicioId: number; nombre: string }[];
   // Un incluido con franjas horarias o vigencias ambiguas es un error de configuración (no una omisión): mensaje legible para quien cotiza.
   errorServiciosIncluidos?: string;
+  // Insumos con los que el motor compuso los precios de esta evaluación (markup, impuesto, vuelo y neto por persona de cada servicio incluido por persona). Solo se EXPONEN
+  // —ningún importe cambia— para que la cotización conserve su composición; el neto de hotel por acomodación sale de `combos[].netos`.
+  composicionBase?: Omit<BaseMotor, "netos" | "pvps">;
 };
 
 /**
@@ -193,27 +240,21 @@ export function evaluarHotelPorFechas(
   const impuesto = Number(datos.paquete.impuesto_fijo) || 0;
   const destinoNombre = datos.paquete.destino_nombre;
 
-  const nochesStay: string[] = [];
-  { const base = new Date(`${fechaIda}T00:00:00`).getTime(); for (let n = 0; n < numNoches; n++) nochesStay.push(new Date(base + n * MS_DIA).toISOString().slice(0, 10)); }
-  const reglasCierre: { categorias: string[]; acomodaciones: string[] }[] = [];
-  let cierreTotal = false;
-  for (const b of datos.blackouts) {
-    const cubre = nochesStay.some((d) => b.fecha_inicio <= d && d <= b.fecha_fin);
-    if (!cubre) continue;
-    if (b.total) { cierreTotal = true; continue; }
-    reglasCierre.push({ categorias: b.categorias ?? [], acomodaciones: b.acomodaciones ?? [] });
-  }
-  const estaCerrada = (categoria: string, acom: string) =>
-    reglasCierre.some((r) =>
-      (r.categorias.length === 0 || r.categorias.includes(categoria)) &&
-      (r.acomodaciones.length === 0 || r.acomodaciones.includes(acom))
-    );
+  // #127: la regla de cierre general vive en UN solo módulo (lib/tarifario/cierresHotel.ts), el mismo que usan la generación, la vitrina y la venta.
+  const cierres = resolverCierresEstadia(datos.blackouts, fechaIda, numNoches);
+  const cierreTotal = cierres.totalCerrado;
+  const reglasCierre = cierres.cubren;
+  const estaCerrada = (categoria: string, acom: string) => cierres.cerrada(categoria, acom);
   const monedaHotel = (datos.armadoHotel?.hotel_moneda ?? "COP") === "USD" ? "USD" : "COP";
   if (cierreTotal) return { combos: [], destinoNombre, hotelNombre: datos.armadoHotel?.hotel_nombre ?? null, minNoches: 1, moneda: monedaHotel, serviciosGrupoIncluidos: [] };
   const filtroCat = datos.armadoHotel?.categorias ?? null;
   const filtroReg = datos.armadoHotel?.regimenes ?? null;
   const hotelNombre = datos.armadoHotel?.hotel_nombre ?? null;
   const temporadas: TemporadaRango[] = datos.temporadas.map(toTemporadaRango);
+  // #90: un solo descuento (el mayor %) sobre la neta hotelera, antes del markup. Aplica igual a adultos y menores.
+  const descuentoHotel = resolverDescuentoHotel(datos.reglasDescuento, { fechaReserva: datos.fechaReserva ?? hoyISO(), fechaIda, numNoches });
+  const ctxPrecedencia = { reglas: datos.reglasDescuento, fechaReserva: datos.fechaReserva ?? hoyISO() };
+  let precedenciaSinResolver: string | undefined;
 
   let aporteServ = 0;
   let aporteServMenor = 0; // igual que aporteServ pero con el precio de infante de cada servicio
@@ -227,11 +268,12 @@ export function evaluarHotelPorFechas(
   let errorServiciosIncluidos: string | undefined;
   const serviciosOmitidos: { servicioId: number; nombre: string; motivo: string }[] = [];
   const serviciosEfectivos: { servicioId: number; nombre: string }[] = [];
+  const composicionServicios: BaseMotor["servicios"] = [];
   for (const s of datos.serviciosIncluidos) {
     if (!s.incluido) continue;
-    // SIN «GENERAL»: la vigencia del día de ida decide el precio por persona o los rangos de grupo.
+    // La vigencia del día de ida decide el precio por persona o los rangos de grupo (un traslado sin vigencia: su tarifa base).
     const modoInc = s.modo === "grupo" ? "grupo" : "persona";
-    const inc = s.vigencias ? incluidoEnEstadia(s.vigencias, modoInc, fechaIda, fechaIda) : null;
+    const inc = s.vigencias ? incluidoPorUnidades({ ...s.vigencias, liquidacion: s.liquidacion ?? s.vigencias.liquidacion }, modoInc, fechaIda, fechaIda, numNoches) : null;
     if (!inc) { errorServiciosIncluidos ??= `No se cargaron las vigencias del servicio incluido «${s.nombre ?? s.servicio_id}».`; continue; }
     if (!inc.ok) {
       if (incluidoSeOmite(inc)) serviciosOmitidos.push({ servicioId: s.servicio_id, nombre: s.nombre ?? "Servicio", motivo: inc.error });
@@ -247,16 +289,21 @@ export function evaluarHotelPorFechas(
         liquidacion: s.liquidacion,
         proveedorId: s.proveedor_id,
         rangos: inc.rangos,
+        unidades: inc.unidades,
       });
       continue;
     }
     if (inc.netoPersona == null) continue;
     const factorServ = factorLiquidacion(s.liquidacion, numNoches);
-    aporteServ += marcar(inc.netoPersona, pctMk) * factorServ;
-    const menorServ = marcar(inc.netoInfante ?? inc.netoPersona, pctMk) * factorServ;
+    // Total por persona de la estadía: suma de sus unidades día/noche (o el neto único × factor); el markup es lineal, así que se aplica al total.
+    const netoTot = netoTotalPersona(inc, factorServ), netoTotMenor = netoTotalPersona(inc, factorServ, true);
+    const tramos = tramosDeUnidades(inc.unidades);
+    composicionServicios.push({ nombre: s.nombre ?? "Servicio", neto: netoTot, netoMenor: netoTotMenor, ...(tramos ? { tramos } : {}) });
+    aporteServ += marcar(netoTot, pctMk);
+    const menorServ = marcar(netoTotMenor, pctMk);
     aporteServMenor += menorServ;
     if (normalizarCategoriaServicio(s.categoria) !== "asistencia") {
-      aporteServSinAsis += marcar(inc.netoPersona, pctMk) * factorServ;
+      aporteServSinAsis += marcar(netoTot, pctMk);
       aporteServMenorSinAsis += menorServ;
     }
   }
@@ -264,8 +311,10 @@ export function evaluarHotelPorFechas(
   // PVP fijo del infante (sin vuelo en este cálculo): reemplaza el precio completo solo sin cargo de servicios atribuible.
   const fijoInfante = datos.paquete.pvp_infante_fijo ?? null;
   const hayGrupoIncluido = serviciosGrupoIncluidos.length > 0;
-  const fijoMayor2 = aplicaPvpInfanteFijo(fijoInfante, { vuelo: 0, servicios: aporteServSinAsis, grupoIncluido: hayGrupoIncluido, menorDeDos: false }) ? Number(fijoInfante) : null;
-  const fijoMenor2 = aplicaPvpInfanteFijo(fijoInfante, { vuelo: 0, servicios: aporteServMenorSinAsis, grupoIncluido: hayGrupoIncluido, menorDeDos: true }) ? Number(fijoInfante) : null;
+  const aporteVueloSol = Number(datos.vuelo?.aporte) || 0;
+  const feeInfanteSol = Number(datos.vuelo?.feeInfante) || 0;
+  const fijoMayor2 = aplicaPvpInfanteFijo(fijoInfante, { vuelo: aporteVueloSol, servicios: aporteServSinAsis, grupoIncluido: hayGrupoIncluido, menorDeDos: false }) ? Number(fijoInfante) : null;
+  const fijoMenor2 = aplicaPvpInfanteFijo(fijoInfante, { vuelo: feeInfanteSol, servicios: aporteServMenorSinAsis, grupoIncluido: hayGrupoIncluido, menorDeDos: true }) ? Number(fijoInfante) : null;
 
   const grupos = new Map<string, Map<string, FilaTarifaHotelRaw>>();
   for (const r of datos.tarifas) {
@@ -273,7 +322,7 @@ export function evaluarHotelPorFechas(
     const reg = (r.alimentacion as string) ?? "";
     const key = `${cat}|||${reg}`;
     if (!grupos.has(key)) grupos.set(key, new Map());
-    grupos.get(key)!.set((r.temporada as string) ?? "", r);
+    grupos.get(key)!.set(claveFilaTarifa(r), r); // #43/#60: nombre, o nombre + grupo de días
   }
 
   const combos: ComboCotizado[] = [];
@@ -294,20 +343,32 @@ export function evaluarHotelPorFechas(
     // de abajo para que nunca recalculen el descuento desde la base. Vacío en
     // filas legacy/base (comportamiento histórico sin cambios).
     const precioFinalTemporadas = new Set<string>();
-    for (const [temp, row] of tempMap) if (row.precio_final_autoritativo === true) precioFinalTemporadas.add(temp);
+    for (const k of clavesPrecioFinal(tempMap)) precioFinalTemporadas.add(k);
+    const basePromoPorClave = basesPromoDeFilas(tempMap);
+    const netosHabitacion: Record<string, { ocupantes: number; total: number; descuento: number }> = {};
+    const descuentoPorAcom: Record<string, DescuentoAplicado | null> = {};
+    const promosPorAcom: Record<string, PromoAplicada[]> = {};
+    const ninoGratisNoches: Partial<Record<"nino" | "nino2", NocheNinoGratis[]>> = {};
     for (const acom of ACOM_ALL) {
       const col = COL_NETO[acom];
-      const netoPorTemporada: Record<string, number | null> = {};
-      for (const [temp, row] of tempMap) { const v = row[col]; netoPorTemporada[temp] = v == null ? null : Number(v); }
+      const netoPorTemporada = netosDeColumna(tempMap, col);
       const esRoom = acom !== "nino" && acom !== "nino2" && acom !== "infante";
       let costoHotel: number | null;
       let temporadasAcom: string[] = [];
       let temporadasCondicionAcom: string[] = [];
+      // Entrega 5: la precedencia promoción / EBB / Long Stay decide el descuento (y si la promoción entra) por acomodación.
+      const ocupantes = esRoom ? datos.armadoHotel?.hotel_pax_tarifa?.[acom] ?? PAX_TARIFA_DEFAULT[acom as AcomRoom] : undefined;
+      const lp = liquidarConPrecedencia({ fechaIda, numNoches, temporadas, netoPorTemporada, regimen, precioFinalTemporadas, basePromoPorClave, acomodacion: acom, ocupantes }, ctxPrecedencia);
+      if (lp && !lp.ok) { precedenciaSinResolver ??= lp.detalle; continue; }
+      const descAcom = lp ? lp.descuento : descuentoHotel;
+      if (!mismoDescuento(descAcom, descuentoHotel)) descuentoPorAcom[acom] = descAcom;
       if (esRoom) {
-        const r = liquidarHotelNochesConTemporadas({ fechaIda, numNoches, temporadas, netoPorTemporada, regimen, precioFinalTemporadas });
+        const r = lp?.r ?? null;
         costoHotel = r?.total ?? null;
+        if (r?.habitacion) netosHabitacion[acom] = r.habitacion;
         if (r) {
           temporadasAcom = r.temporadasTarifa;
+          promosPorAcom[acom] = promocionesAplicadasDe(r.procedencia, temporadas, r.nochesPorGanadora);
           // Unión de la identidad de EDAD (temporadaTarifa/base) con la
           // identidad de la VIGENCIA GANADORA de cada noche (temporadaGanadora,
           // vía `procedencia`, ya deduplicada) — ver el comentario largo en
@@ -315,16 +376,33 @@ export function evaluarHotelPorFechas(
           temporadasCondicionAcom = [...new Set([...r.temporadasTarifa, ...r.procedencia.map((p) => p.temporadaGanadora)])];
         }
       } else {
-        costoHotel = liquidarHotelNoches({ fechaIda, numNoches, temporadas, netoPorTemporada, regimen, precioFinalTemporadas });
+        costoHotel = lp?.r.total ?? null;
+        if ((acom === "nino" || acom === "nino2") && lp?.r.ninoGratisNoches?.length) {
+          // F1: lo PAGADERO tras la promoción de estadía (el motor ya lo reparte entre las noches) y con EBB/Long Stay + redondeo aplicados al TOTAL de la promoción, igual que `costoHotel` de la clase.
+          ninoGratisNoches[acom] = ajustarNochesNinoGratis(lp.r.ninoGratisNoches, (suma) => {
+            const neto = aplicarDescuentoNeta(suma, descAcom, monedaHotel);
+            return datos.redondeoCentavos ? Math.round(neto * 100) / 100 : neto;
+          });
+        }
       }
       if (costoHotel == null) continue;
+      costoHotel = aplicarDescuentoNeta(costoHotel, descAcom, monedaHotel);
+      if (datos.redondeoCentavos) costoHotel = Math.round(costoHotel * 100) / 100;
       if (esRoom && costoHotel <= 0) continue;
-      const t = componerTarifa({ aporteHotel: marcar(costoHotel, pctMk), aporteServicios: aporteServ, aporteVuelo: 0, impuesto, moneda: monedaHotel });
+      // Reparto exacto (T.3): el neto de la HABITACIÓN se descuenta y redondea una sola vez sobre su total;
+      // la tarifa por persona de arriba solo alimenta el precio de venta por persona (redondeo de venta de siempre).
+      const nh = netosHabitacion[acom];
+      if (nh) {
+        let tot = aplicarDescuentoNeta(nh.total, descAcom, monedaHotel);
+        if (datos.redondeoCentavos) tot = Math.round(tot * 100) / 100;
+        netosHabitacion[acom] = { ...nh, total: tot };
+      }
+      const t = componerTarifa({ aporteHotel: marcar(costoHotel, pctMk), aporteServicios: aporteServ, aporteVuelo: aporteVueloSol, impuesto, moneda: monedaHotel });
       precios[acom] = acom === "infante" && fijoMayor2 != null ? fijoMayor2 : t.pvp;
       if (acom === "infante" && fijoMayor2 != null) preciosSinFijo.infante = t.pvp;
       netos[acom] = costoHotel;
       if (!esRoom) {
-        const normalMenor2 = precioMenorDeDos({ aporteHotel: marcar(costoHotel, pctMk), aporteServiciosMenor: aporteServMenor, feeInfante: 0, moneda: monedaHotel });
+        const normalMenor2 = precioMenorDeDos({ aporteHotel: marcar(costoHotel, pctMk), aporteServiciosMenor: aporteServMenor, feeInfante: feeInfanteSol, moneda: monedaHotel });
         preciosMenor2[acom] = acom === "infante" && fijoMenor2 != null ? fijoMenor2 : normalMenor2;
         if (acom === "infante" && fijoMenor2 != null) preciosMenor2SinFijo.infante = normalMenor2;
       }
@@ -336,25 +414,29 @@ export function evaluarHotelPorFechas(
     // vuelo, cuando lo hay) se cobren igual. Solo si el combo tiene alguna
     // habitación y el hotel acepta niños.
     if (precios.infante == null && !datos.armadoHotel?.hotel_adults_only && ACOM_ROOMS_ALL.some((a) => precios[a] != null)) {
-      const normalMayor2 = componerTarifa({ aporteHotel: 0, aporteServicios: aporteServ, aporteVuelo: 0, impuesto, moneda: monedaHotel }).pvp;
-      const normalMenor2 = precioMenorDeDos({ aporteHotel: 0, aporteServiciosMenor: aporteServMenor, feeInfante: 0, moneda: monedaHotel });
+      const normalMayor2 = componerTarifa({ aporteHotel: 0, aporteServicios: aporteServ, aporteVuelo: aporteVueloSol, impuesto, moneda: monedaHotel }).pvp;
+      const normalMenor2 = precioMenorDeDos({ aporteHotel: 0, aporteServiciosMenor: aporteServMenor, feeInfante: feeInfanteSol, moneda: monedaHotel });
       precios.infante = fijoMayor2 ?? normalMayor2;
       netos.infante = 0;
       preciosMenor2.infante = fijoMenor2 ?? normalMenor2;
       if (fijoMayor2 != null) preciosSinFijo.infante = normalMayor2;
       if (fijoMenor2 != null) preciosMenor2SinFijo.infante = normalMenor2;
     }
-    if (Object.keys(precios).length) combos.push({ categoria, regimen, precios, netos, preciosMenor2, preciosSinFijo, preciosMenor2SinFijo, temporadasTarifaPorAcom, temporadasCondicionPorAcom });
+    if (Object.keys(precios).length) combos.push({ categoria, regimen, precios, netos, preciosMenor2, preciosSinFijo, preciosMenor2SinFijo, temporadasTarifaPorAcom, temporadasCondicionPorAcom,
+      ...(Object.keys(netosHabitacion).length ? { netosHabitacion } : {}), ...(Object.keys(descuentoPorAcom).length ? { descuentoPorAcom } : {}),
+      ...(Object.keys(promosPorAcom).length ? { promosPorAcom } : {}),
+      ...(Object.keys(ninoGratisNoches).length ? { ninoGratisNoches } : {}) });
   }
   if (reglasCierre.length) {
     for (const c of combos) {
       for (const a of Object.keys(c.precios)) {
-        if (estaCerrada(c.categoria, a)) { delete c.precios[a]; delete c.netos?.[a]; delete c.preciosMenor2?.[a]; delete c.preciosSinFijo?.[a]; delete c.preciosMenor2SinFijo?.[a]; delete c.temporadasTarifaPorAcom?.[a]; delete c.temporadasCondicionPorAcom?.[a]; }
+        if (estaCerrada(c.categoria, a)) { delete c.precios[a]; delete c.netos?.[a]; delete c.preciosMenor2?.[a]; delete c.preciosSinFijo?.[a]; delete c.preciosMenor2SinFijo?.[a]; delete c.temporadasTarifaPorAcom?.[a]; delete c.temporadasCondicionPorAcom?.[a]; delete c.promosPorAcom?.[a]; if (a === "nino" || a === "nino2") delete c.ninoGratisNoches?.[a]; }
       }
     }
   }
   const combosF = combos.filter((c) => Object.keys(c.precios).some((a) => a !== "nino" && a !== "nino2" && a !== "infante"));
-  return { combos: combosF, destinoNombre, hotelNombre, minNoches: minNochesAplicable(temporadas, fechaIda), moneda: monedaHotel, serviciosGrupoIncluidos, serviciosEfectivos, ...(serviciosOmitidos.length ? { serviciosOmitidos } : {}) };
+  return { combos: combosF, destinoNombre, hotelNombre, minNoches: minNochesAplicable(temporadas, fechaIda), moneda: monedaHotel, descuentoHotel, serviciosGrupoIncluidos, serviciosEfectivos, ...(precedenciaSinResolver ? { precedenciaSinResolver } : {}), ...(serviciosOmitidos.length ? { serviciosOmitidos } : {}),
+    composicionBase: { pctMk, impuesto, vuelo: aporteVueloSol, vueloNeto: null, feeInfante: feeInfanteSol, servicios: composicionServicios, fijo: { mayor2: fijoMayor2 != null, menor2: fijoMenor2 != null } } };
 }
 
 // ── Condición de pago del hotel para un rango de fechas (badge, solo lectura) ──
@@ -455,6 +537,10 @@ export type SugerenciaFecha = { fechaIda: string; fechaRegreso: string; noches: 
 export type ComposicionSugerencia = {
   adultosDeclarados: number;
   habitacionesConsultadas: HabitacionConsultada[];
+  // #102 — búsqueda general: cuántas habitaciones; cada hotel reparte las suyas con su propia configuración
+  // (`reglasAcom`). `habitacionesConsultadas` queda vacío en ese modo.
+  numHabitaciones?: number;
+  reglasAcom?: AcomConfig[];
   edadesMenores: number[];
   // Filas CRUDAS de `tarifa_hotel` ya cargadas (`datos.tarifas`, nunca una
   // consulta nueva) + la regla general del hotel — la regla de edad efectiva
@@ -468,6 +554,14 @@ export type ComposicionSugerencia = {
 
 function compatibleConComposicion(resultado: ResultadoHotelFechas, comp: ComposicionSugerencia): boolean {
   if (comp.adultsOnly && comp.edadesMenores.length > 0) return false;
+  if (comp.numHabitaciones != null) {
+    // Solo factibilidad de la composición (sin el cargo de servicios por grupo): mismo motor que la búsqueda.
+    return evaluarComposicionHotel({
+      res: { combos: resultado.combos, serviciosGrupoIncluidos: [] }, filasTarifa: comp.filasTarifa, pctMk: 0, numNoches: 1,
+      adultos: comp.adultosDeclarados, edades: comp.edadesMenores, reglasAcom: comp.reglasAcom ?? [], generalEdad: comp.generalEdad,
+      numHabitaciones: comp.numHabitaciones, soloFactibilidad: true,
+    }).combos.length > 0;
+  }
   const porAcom = new Map<AcomRoom, number>();
   for (const h of comp.habitacionesConsultadas) porAcom.set(h.acom, (porAcom.get(h.acom) ?? 0) + 1);
 
@@ -479,10 +573,13 @@ function compatibleConComposicion(resultado: ResultadoHotelFechas, comp: Composi
     // general por accidente.
     const temporadasUsadas = new Set<string>();
     for (const acom of porAcom.keys()) for (const t of combo.temporadasTarifaPorAcom?.[acom] ?? []) temporadasUsadas.add(t);
-    const rRegla = resolverReglaEdadEstadiaSegura({
-      filas: comp.filasTarifa, categoria: combo.categoria, regimen: combo.regimen,
-      temporadasUsadas, general: comp.generalEdad,
-    });
+    // O3: sin menores la regla de edad es irrelevante; con menores y sin la configuración de edades del hotel (obligatoria) no se sugiere nada.
+    const rRegla = comp.edadesMenores.length > 0
+      ? resolverReglaEdadEstadiaSegura({
+        filas: comp.filasTarifa, categoria: combo.categoria, regimen: combo.regimen,
+        temporadasUsadas, general: comp.generalEdad,
+      })
+      : { ok: true as const, regla: REGLA_SIN_MENORES };
     if (!rRegla.ok) continue;
 
     // `distribuirPorHabitaciones` valida SIEMPRE (no solo cuando hay menores):

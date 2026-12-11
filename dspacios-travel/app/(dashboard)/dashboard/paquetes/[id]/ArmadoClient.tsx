@@ -13,6 +13,7 @@ import { estadoSeleccionTodos, mensajeLote } from "@/lib/paquetes/seleccionMasiv
 import { ColaSeleccion, bloqueoGenerar, efectivos, estadoFila, type EstadoFila } from "@/lib/paquetes/seleccionOptimista";
 import { agruparPorCategoriaVigenciaRegimen, type FilaDetalle, type GrupoTarifa } from "@/lib/paquetes/tarifarioGrupos";
 import { Input } from "@/components/ui/input";
+import { useEscapeCerrar } from "@/components/ui/useEscapeCerrar";
 import { formatMoneda } from "@/lib/utils";
 import { ejecutarReanudable } from "@/lib/tarifario/bucleReanudable";
 import { filasUnidades, resumenUnidades, ROL_NETA_BLOQUEO, ROL_REVENTA_BLOQUEO, type EntradaUnidad, type MonedaMontaje, type PublicacionMontaje } from "@/lib/paquetes/unidadesMontaje";
@@ -23,6 +24,7 @@ import {
   setVuelo, setTodosVuelos, setHotel, setTodosHoteles, setServicio, setServicios, generarTarifario, continuarPublicacionTarifario, estadoPublicacionTarifario,
   getTarifasHotel, setHotelFiltros, setHotelPrioridad, type TarifaHotelPreview, type TarifaUnidadPreview,
 } from "../actions";
+import { TEXTO_BAJO_SOLICITUD } from "@/lib/reservar/solicitudHotel";
 import { setEmpaquetado } from "../../vuelos/empaquetados-actions";
 
 /** Acciones de servidor que usan las casillas del armado. En producción son las reales; solo una prueba de navegador las sustituye (`acciones`). */
@@ -35,7 +37,7 @@ import {
   conPrioridadOptimista, sinPrioridadOptimista, reconciliarPrioridades, prioridadEfectivaDe, prioridadesOcupadasDe,
 } from "@/lib/tarifario/prioridadOptimista";
 import {
-  ETIQUETA_PESTANA, agruparPorHotel, estadoTarifarioVista, normalizarPestana, pestanasVisibles, servicioSeleccionable, tarifaBasePermanenteVendible, vigenciasVendibles,
+  ETIQUETA_PESTANA, agruparPorHotel, estadoTarifarioVista, normalizarPestana, pestanasVisibles, servicioSeleccionable, servicioSoloPorBase, tarifaBaseIncluible, tarifaBasePermanenteVendible, vigenciasVendibles,
   type ClaveEstadoTarifario, type PestanaId,
 } from "@/lib/paquetes/armadoPestanas";
 
@@ -55,7 +57,7 @@ type Empaquetado = {
   // 230: moneda de la tarifa (COP o USD); ausente = COP.
   moneda?: string | null;
 };
-type Hotel = { id: number; nombre: string; zona: string | null; destino_id: number | null; moneda?: string | null };
+type Hotel = { id: number; nombre: string; zona: string | null; destino_id: number | null; moneda?: string | null; tarifa_bajo_solicitud?: boolean | null };
 type Servicio = { id: number; nombre: string; categoria?: string | null; precio_persona: number | null; destino_id: number | null; moneda?: string | null; servicio_tarifa_pax: { pax_desde: number; temporada?: string | null }[]; servicio_temporadas?: { nombre: string; fecha_inicio: string | null; fecha_fin: string | null; precio_persona: number | null }[] };
 type SelServicio = { servicio_id: number; modo: string; incluido: boolean };
 type SelVuelo = { bloqueo_id: number; aplica_mk: boolean; ta: number };
@@ -928,6 +930,8 @@ function HotelRow({
 
   const resumen = !checked
     ? null
+    : hotel.tarifa_bajo_solicitud
+      ? TEXTO_BAJO_SOLICITUD
     : sel!.categorias?.length || sel!.regimenes?.length
       ? `${sel!.categorias?.length ?? "todas las"} categorías · ${sel!.regimenes?.length ?? "todos los"} regímenes`
       : "todas las categorías y regímenes";
@@ -1074,6 +1078,7 @@ function HotelModal({
   // intenta — el modal se queda solo con el mensaje y sin forma de guardar.
   const [loadError, setLoadError] = useState<string | null>(null);
   const [saving, start] = useTransition();
+  useEscapeCerrar(true, onClose, saving); // Escape = Cancelar; no mientras se guarda
 
   useEffect(() => {
     void (async () => {
@@ -1219,7 +1224,13 @@ function HotelModal({
             {" "}Producto → Tarifas por unidad. Publica al menos una tarifa antes de agregarlo a este paquete.
           </p>
         ) : !tarifas.length ? (
-          <p className="py-8 text-center text-sm text-gray-400">Este hotel no tiene tarifas cargadas en Producto.</p>
+          hotel.tarifa_bajo_solicitud ? (
+            <p className="py-8 text-center text-sm text-amber-800">
+              Este hotel se ofrece como «{TEXTO_BAJO_SOLICITUD}»: no necesita tarifas ni filtros de categoría o régimen. Basta con dejarlo seleccionado en el paquete.
+            </p>
+          ) : (
+            <p className="py-8 text-center text-sm text-gray-400">Este hotel no tiene tarifas cargadas en Producto.</p>
+          )
         ) : (
           <>
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
@@ -1378,10 +1389,15 @@ function ServicioRow({
   const preciosVigencia = basePermanente
     ? (s.precio_persona != null ? [Number(s.precio_persona)] : [])
     : vendibles.filter((v) => v.precio_persona != null).map((v) => Number(v.precio_persona));
-  const tienePersona = preciosVigencia.length > 0;
-  const tieneGrupo = basePermanente
-    ? (s.servicio_tarifa_pax ?? []).some((g) => (g.temporada ?? "GENERAL") === "GENERAL")
-    : vendibles.some((v) => (s.servicio_tarifa_pax ?? []).some((g) => g.temporada === v.nombre));
+  // Servicio con SOLO tarifa base válida (sin vigencia vendible): se puede agregar como INCLUIDO (la base lo respalda), nunca como opcional por esa base.
+  const soloBase = servicioSoloPorBase(s);
+  const baseInc = tarifaBaseIncluible(s);
+  const tienePersona = preciosVigencia.length > 0 || (soloBase && baseInc.persona);
+  const tieneGrupo = soloBase
+    ? baseInc.grupo
+    : basePermanente
+      ? (s.servicio_tarifa_pax ?? []).some((g) => (g.temporada ?? "GENERAL") === "GENERAL")
+      : vendibles.some((v) => (s.servicio_tarifa_pax ?? []).some((g) => g.temporada === v.nombre));
 
   function save(nextChecked: boolean, nextModo: "persona" | "grupo", nextIncluido: boolean) {
     cola.solicitar({
@@ -1393,7 +1409,7 @@ function ServicioRow({
 
   function toggle(c: boolean) {
     const def: "persona" | "grupo" = tienePersona ? "persona" : "grupo";
-    save(c, (modo as "persona" | "grupo") ?? def, incluido);
+    save(c, (modo as "persona" | "grupo") ?? def, incluido || soloBase);
   }
 
   const m: "persona" | "grupo" = (modo as "persona" | "grupo") ?? (tienePersona ? "persona" : "grupo");
@@ -1412,9 +1428,11 @@ function ServicioRow({
             {tienePersona ? <span className="ml-1 rounded bg-gray-100 px-1.5 py-0.5 text-[10px] font-semibold text-gray-600">{(s.moneda ?? "COP").toUpperCase()}</span> : null}
             {tienePersona && tieneGrupo ? " · " : ""}
             {tieneGrupo ? "Grupo: por rangos de pax" : ""}
-            {!servicioSeleccionable(s) && (
-              <span className="text-amber-700">Sin vigencia de tarifa vendible: no entra en «Seleccionar todos»</span>
-            )}
+            {soloBase
+              ? <span className="text-amber-700"> Solo tarifa base: se agrega como incluido; no se ofrece como opcional</span>
+              : !servicioSeleccionable(s) && (
+                <span className="text-amber-700">Sin vigencia de tarifa vendible: no entra en «Seleccionar todos»</span>
+              )}
           </p>
           {checked && (
             <div className="mt-2 space-y-2 rounded-lg bg-gray-50 p-2 text-xs">
@@ -1432,11 +1450,11 @@ function ServicioRow({
               <div className="flex flex-wrap items-center gap-3">
                 <span className="text-gray-500">En el paquete:</span>
                 <label className="flex items-center gap-1">
-                  <input type="radio" checked={incluido} onChange={() => save(true, m, true)} />
+                  <input type="radio" checked={incluido || soloBase} onChange={() => save(true, m, true)} />
                   Incluido (todo junto)
                 </label>
                 <label className="flex items-center gap-1">
-                  <input type="radio" checked={!incluido} onChange={() => save(true, m, false)} />
+                  <input type="radio" disabled={soloBase} checked={!incluido && !soloBase} onChange={() => save(true, m, false)} />
                   Opcional (add-on)
                 </label>
               </div>
@@ -1471,6 +1489,10 @@ function GrupoTarifaLinea({ hotel, grupo }: { hotel: string; grupo: GrupoTarifa 
         <span className="text-xs text-gray-500">
           {grupo.dobleDesde != null ? (
             <>Doble desde <b className="tabular-nums" style={{ color: "var(--brand-primary)" }}>{formatMoneda(grupo.dobleDesde, moneda)}</b></>
+          ) : grupo.soloInfante ? (
+            <span title={grupo.promoRelacionada ? `Las tarifas de adulto están en «${grupo.promoRelacionada}»` : undefined}>
+              Solo tarifa de infante{grupo.promoRelacionada ? ` · adultos en «${grupo.promoRelacionada}»` : ""}
+            </span>
           ) : "Sin tarifa doble"}
           {grupo.variaPorSalida && <span className="ml-2 rounded bg-amber-50 px-1.5 py-0.5 text-[11px] font-medium text-amber-700">Varía por salida</span>}
         </span>
@@ -1485,6 +1507,12 @@ function GrupoTarifaLinea({ hotel, grupo }: { hotel: string; grupo: GrupoTarifa 
             </DialogDescription>
           </DialogHeader>
           <div className="space-y-4">
+            {grupo.soloInfante && (
+              <p data-testid="nota-solo-infante" className="rounded-lg border border-sky-100 bg-sky-50 px-3 py-2 text-xs text-sky-800">
+                En este grupo solo queda la tarifa de infante: el infante conserva su tarifa base aunque haya promoción.
+                {grupo.promoRelacionada ? ` Las tarifas de adulto de esta categoría y régimen están en «${grupo.promoRelacionada}».` : " Las tarifas de adulto no se publican en este grupo."}
+              </p>
+            )}
             {grupo.bloques.map((bl, idx) => (
               <div key={idx} className="rounded-lg border border-gray-100">
                 {grupo.variaPorSalida && (
