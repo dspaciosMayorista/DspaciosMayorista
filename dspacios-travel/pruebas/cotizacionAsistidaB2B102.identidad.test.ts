@@ -28,21 +28,21 @@ describe("identidad fiscal del aliado y titular", () => {
     assert.deepEqual(c, {
       cliente: "Viajes Aurora", cliente_documento: "900123456-7", cliente_telefono: "604", cliente_email: "a@x.test", cliente_direccion: "Calle 10",
       cliente_tipo_documento: "NIT", titular_tipo_documento: "CE",
-      titular_nombre: "Ana Pérez", titular_documento: "123", titular_telefono: "300", titular_email: "ana@x.test",
+      titular_nombre: "ANA PÉREZ", titular_documento: "123", titular_telefono: "300", titular_email: "ana@x.test",
     });
   });
 
   test("PVP con comisión, B2C y modalidad ausente: cliente = persona, sin titular aparte", () => {
     for (const modo of ["comisionable", null, undefined] as const) {
       const c = camposClienteVenta({ modo, fiscal: ALIADO, titular: TITULAR });
-      assert.deepEqual([c.cliente, c.cliente_documento, c.cliente_telefono, c.cliente_email, c.cliente_direccion], ["Ana Pérez", "123", "300", "ana@x.test", null], String(modo));
+      assert.deepEqual([c.cliente, c.cliente_documento, c.cliente_telefono, c.cliente_email, c.cliente_direccion], ["ANA PÉREZ", "123", "300", "ana@x.test", null], String(modo));
       assert.deepEqual([c.titular_nombre, c.titular_documento, c.titular_telefono, c.titular_email], [null, null, null, null]);
       assert.deepEqual([c.cliente_tipo_documento, c.titular_tipo_documento], ["CE", null]);
     }
   });
 
   test("NETO sin identidad de aliado legible no inventa un cliente: cae a la persona", () => {
-    assert.equal(camposClienteVenta({ modo: "neta", fiscal: fiscalDeFilaAliado({ nombre: "  " }), titular: TITULAR }).cliente, "Ana Pérez");
+    assert.equal(camposClienteVenta({ modo: "neta", fiscal: fiscalDeFilaAliado({ nombre: "  " }), titular: TITULAR }).cliente, "ANA PÉREZ");
     assert.equal(camposClienteVenta({ modo: "neta", fiscal: null, titular: TITULAR }).titular_nombre, null);
   });
 

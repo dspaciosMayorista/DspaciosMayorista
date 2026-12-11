@@ -26,6 +26,7 @@ import { mensajeExcedente, type DatosExcedente } from "@/lib/finanzas/excedenteA
 import { numeroVisible } from "@/lib/tenant";
 import { esInfantePorEdad, pasajeroConsumeSilla } from "@/lib/reservar/pasajeros";
 import { payloadGuardarPasajeros } from "@/lib/reservar/pasajerosEdicion";
+import { aMayusculasNombre } from "@/lib/texto/mayusculas";
 import {
   planNetoContratoManual, comisionCoincide, esAsesorPropio, aplicarNetoContratoManual, type PlanNetoManual,
 } from "@/lib/contrato/netoManual";
@@ -631,7 +632,7 @@ async function crearContratoInterno(
     reserva_token: reservaToken,
     contrato_uid: contratoUid,
     tenant,
-    cliente: input.cliente.trim(),
+    cliente: aMayusculasNombre(input.cliente),
     destino: oNull(input.destino),
     fecha_salida: oNull(input.fechaSalida),
     fecha_regreso: oNull(input.fechaRegreso),
@@ -1220,7 +1221,7 @@ export async function actualizarVenta(
   const { error } = await sb
     .from("ventas")
     .update({
-      cliente: input.cliente.trim(),
+      cliente: aMayusculasNombre(input.cliente),
       cliente_documento: oNull(input.clienteDocumento),
       // Ausente = no se toca (un llamador viejo no borra el tipo guardado); presente pero vacío = se quita.
       ...(tipoAGuardar),

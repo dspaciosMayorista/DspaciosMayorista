@@ -6,6 +6,7 @@ import { createAdminClient } from "@/lib/supabase/admin";
 import { getTenant } from "@/lib/tenant.server";
 import { numeroConTenant } from "@/lib/tenant";
 import { parseUtilidades, parsePagos } from "@/lib/minorista/importMinorista";
+import { aMayusculasNombre } from "@/lib/texto/mayusculas";
 
 type Result =
   | { ok: true; resumen: string; notas: string[] }
@@ -91,7 +92,7 @@ export async function importarHistorico(textoRelacion: string, textoResumen: str
     return {
       numero_contrato: numeroConTenant(num, tenant),
       tenant,
-      cliente: p.cliente ?? PLACEHOLDER_CLIENTE,
+      cliente: p.cliente ? aMayusculasNombre(p.cliente) : PLACEHOLDER_CLIENTE,
       asesor: p.asesor,
       cliente_documento: p.cliente_documento,
       fecha_venta: r.fecha_venta ?? p.fecha_venta ?? undefined,
@@ -151,7 +152,7 @@ export async function importarHistorico(textoRelacion: string, textoResumen: str
     return p.abonos.map((a) => ({
       numero_contrato,
       tenant,
-      cliente: p.cliente,
+      cliente: p.cliente ? aMayusculasNombre(p.cliente) : p.cliente,
       fecha_abono: a.fecha ?? p.fecha_venta ?? undefined,
       valor_abono: a.valor,
       monto_cop: a.valor, // histórico en COP
