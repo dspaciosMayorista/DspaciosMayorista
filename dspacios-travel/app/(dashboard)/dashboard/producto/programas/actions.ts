@@ -60,6 +60,12 @@ export type CabeceraInput = {
   maxPax: number | null;
   pctMk: number;
   pctFeeTarjeta: number;
+  /**
+   * % (0-1) de la comisión que el PROVEEDOR paga a D'spacios que le corresponde
+   * al aliado B2B (migración 355). Default 50% — se muestra/edita como 0-100 en
+   * el formulario, igual criterio que `pctMk`/`pctFeeTarjeta`.
+   */
+  pctParticipacionB2b: number;
   ninoEdadMax: number | null;
   ninoValorServicios: number | null;
   edadNinoMin: number | null;
@@ -145,6 +151,7 @@ function cabeceraRow(input: CabeceraInput, condicion: CondicionPagoPersistible, 
     max_pax: input.maxPax,
     pct_mk: input.pctMk || 0,
     pct_fee_tarjeta: input.pctFeeTarjeta || 0,
+    pct_participacion_b2b: input.pctParticipacionB2b ?? 0.5,
     nino_edad_max: input.ninoEdadMax,
     nino_valor_servicios: input.ninoValorServicios,
     edad_nino_min: input.edadNinoMin ?? 2,

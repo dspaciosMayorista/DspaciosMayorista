@@ -261,7 +261,7 @@ test("si falla la verificación del rol el mensaje es genérico y el detalle va 
 
 // ── Asignación en General (cabecera del programa) ───────────────────────────
 const CAB = { nombre: "Programa X", proveedorId: null, subtitulo: "", dias: 5, noches: 4, moneda: "USD", salidas: "", vigenciaDesde: "", vigenciaHasta: "",
-  minPax: 2, maxPax: 10, pctMk: 0.2, pctFeeTarjeta: 0, ninoEdadMax: null, ninoValorServicios: null, edadNinoMin: 2, edadNinoMax: 11, edadInfanteMax: 1,
+  minPax: 2, maxPax: 10, pctMk: 0.2, pctFeeTarjeta: 0, pctParticipacionB2b: 0.5, ninoEdadMax: null, ninoValorServicios: null, edadNinoMin: 2, edadNinoMax: 11, edadInfanteMax: 1,
   textoCondiciones: "", textoCancelacion: "", textoPagos: "", notas: "", highlights: "", desdePrecio: null, tipoTransporte: "ninguno" as const, portadaUrl: "",
   asistenciaMedicaDia: 0, modoPrecio: "categoria", videoUrl: "" };
 

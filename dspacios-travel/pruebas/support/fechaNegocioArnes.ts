@@ -272,6 +272,62 @@ export function crearBD(semilla: Record<string, Fila[]> = {}, rpcs: Record<strin
     },
     // Dependencias de la comisión B2B (286 de #97): null = todas cumplidas. Una prueba que necesite simular que faltan pasa su propio manejador.
     p97_dependencias_comision_faltantes: () => null,
+    // 355 — Comisión B2B propia de Programas, TODO atómico (validar, numerar, crear
+    // la venta, registrar la comisión): compara lo confirmado contra `programas` (en
+    // memoria) y, si coincide, numera con la MISMA secuencia que `siguienteNumeroContrato`
+    // (comparten `a.seq`, así los números quedan consecutivos sea cual sea el camino que
+    // los generó), inserta la fila de `ventas` (con `p_venta` + los campos autoritativos)
+    // y la de `aliados_b2b`. El lock real de `programas` no se simula aquí (de un solo
+    // hilo, no hace falta para las pruebas de fórmula/confirmación) — el cierre de la
+    // ventana de carrera se prueba contra Postgres real (PGlite, `supabase/scripts/
+    // pglite_355_programa_comision.mjs`), no en este arnés.
+    programa_crear_venta_b2b_atomica: (args) => {
+      const prog = filas("programas").find((f) => f.id === args.p_programa_id);
+      // Sin configurar (null) ≠ 0% explícito — distinción real del dueño (0%-configurado
+      // vs. sin-configurar vs. excepción de matriz). `pctProveedorSinConfigurar` mira el
+      // valor CRUDO antes de colapsarlo a 0 con `|| 0` (eso perdería la distinción).
+      const pctProveedorSinConfigurar = prog?.regla_comisionable_pct_comision == null;
+      const pctProveedor = Number(prog?.regla_comisionable_pct_comision) || 0;
+      const pctParticipacion = prog?.pct_participacion_b2b == null ? 0.5 : Number(prog.pct_participacion_b2b) || 0;
+      const decimales = String(args.p_moneda ?? "").toUpperCase() === "USD" ? 2 : 0;
+      const factor = 10 ** decimales;
+      const importe = Math.round(Number(args.p_base ?? 0) * (pctProveedor / 100) * pctParticipacion * factor) / factor;
+      // Excepción de matriz (355, ronda 10): sin configurar en modo_precio='categoria' se
+      // deja pasar con comisión $0 de respaldo + el mismo aviso interno que bloquearía fuera
+      // de matriz — nunca se persiste como si fuera un 0% explícito.
+      const avisoInterno = pctProveedorSinConfigurar && prog?.modo_precio === "categoria" ? "Configura la comisión del proveedor para este programa." : null;
+      const confirmado = args.p_importe_confirmado == null ? null : Math.round(Number(args.p_importe_confirmado) * factor) / factor;
+      if (confirmado === null || confirmado !== importe || (prog?.moneda ?? null) !== (args.p_moneda ?? null)) {
+        return { ok: false, pct_proveedor: pctProveedor, pct_participacion: pctParticipacion, importe, moneda: prog?.moneda ?? null };
+      }
+      const a = (globalThis as unknown as { __arnesFechas: { seq?: number } }).__arnesFechas;
+      a.seq = (a.seq ?? 450) + 1;
+      const numero = "DTM-" + String(a.seq).padStart(4, "0");
+      const precioPvp = Number(args.p_precio_venta_pvp ?? 0);
+      const precioFinal = args.p_modo_compra === "neta" ? Math.max(0, Math.round((precioPvp - importe) * factor) / factor) : precioPvp;
+      const comisionEstado = args.p_modo_compra === "neta" ? "descontada" : "pendiente";
+      const pventa = (args.p_venta as Fila | undefined) ?? {};
+      const ventaId = nuevoId("ventas");
+      filas("ventas").push({
+        id: ventaId, numero_contrato: numero, reserva_token: null, tenant: args.p_tenant,
+        tipo_paquete: "programa", moneda: args.p_moneda ?? null, precio_venta: precioFinal, estado: "pendiente",
+        aliado_id: args.p_aliado_id, modo_compra: args.p_modo_compra, comision_b2b: importe, comision_estado: comisionEstado,
+        financiero_estado: "pendiente", ...pventa,
+      });
+      filas("aliados_b2b").push({
+        id: nuevoId("aliados_b2b"), numero_contrato: numero, tenant: args.p_tenant, aliado_id: args.p_aliado_id,
+        base_comision: args.p_base, base_explicita: true, pct_comision: (pctProveedor / 100) * pctParticipacion, comision_valor: importe,
+        programa_id: args.p_programa_id, programa_pct_proveedor: pctProveedor, programa_pct_participacion: pctParticipacion,
+        estado: args.p_modo_compra === "neta" ? "pagada" : "pendiente", descontada_en_precio: args.p_modo_compra === "neta",
+      });
+      // `ventas` real no tiene columna `id` (su llave es `numero_contrato`) — `ventaId`
+      // es solo bookkeeping interno de este arnés, nunca se devuelve en la respuesta.
+      return { ok: true, numero, token: null, comision_id: 701, pct_proveedor: pctProveedor, pct_participacion: pctParticipacion, importe, precio_venta: precioFinal, aviso_interno: avisoInterno };
+    },
+    // 355 — misma firma de "fixture siempre OK con un id fijo" que `registrar_comision_b2b_reserva`
+    // (declarado por cada test file que lo necesite, no comparte un default aquí a propósito);
+    // esta sí es compartida porque ningún test existente antes de la 355 la conocía.
+    registrar_comision_b2b_programa: () => 701,
     registrar_financiero_contrato: (args) => {
       const numero = String(args.p_numero_contrato);
       const v = filas("ventas").find((f) => f.numero_contrato === numero && f.tenant === args.p_tenant);

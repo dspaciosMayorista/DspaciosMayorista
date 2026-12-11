@@ -185,6 +185,7 @@ export function ProgramaEditor(props: {
     maxPax: programa.max_pax,
     pctMk: programa.pct_mk,
     pctFeeTarjeta: programa.pct_fee_tarjeta,
+    pctParticipacionB2b: programa.pct_participacion_b2b ?? 0.5,
     ninoEdadMax: programa.nino_edad_max,
     ninoValorServicios: programa.nino_valor_servicios,
     edadNinoMin: programa.edad_nino_min,

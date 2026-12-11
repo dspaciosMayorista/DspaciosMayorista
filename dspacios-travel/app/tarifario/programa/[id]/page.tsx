@@ -46,6 +46,8 @@ export default async function ProgramaVitrinaPage({ params }: { params: Promise<
   }
   const esInterno = !!rol && ["superadmin", "operaciones", "gerencia", "administracion", "venta"].includes(rol);
   const puedeReservar = !!rol && ["superadmin", "operaciones", "gerencia", "administracion", "venta", "agencia", "freelance"].includes(rol);
+  // #355 — enlace a la vista de comisión B2B (solo agencia/freelance autenticados: ver `/portal/b2b/programas/[id]`).
+  const esAliadoPrograma = rol === "agencia" || rol === "freelance";
 
   const det = await getProgramaDetalle(sb, id);
   if (!det) notFound();
@@ -163,6 +165,15 @@ export default async function ProgramaVitrinaPage({ params }: { params: Promise<
               style={{ backgroundColor: "var(--brand-primary)" }}
             >
               Reservar este programa →
+            </Link>
+          )}
+          {esAliadoPrograma && (
+            <Link
+              href={`/portal/b2b/programas/${p.id}`}
+              className="rounded-lg border px-5 py-2.5 text-sm font-semibold"
+              style={{ borderColor: "var(--brand-accent)", color: "var(--brand-accent)" }}
+            >
+              Ver tu comisión B2B
             </Link>
           )}
         </div>

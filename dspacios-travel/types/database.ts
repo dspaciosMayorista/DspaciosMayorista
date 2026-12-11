@@ -963,7 +963,7 @@ export type Database = {
         Row: {
           id: number;
           usuario_id: string;
-          tipo: "soporte_pago_nuevo" | "soporte_pago_reemplazado";
+          tipo: "soporte_pago_nuevo" | "soporte_pago_reemplazado" | "solicitud_contrato" | "programa_comision_sin_configurar";
           numero_contrato: string;
           soporte_id: number | null;
           creado_en: string;
@@ -1102,6 +1102,11 @@ export type Database = {
           created_at: string;
           tenant: string;
           aliado_id: number | null;
+          // Migración 355: comisión B2B de Programas — programa de origen y los
+          // % congelados al confirmar (auditoría, no se usan para recalcular).
+          programa_id: number | null;
+          programa_pct_proveedor: number | null;
+          programa_pct_participacion: number | null;
         };
         Insert: {
           id?: number;
@@ -1125,6 +1130,9 @@ export type Database = {
           created_at?: string;
           tenant?: string;
           aliado_id?: number | null;
+          programa_id?: number | null;
+          programa_pct_proveedor?: number | null;
+          programa_pct_participacion?: number | null;
         };
         Update: Partial<Database["public"]["Tables"]["aliados_b2b"]["Insert"]>;
         Relationships: [];
@@ -3070,6 +3078,9 @@ export type Database = {
           condicion_pago_pct_inicial: number | null;
           condicion_pago_dias_saldo: number | null;
           restriccion_comercial: string;
+          // Migración 355: % (0-1, default 0.5) de la comisión que el proveedor
+          // paga a D'spacios que le corresponde al aliado B2B.
+          pct_participacion_b2b: number;
         };
         Insert: {
           id?: number;
@@ -3121,6 +3132,7 @@ export type Database = {
           condicion_pago_pct_inicial?: number | null;
           condicion_pago_dias_saldo?: number | null;
           restriccion_comercial?: string;
+          pct_participacion_b2b?: number;
         };
         Update: Partial<Database["public"]["Tables"]["programas"]["Insert"]>;
         Relationships: [
@@ -5474,6 +5486,41 @@ export type Database = {
       // validando usuario/rol/tenant/aliado/venta en la base. Devuelve el id.
       registrar_comision_b2b_reserva: {
         Args: { p_numero: string; p_aliado_id: number };
+        Returns: number;
+      };
+      // Migración 355: valida los términos B2B de Programas contra la config
+      // VIGENTE (bloquea `programas` for update), y solo si coinciden numera +
+      // crea la venta + registra la comisión, todo en una sola transacción.
+      // service_role únicamente — ver el encabezado de la migración.
+      programa_crear_venta_b2b_atomica: {
+        Args: {
+          p_tenant: string;
+          p_actor: string;
+          p_programa_id: number;
+          p_aliado_id: number;
+          p_base: number;
+          p_moneda: string | null;
+          p_importe_confirmado: number | null;
+          p_modo_compra: string;
+          p_precio_venta_pvp: number;
+          p_venta: Record<string, unknown>;
+        };
+        Returns: Record<string, unknown>;
+      };
+      // Migración 355: inserta la fila de aliados_b2b de una reserva de
+      // Programa (separada de registrar_comision_b2b_reserva, que sigue
+      // sirviendo solo a tarifario/paquetes). service_role únicamente.
+      registrar_comision_b2b_programa: {
+        Args: {
+          p_numero: string;
+          p_actor: string;
+          p_aliado_id: number;
+          p_programa_id: number;
+          p_base: number;
+          p_pct_proveedor: number;
+          p_pct_participacion: number;
+          p_importe: number;
+        };
         Returns: number;
       };
       // #30 (migración 206): aplica NETO a un contrato manual B2B
