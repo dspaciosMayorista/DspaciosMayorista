@@ -91,6 +91,7 @@ import {
 } from "@/lib/reservar/financieroContrato";
 import { esInfantePorEdad, pasajeroConsumeSilla } from "@/lib/reservar/pasajeros";
 import { payloadGuardarPasajeros } from "@/lib/reservar/pasajerosEdicion";
+import { aMayusculasNombre } from "@/lib/texto/mayusculas";
 import { normalizarResponsablesPorGrupo } from "@/lib/reservar/pasajerosFilas";
 import { posicionesSinAsignar, posicionesUnicasDeGrupo, reindexarGrupoLocal, consolidarReservasSillasPorBloqueo, demandaSillasPorBloqueo, faltanteDeCupos, prevalidarResponsablesDeGrupo, mensajePrevalidacionGrupo, type ReservaSillasPorBloqueo } from "@/lib/reservar/carritoAsignaciones";
 import { iataDeDestino } from "@/lib/reservar/destinoIata";
@@ -568,7 +569,7 @@ async function reservarDesdeTarifarioInterno(input: ReservaInput, tenant: Tenant
     // Conserva EXACTAMENTE el tenant de la cotización de origen — ya validado
     // por el único caller (`convertirCotizacion`) antes de llegar aquí.
     tenant,
-    cliente: `${input.cliente.nombres ?? ""} ${input.cliente.apellidos ?? ""}`.trim(),
+    cliente: aMayusculasNombre(`${input.cliente.nombres ?? ""} ${input.cliente.apellidos ?? ""}`),
     cliente_documento: oNull(input.cliente.numeroDoc),
     cliente_tipo_documento: tipoDocumentoParaVenta(input.cliente.tipoDoc, input.cliente.numeroDoc),
     cliente_telefono: oNull(input.cliente.telefono),
@@ -1394,7 +1395,7 @@ async function crearCotizacionInterna(input: ReservaInput, opts?: { vigenciaHast
 
   const hoy = hoyBogota();
   const asesorNombre = input.asesorInterno;
-  const clienteNombre = `${input.cliente.nombres ?? ""} ${input.cliente.apellidos ?? ""}`.trim();
+  const clienteNombre = aMayusculasNombre(`${input.cliente.nombres ?? ""} ${input.cliente.apellidos ?? ""}`);
   const planNombre = esServicios ? null : `${input.categoria} · ${input.regimen}`;
 
   // Snapshot para el documento/PDF (objetos planos tipo contrato_*, sin proveedor).

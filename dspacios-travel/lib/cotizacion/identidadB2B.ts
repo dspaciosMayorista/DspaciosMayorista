@@ -5,6 +5,7 @@
 // en `payload.cliente`). En PVP con comisión y en B2C el cliente sigue siendo la persona, como siempre.
 import type { ModoCompra } from "@/lib/reservar/comisionReserva";
 import { tipoDocumentoParaVenta } from "../personas/tiposDocumento.ts";
+import { aMayusculasNombre } from "@/lib/texto/mayusculas";
 
 const limpio = (v: unknown): string | null => {
   if (typeof v !== "string") return null;
@@ -45,7 +46,7 @@ export type TitularReserva = { nombre: string; documento: string | null; tipoDoc
 
 export function titularDeCliente(c: ClienteCaptura | null | undefined): TitularReserva {
   return {
-    nombre: `${limpio(c?.nombres) ?? ""} ${limpio(c?.apellidos) ?? ""}`.trim(),
+    nombre: aMayusculasNombre(`${limpio(c?.nombres) ?? ""} ${limpio(c?.apellidos) ?? ""}`),
     documento: limpio(c?.numeroDoc),
     tipoDocumento: tipoDocumentoParaVenta(c?.tipoDoc, c?.numeroDoc),
     telefono: limpio(c?.telefono),

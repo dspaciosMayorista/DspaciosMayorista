@@ -12,6 +12,7 @@
 // jamás lo cargó para empezar.
 // ─────────────────────────────────────────────────────────────────────────
 import type { PasajeroEdit } from "@/app/(dashboard)/dashboard/contratos/[numero]/editar-contrato-actions";
+import { aMayusculasNombre } from "@/lib/texto/mayusculas";
 
 export type PasajeroRowConResponsable = {
   id: number;
@@ -59,7 +60,7 @@ export function payloadGuardarPasajeros(filas: PasajeroEdit[]): {
 }[] {
   return filas.map((f) => ({
     ...(f.id != null ? { id: f.id } : {}),
-    nombre: f.nombre.trim(),
+    nombre: aMayusculasNombre(f.nombre),
     tipoId: f.tipoId || "CC",
     identificacion: f.identificacion.trim(),
     fechaNacimiento: f.fechaNacimiento,

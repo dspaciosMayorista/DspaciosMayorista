@@ -39,9 +39,9 @@ describe("datosContactoTarifario", () => {
     assert.equal(f.documento, null);
     assert.equal(f.tipo_doc, null);
   });
-  test("recorte de espacios en los bordes; el nombre conserva su espaciado interior (como antes)", () => {
+  test("recorte de espacios en los bordes; el nombre conserva su espaciado interior y queda en MAYÚSCULAS (356)", () => {
     const f = datosContactoTarifario({ nombres: "  Ana ", apellidos: " Prueba  ", numeroDoc: " 123 ", email: " a@b.co ", telefono: " 300 " }, "CC")!;
-    assert.deepEqual(f, { nombre: "Ana   Prueba", tipo_doc: "CC", documento: "123", email: "a@b.co", telefono: "300" });
+    assert.deepEqual(f, { nombre: "ANA   PRUEBA", tipo_doc: "CC", documento: "123", email: "a@b.co", telefono: "300" });
   });
   test("email o teléfono vacíos: NULL", () => {
     const f = datosContactoTarifario({ ...CLIENTE, email: "  ", telefono: "" }, "CE")!;
@@ -55,7 +55,7 @@ describe("datosContactoTarifario", () => {
     const f = datosContactoTarifario({ ...CLIENTE, numeroDoc: "9*9,1)'", email: "a+b@c.co,x", nombres: "O'Brien", apellidos: "Ñandú \"X\"" }, "PAS")!;
     assert.equal(f.documento, "9*9,1)'");
     assert.equal(f.email, "a+b@c.co,x");
-    assert.equal(f.nombre, "O'Brien Ñandú \"X\"");
+    assert.equal(f.nombre, "O'BRIEN ÑANDÚ \"X\"");
   });
 });
 
@@ -198,7 +198,7 @@ describe("crearSolicitudReserva (real) — contacto CRM auxiliar", () => {
     assert.equal(insertsContacto[0].tenant, "mayorista");
     assert.equal(insertsContacto[0].categoria, "cliente_final");
     assert.equal(insertsContacto[0].origen, "Cotización tarifario (B2C)");
-    assert.equal(insertsContacto[0].nombre, "Ana Prueba");
+    assert.equal(insertsContacto[0].nombre, "ANA PRUEBA");
     assert.equal(insertsContacto[0].email, "ana@example.test");
     assert.equal(insertsContacto[0].telefono, "3000000000");
     assert.deepEqual(logs, []);

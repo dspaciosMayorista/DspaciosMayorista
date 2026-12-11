@@ -6,6 +6,7 @@ import { revalidatePath } from "next/cache";
 import type { Database } from "@/types/database";
 import { enviarEmail, type EmailConfig } from "@/lib/crm/email";
 import { renderEmailHtml } from "@/lib/crm/plantilla-email";
+import { aMayusculasNombre } from "@/lib/texto/mayusculas";
 
 type CrmInsert = Database["public"]["Tables"]["crm_contactos"]["Insert"];
 type Result = { ok: true } | { ok: false; error: string };
@@ -60,7 +61,7 @@ export async function crearContacto(input: ContactoInput): Promise<Result> {
   const { error } = await sb.from("crm_contactos").insert({
     tenant,
     categoria: normCategoria(input.categoria),
-    nombre: input.nombre.trim(),
+    nombre: aMayusculasNombre(input.nombre),
     tipo_doc: oNull(input.tipoDoc),
     documento: oNull(input.documento),
     email: oNull(input.email),
@@ -88,7 +89,7 @@ export async function actualizarContacto(id: number, input: ContactoInput): Prom
   const sb = await createClient();
   const { data, error } = await sb.from("crm_contactos").update({
     categoria: normCategoria(input.categoria),
-    nombre: input.nombre.trim(),
+    nombre: aMayusculasNombre(input.nombre),
     tipo_doc: oNull(input.tipoDoc),
     documento: oNull(input.documento),
     email: oNull(input.email),
