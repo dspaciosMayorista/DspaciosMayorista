@@ -47,6 +47,7 @@ export function CabeceraForm({
     maxPax: initial?.maxPax ?? 19,
     pctMk: initial?.pctMk ?? 0,
     pctFeeTarjeta: initial?.pctFeeTarjeta ?? 0,
+    pctParticipacionB2b: initial?.pctParticipacionB2b ?? 0.5,
     ninoEdadMax: initial?.ninoEdadMax ?? null,
     ninoValorServicios: initial?.ninoValorServicios ?? null,
     edadNinoMin: initial?.edadNinoMin ?? 2,
@@ -266,6 +267,19 @@ export function CabeceraForm({
             onChange={(e) => set("pctFeeTarjeta", e.target.value === "" ? 0 : Number(e.target.value) / 100)}
             placeholder="3"
           />
+        </div>
+        <div>
+          <label className={lbl}>Participación B2B %</label>
+          <Input
+            type="number"
+            step="1"
+            min="0"
+            max="100"
+            value={f.pctParticipacionB2b != null ? f.pctParticipacionB2b * 100 : ""}
+            onChange={(e) => set("pctParticipacionB2b", e.target.value === "" ? 0.5 : Number(e.target.value) / 100)}
+            placeholder="50"
+          />
+          <p className="mt-1 text-xs text-gray-400">% de la comisión del proveedor que le corresponde al aliado B2B (default 50%).</p>
         </div>
         <div>
           <label className={lbl}>Asistencia médica / día ({f.moneda})</label>

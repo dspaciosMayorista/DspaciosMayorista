@@ -15,6 +15,7 @@ import {
   liquidarSeleccion,
   impuestoParaVenta,
   avisoResidualBaseB2B,
+  baseComisionableProveedor,
   evaluarPrecioConfirmado,
   resolverBaseHotel,
   salidaPrecioDesdeBase,
@@ -113,7 +114,9 @@ import { componenteDePrograma } from "@/lib/cotizacion/condicionDesdeCatalogo";
 import type { ComponenteSnapshot } from "@/lib/cotizacion/snapshotCondiciones";
 import { abiertaConSalidaPasada, cotizacionVencida, hoyBogota, MENSAJE_COTIZACION_VENCIDA, MENSAJE_SALIDA_PASADA, resolverVigenciaCotizacion } from "@/lib/cotizacion/vigencia";
 import { fechaNegocio } from "@/lib/fechaNegocio";
-import { resolverAliadoReserva, planComisionReserva, registrarComisionReserva, type ModoCompra, type PlanComisionReserva } from "@/lib/reservar/comisionReserva";
+import { resolverAliadoReserva, planComisionReserva, registrarComisionReserva, redondearComisionOrdinaria, type ModoCompra, type PlanComisionReserva } from "@/lib/reservar/comisionReserva";
+import { calcularComisionProgramaVigente, evaluarComisionProgramaConfirmada, type ComisionProgramaB2B, type ComisionProgramaConfirmada, type CambioComisionPrograma } from "@/lib/programas/comisionB2BPrograma";
+import { crearVentaB2BProgramaAtomica } from "@/lib/reservar/comisionProgramaReserva";
 import { aplicaCandadoTerminosB2B, compararTerminosB2BIndividual, type TerminosB2BIndividual } from "@/lib/reservar/terminosB2BIndividual";
 import { asignarRefsPasajeros, AVISO_PERSONAS_PENDIENTES } from "@/lib/personas/cotizacion";
 import { MODO_OFERTA_63, MENSAJE_OFERTA_CAMBIO_63, huellaOferta63 } from "@/lib/reservar/ofertaDinamica63";
@@ -4019,15 +4022,25 @@ export type ReservaProgramaInput = {
    */
   aliadoId?: number | null;
   modoCompra?: ModoCompra;
+  /**
+   * Comisión B2B del PROGRAMA que el aliado vio y confirmó (ver
+   * `terminosB2BPrograma`/`comisionPrograma`, y la migración 355). El
+   * servidor la recalcula y la compara contra la configuración VIGENTE del
+   * programa, bloqueada, ANTES de numerar: si cambió, no crea nada y no
+   * consume número — devuelve `cambioComisionPrograma` con el importe nuevo.
+   * Solo aplica a ventas B2B (`tipoAsesor !== "interno"`); se ignora en B2C.
+   */
+  comisionProgramaConfirmada?: ComisionProgramaConfirmada | null;
 };
 
 /** Salida de la vista previa de términos B2B (ver `terminosB2BPrograma`): el cuerpo común se detiene ANTES de numerar. */
-type CapturaTerminosB2B = { terminos?: TerminosVisibles };
+type CapturaTerminosB2B = { terminos?: TerminosVisibles; comisionPrograma?: ComisionProgramaB2B };
 
 /** #57 — `ReservaResult` + el rechazo por cambio de precio (sin escrituras). */
 export type ReservaProgramaResultado =
   | ReservaResult
-  | { ok: false; error: string; cambioPrecio: CambioPrecioPrograma };
+  | { ok: false; error: string; cambioPrecio: CambioPrecioPrograma }
+  | { ok: false; error: string; cambioComisionPrograma: CambioComisionPrograma };
 
 function sumarDias(fecha: string, dias: number): string {
   const d = new Date(`${fecha}T00:00:00`);
@@ -4072,11 +4085,11 @@ export async function reservarPrograma(input: ReservaProgramaInput): Promise<Res
  * cuerpo de `reservarPrograma` y se detiene antes de numerar: no crea contrato, CxP, comisión ni asiento. Mismo gate de personal interno.
  */
 // identidad:n/a — solo lectura (vista previa de términos): no escribe tablas del contrato
-export async function terminosB2BPrograma(input: ReservaProgramaInput): Promise<{ ok: true; terminos: TerminosVisibles } | { ok: false; error: string }> {
+export async function terminosB2BPrograma(input: ReservaProgramaInput): Promise<{ ok: true; terminos: TerminosVisibles; comisionPrograma?: ComisionProgramaB2B } | { ok: false; error: string }> {
   const flujoId = generarFlujoId();
   const salida: CapturaTerminosB2B = {};
   const res = await reservarProgramaInterno(input, flujoId, crearMedidor("reservar_programa", flujoId), crearEstadoFlujo(), salida);
-  if (salida.terminos) return { ok: true, terminos: salida.terminos };
+  if (salida.terminos) return { ok: true, terminos: salida.terminos, comisionPrograma: salida.comisionPrograma };
   return { ok: false, error: res.ok ? "No se pudieron calcular los términos." : res.error };
 }
 
@@ -4167,7 +4180,7 @@ async function reservarProgramaInterno(
   // 1) Programa + precios (autoritativo). proveedores/neto se leen aquí.
   const { data: prog, error: progError } = await sb
     .from("programas")
-    .select("id, nombre, subtitulo, moneda, pct_mk, pct_fee_tarjeta, asistencia_medica_dia, modo_precio, dias, noches, proveedor_id, proveedor_asistencia_id, tipo_transporte, incluye_aereo, vigencia_desde, vigencia_hasta, edad_nino_min, edad_nino_max, edad_infante_max, condicion_pago_tipo, condicion_pago_pct_inicial, condicion_pago_dias_saldo, restriccion_comercial, regla_comisionable, regla_comisionable_modalidad_mk, regla_comisionable_modo, regla_comisionable_valor, regla_comisionable_pct_comision, regla_comisionable_impuesto_por_acomodacion, proveedores!programas_proveedor_id_fkey(nombre, aplica_retencion, pct_retencion)")
+    .select("id, nombre, subtitulo, moneda, pct_mk, pct_fee_tarjeta, asistencia_medica_dia, modo_precio, dias, noches, proveedor_id, proveedor_asistencia_id, tipo_transporte, incluye_aereo, vigencia_desde, vigencia_hasta, edad_nino_min, edad_nino_max, edad_infante_max, condicion_pago_tipo, condicion_pago_pct_inicial, condicion_pago_dias_saldo, restriccion_comercial, regla_comisionable, regla_comisionable_modalidad_mk, regla_comisionable_modo, regla_comisionable_valor, regla_comisionable_pct_comision, regla_comisionable_impuesto_por_acomodacion, pct_participacion_b2b, proveedores!programas_proveedor_id_fkey(nombre, aplica_retencion, pct_retencion)")
     .eq("id", input.programaId)
     .maybeSingle();
   if (progError) return _errorValidacionPrograma("error_consulta_programa", progError);
@@ -4467,6 +4480,13 @@ async function reservarProgramaInterno(
   const residualB2B = avisoResidualBaseB2B(liq, input.tipoAsesor);
   let aliadoPrograma: AliadoResuelto | null = null;
   let planB2B: PlanComisionReserva | null = null;
+  // Comisión B2B propia de PROGRAMAS (#57 de este lote, migración 355) — NO la
+  // comisión general del aliado (`al.aliado.pct`, de tarifario/paquetes): base
+  // comisionable × (% del proveedor / 100) × % de participación del programa.
+  // `al.aliado` sigue resolviéndose (existencia/tipo/identidad fiscal), pero su
+  // `.pct` NO alimenta `planComisionReserva` aquí — se reemplaza por el % combinado
+  // de esta fórmula, así PVP/NETO nunca divergen de lo que se registra en `aliados_b2b`.
+  let comisionPrograma: (ComisionProgramaB2B & { bloqueado: boolean }) | null = null;
   if (input.tipoAsesor !== "interno") {
     if (input.modoCompra !== "comisionable" && input.modoCompra !== "neta") {
       return _rechazarValidacionPrograma({ ok: false, error: "Elige si el contrato se genera a PVP (se cobra el total y la comisión se liquida aparte) o a NETO (se cobra el PVP menos la comisión) antes de generarlo." });
@@ -4479,10 +4499,54 @@ async function reservarProgramaInterno(
     if (al.aliado.tipo !== input.tipoAsesor) {
       return _rechazarValidacionPrograma({ ok: false, error: `El aliado elegido es de tipo "${al.aliado.tipo}", no "${input.tipoAsesor}".` });
     }
-    const plan = planComisionReserva({ modoCompra: input.modoCompra, precioVenta, impuesto: impuestoVenta ?? 0, pct: al.aliado.pct, moneda: prog.moneda });
-    if (!plan.ok) return _rechazarValidacionPrograma({ ok: false, error: plan.error });
+    // #57-programas-b2b-355 (corrección): la base comisionable B2B es la del
+    // PROVEEDOR para la salida/acomodación/ocupación elegidas (`liq.lineas`,
+    // vía la MISMA `precioUnitarioSalida` que ya decidió el PVP arriba) — NUNCA
+    // `baseComisionableB2B(pvp, impuesto)` (fórmula de paquetes/tarifario, otra
+    // pata del negocio: con PVP ≠ base del proveedor — p. ej. PVP $1.200 por el
+    // markup del programa sobre una base de $1.000 — esa fórmula habría cobrado
+    // la comisión sobre el PVP marcado, no sobre lo que de verdad paga el
+    // proveedor). `null` (regla inactiva, o alguna habitación sin tarifa de
+    // proveedor cargada) cae en el mismo caso ya reconocido como pendiente de
+    // decisión del dueño: "programa sin % de proveedor configurado" → $0.
+    const baseComisionPrograma = baseComisionableProveedor(liq);
+    comisionPrograma = calcularComisionProgramaVigente({
+      base: baseComisionPrograma ?? 0,
+      pctProveedorPrograma: prog.regla_comisionable_pct_comision,
+      pctParticipacionPrograma: prog.pct_participacion_b2b,
+      moneda: prog.moneda,
+      modoPrecio: prog.modo_precio,
+    });
+    // Sin configurar y NO es de matriz (la única excepción — 151 no le aplica a
+    // modo_precio='categoria'): exige configurar antes de generar la reserva B2B,
+    // nunca cae en silencio a $0. La RPC atómica (355) repite este mismo candado
+    // del lado del servidor; esto solo evita la llamada cuando ya se sabe que
+    // va a fallar.
+    if (comisionPrograma.bloqueado) {
+      return _rechazarValidacionPrograma({ ok: false, error: comisionPrograma.avisoInterno ?? "Configura la comisión del proveedor para este programa." });
+    }
+    // `planComisionReserva` NO se usa aquí: su `base` interna es
+    // `baseComisionableB2B(precioVenta, impuesto)` — la misma fórmula de
+    // paquetes que se acaba de descartar arriba. Para Programas se construye
+    // el plan directo con los números YA correctos de `comisionPrograma`, sin
+    // pasar por una segunda base que podría divergir de la primera. El PVP/NETO
+    // (`precioFinal`) usa el MISMO criterio que `planComisionReserva` siempre
+    // aplicó: comisionable → se cobra el PVP completo; neta → PVP − comisión,
+    // una sola vez, redondeado con el mismo criterio de siempre (USD al
+    // centavo, el resto al peso/unidad entera).
     aliadoPrograma = al.aliado;
-    planB2B = plan.plan;
+    const comisionEstadoPrograma = input.modoCompra === "neta" ? "descontada" : "pendiente";
+    const precioFinalPrograma = input.modoCompra === "neta"
+      ? Math.max(0, redondearComisionOrdinaria(precioVenta - comisionPrograma.importe, prog.moneda))
+      : precioVenta;
+    planB2B = {
+      pct: (comisionPrograma.pctProveedor / 100) * comisionPrograma.pctParticipacion,
+      base: baseComisionPrograma ?? 0,
+      comision: comisionPrograma.importe,
+      modoCompra: input.modoCompra as ModoCompra,
+      comisionEstado: comisionEstadoPrograma,
+      precioFinal: precioFinalPrograma,
+    };
   }
   if (vistaPrevia) {
     if (!aliadoPrograma || !planB2B) return _rechazarValidacionPrograma({ ok: false, error: "Los términos B2B solo aplican a ventas de agencia o freelance." });
@@ -4499,23 +4563,16 @@ async function reservarProgramaInterno(
       comision: planB2B.comision ?? 0,
       total_exigible: planB2B.precioFinal,
     };
+    if (comisionPrograma) vistaPrevia.comisionPrograma = comisionPrograma;
     return _rechazarValidacionPrograma({ ok: false, error: "Vista previa de términos B2B (no se generó ningún contrato)." });
   }
   // Lo que se le cobra al comprador: PVP en comisionable (y en B2C), PVP − comisión en NETO.
-  const precioExigible = planB2B ? planB2B.precioFinal : precioVenta;
+  // B2B de Programa: se recalcula DENTRO de la transacción atómica de abajo con los
+  // % AUTORITATIVOS (bloqueados) — este valor es solo el de la vista previa / arranque,
+  // nunca el que se escribe en `ventas`.
+  let precioExigible = planB2B ? planB2B.precioFinal : precioVenta;
 
   registrarEtapa("reservar_programa", flujoId, "validacion_programa", Math.round(performance.now() - _tValidacionProg0), "ok");
-
-  // 4) Número de contrato — ya completo, tenant resuelto arriba (nunca del navegador)
-  const numRes = await medir("numero_contrato", () => siguienteNumeroContrato(tenant), (r) => (r.ok ? "ok" : "error"));
-  if (!numRes.ok) {
-    // Fallo TÉCNICO bloqueante (RPC de numeración) — nunca "rechazado".
-    // `numRes.error` ya es un mensaje saneado por el propio RPC.
-    elevarEstadoFlujo(estado, "error");
-    return { ok: false, error: numRes.error };
-  }
-  const numero = numRes.numero;
-  const reservaToken = numRes.reservaToken ?? null; // 287
 
   const canal = input.tipoAsesor === "interno" ? "B2C" : "B2B";
   // Todo contrato lleva ASESOR INTERNO (quien firma/vende internamente y a quien
@@ -4526,78 +4583,165 @@ async function reservarProgramaInterno(
   // #57 — impuesto fiscal verificable (solo B2B) y residual de la base comisionable (calculados arriba, antes de numerar).
   if (residualB2B) advertencias.push(residualB2B);
 
-  // 5) Venta (cabecera) — nace PENDIENTE, en la moneda del programa
-  const _tVenta0 = performance.now();
-  // #75: la identidad nace en el propio INSERT (uid fijado aquí; un RETURNING fallaría por RLS para el rol `venta`).
+  // #75: la identidad nace en el propio INSERT (uid fijado aquí; un RETURNING fallaría por RLS para el rol `venta`). No depende del número.
   const contratoUid = randomUUID();
-  const idc = identidadDe(numero, contratoUid);
-  const { error: ve } = await sb.from("ventas").insert({
-    numero_contrato: numero,
-    reserva_token: reservaToken,
-    contrato_uid: contratoUid,
-    tenant,
-    // PR #409: NETO ⇒ cliente = aliado (identidad del catálogo) y la persona queda como titular; PVP con comisión y B2C ⇒ cliente = la persona.
-    ...camposClienteVenta({ modo: planB2B?.modoCompra ?? null, fiscal: aliadoPrograma?.fiscal ?? null, titular: titularDeCliente(input.cliente) }),
-    destino: prog.subtitulo ?? prog.nombre,
-    tipo_paquete: "programa",
-    moneda: prog.moneda,
-    fecha_salida: rangoDelViaje.desde,
-    fecha_regreso: fechaRegreso,
-    pax: totalPax,
-    hotel: prog.nombre,
-    precio_venta: precioExigible,
-    estado: "pendiente",
-    canal,
-    tipo_asesor: input.tipoAsesor,
-    // B2B: el nombre sale del CATÁLOGO (no del navegador) y el aliado queda enlazado por id (migración 143); la modalidad se congela en la venta.
-    ...(aliadoPrograma && planB2B
-      ? {
-          ...camposVendedorAliado({ nombre: aliadoPrograma.nombre, tipo: aliadoPrograma.tipo }),
-          agencia_asesor: aliadoPrograma.tipo === "agencia" ? oNull(input.agenciaAsesor) : null,
-          aliado_id: aliadoPrograma.id,
-          modo_compra: planB2B.modoCompra,
-          comision_b2b: planB2B.comision,
-          comision_estado: planB2B.comisionEstado,
-        }
-      : {
-          agencia_nombre: oNull(input.agenciaNombre),
-          agencia_asesor: oNull(input.agenciaAsesor),
-          freelance_nombre: oNull(input.freelanceNombre),
-        }),
-    plazo: oNull(input.plazo),
-    asesor_firma_nombre: oNull(asesorNombre),
-    plan_nombre: catNombre ?? prog.nombre,
-    // #88: nace con la escritura financiera EN CURSO; solo pasa a 'completo' dentro de registrar_financiero_contrato (atómico con sus costos y CxP).
-    // Un contrato a medias queda 'pendiente': no se puede confirmar y la reconciliación lo completa o lo revierte.
-    // B2B (PR #409): la RPC de comisión solo acepta una reserva EN CURSO, así que también nace 'pendiente' (y se completa justo después de registrar la comisión).
-    ...(estanciaEntrada || aliadoPrograma ? { financiero_estado: "pendiente" } : {}),
-    // #57 — base comisionable B2B: SOLO un impuesto del proveedor verificable
-    // (regla en modo `impuesto` con tarifa de proveedor cargada). Nunca se
-    // infiere de `montoNoComisionable` ni de la reducción por % de la regla.
-    ...(impuestoVenta != null ? { impuesto: impuestoVenta } : {}),
-  });
-  registrarEtapa("reservar_programa", flujoId, "insert_venta", Math.round(performance.now() - _tVenta0), ve ? "error" : "ok");
-  if (ve) {
-    elevarEstadoFlujo(estado, "error");
-    registrarErrorTecnico("reservar_programa", flujoId, "insert_venta", "error_insert_venta", ve);
-    return { ok: false, error: MSG_ERROR_GUARDAR_RESERVA };
-  }
-  sb = await createClient(idc); // todo lo que sigue al INSERT declara la identidad del contrato recién creado
 
-  // 5.b) PR #409 — comisión B2B: la crea la base (`registrar_comision_b2b_reserva`, valida usuario, rol, tenant, aliado y venta, y recalcula con la
-  // misma regla del plan). Si falla, el contrato se revierte completo: nunca queda un contrato B2B sin su comisión.
-  if (aliadoPrograma) {
-    const com = await registrarComisionReserva(sb, numero, aliadoPrograma.id);
-    if (!com.ok) {
+  let numero: string;
+  let reservaToken: string | null;
+
+  if (aliadoPrograma && planB2B && comisionPrograma) {
+    // 4+5+5.b) B2B de Programa: validar términos vigentes + numerar + crear la
+    // venta + registrar su comisión, TODO en una sola transacción atómica
+    // (`programa_crear_venta_b2b_atomica`, migración 355). Antes esto eran 3
+    // llamadas separadas desde TypeScript (numerar, `insert ventas`, registrar
+    // comisión) — 3 transacciones, con la ventana de carrera que señaló el
+    // dueño (un cambio de `pct_participacion_b2b` entre la primera y la
+    // segunda podía numerar con términos obsoletos) y el riesgo de dejar una
+    // venta numerada sin su comisión si la tercera fallaba. Ahora, si
+    // `pct_participacion_b2b`/el % del proveedor cambiaron desde la vista
+    // previa, la función NO numera, NO crea la venta y NO registra comisión —
+    // nada queda a medias, y el cliente recibe el importe nuevo para
+    // reconfirmar.
+    const ventaPayload = {
+      contrato_uid: contratoUid,
+      // PR #409: NETO ⇒ cliente = aliado (identidad del catálogo) y la persona queda como titular; PVP con comisión y B2C ⇒ cliente = la persona.
+      ...camposClienteVenta({ modo: planB2B.modoCompra, fiscal: aliadoPrograma.fiscal ?? null, titular: titularDeCliente(input.cliente) }),
+      destino: prog.subtitulo ?? prog.nombre,
+      fecha_salida: rangoDelViaje.desde,
+      fecha_regreso: fechaRegreso,
+      pax: totalPax,
+      hotel: prog.nombre,
+      canal,
+      tipo_asesor: input.tipoAsesor,
+      // B2B: el nombre sale del CATÁLOGO (no del navegador) y el aliado queda enlazado por id (migración 143) — el id mismo lo fija la función (p_aliado_id).
+      ...camposVendedorAliado({ nombre: aliadoPrograma.nombre, tipo: aliadoPrograma.tipo }),
+      agencia_asesor: aliadoPrograma.tipo === "agencia" ? oNull(input.agenciaAsesor) : null,
+      plazo: oNull(input.plazo),
+      asesor_firma_nombre: oNull(asesorNombre),
+      plan_nombre: catNombre ?? prog.nombre,
+      // #57 — base comisionable B2B: SOLO un impuesto del proveedor verificable
+      // (regla en modo `impuesto` con tarifa de proveedor cargada). Nunca se
+      // infiere de `montoNoComisionable` ni de la reducción por % de la regla.
+      ...(impuestoVenta != null ? { impuesto: impuestoVenta } : {}),
+    };
+    // Seguridad (3ª ronda): `programa_crear_venta_b2b_atomica`/`registrar_
+    // comision_b2b_programa` quedaron bloqueadas a `service_role` — ya no se
+    // llaman con `sb` (cliente de sesión, alcanzable igual por cualquier JWT
+    // autenticado contra PostgREST). El actor se resuelve AQUÍ, con el
+    // cliente de sesión todavía activo, y se pasa explícito a la RPC (que no
+    // tiene JWT del que leer `auth.uid()` una vez se llama vía admin).
+    const { data: { user: actorPrograma } } = await sb.auth.getUser();
+    if (!actorPrograma) {
       elevarEstadoFlujo(estado, "error");
-      registrarErrorTecnico("reservar_programa", flujoId, "comision_b2b", "error_comision_b2b", com.error);
-      const rev = await revertirContratoIncompleto({ rpc: (fn, a) => rpcFinanciero(idc, fn, a) }, numero, tenant);
-      return {
-        ok: false,
-        error: rev.ok ? com.error : `${com.error} · Además, el contrato ${numero} quedó creado a medias y no se pudo deshacer automáticamente (${rev.error ?? "motivo desconocido"}): revísalo antes de volver a reservar.`,
-      };
+      return _rechazarValidacionPrograma({ ok: false, error: "No se pudo identificar al usuario para registrar la reserva B2B del programa." });
+    }
+    const _tVenta0 = performance.now();
+    const creado = await medir(
+      "numero_contrato",
+      () => crearVentaB2BProgramaAtomica(createAdminClient(), {
+        tenant,
+        actorId: actorPrograma.id,
+        programaId: input.programaId,
+        aliadoId: aliadoPrograma!.id,
+        base: planB2B!.base,
+        moneda: prog.moneda,
+        // La moneda que el aliado confirmó haber visto en la vista previa —
+        // ver el comentario en `crearVentaB2BProgramaAtomica`: comparar esto
+        // (no `prog.moneda`, leído fresco en esta misma llamada) contra la
+        // moneda vigente bajo el `lock` es lo que detecta un cambio de
+        // moneda del programa ocurrido ANTES de esta petición.
+        monedaConfirmada: input.comisionProgramaConfirmada?.moneda ?? null,
+        importeConfirmado: input.comisionProgramaConfirmada?.importe ?? null,
+        modoCompra: planB2B!.modoCompra as "comisionable" | "neta",
+        precioVentaPvp: precioVenta,
+        venta: ventaPayload,
+      }),
+      (r) => (r.ok ? "ok" : r.mismatch ? "rechazado" : "error"),
+    );
+    if (!creado.ok) {
+      registrarEtapa("reservar_programa", flujoId, "insert_venta", Math.round(performance.now() - _tVenta0), creado.mismatch ? "rechazado" : "error");
+      if (creado.mismatch) {
+        return _rechazarValidacionPrograma({
+          ok: false,
+          error: creado.error,
+          cambioComisionPrograma: {
+            anterior: input.comisionProgramaConfirmada?.importe ?? null,
+            monedaAnterior: input.comisionProgramaConfirmada?.moneda ?? null,
+            nuevo: creado.mismatch.importe,
+            moneda: prog.moneda,
+          },
+        });
+      }
+      elevarEstadoFlujo(estado, "error");
+      registrarErrorTecnico("reservar_programa", flujoId, "insert_venta", "error_crear_venta_b2b_programa", creado.error);
+      // El error de la RPC (validación de rol/aliado/comisión dentro de la transacción
+      // atómica) es un mensaje de negocio, no una falla técnica genérica — se propaga
+      // igual que antes hacía `registrarComisionProgramaReserva` (nunca se descarta).
+      return { ok: false, error: creado.error };
+    }
+    registrarEtapa("reservar_programa", flujoId, "insert_venta", Math.round(performance.now() - _tVenta0), "ok");
+    numero = creado.numero;
+    reservaToken = creado.token;
+    precioExigible = creado.precioVenta;
+    comisionPrograma = { pctProveedor: creado.pctProveedor, pctParticipacion: creado.pctParticipacion, importe: creado.importe, avisoInterno: creado.avisoInterno, bloqueado: false };
+    // Excepción de matriz (355): la reserva SÍ se creó (comisión $0 de respaldo), pero el
+    // proveedor sigue sin su % configurado — se avisa al personal por el mismo canal de
+    // `advertencias` que ya usa el formulario interno (ver `window.alert` en
+    // ProgramaReservaForm.tsx), nunca al aliado. Un 0% EXPLÍCITO nunca llega aquí con
+    // `avisoInterno` puesto (`calcularComisionProgramaVigente` solo lo pone en el caso
+    // sin configurar), así que no genera aviso — es el comportamiento esperado.
+    if (comisionPrograma.avisoInterno) advertencias.push(comisionPrograma.avisoInterno);
+  } else {
+    const numRes = await medir("numero_contrato", () => siguienteNumeroContrato(tenant), (r) => (r.ok ? "ok" : "error"));
+    if (!numRes.ok) {
+      // Fallo TÉCNICO bloqueante (RPC de numeración) — nunca "rechazado".
+      // `numRes.error` ya es un mensaje saneado por el propio RPC.
+      elevarEstadoFlujo(estado, "error");
+      return { ok: false, error: numRes.error };
+    }
+    numero = numRes.numero;
+    reservaToken = numRes.reservaToken ?? null; // 287
+
+    // 5) Venta (cabecera) — B2C/interno: sin comisión B2B de Programa, sigue
+    // como un `insert` aparte (sin la ventana de carrera de la 355, que solo
+    // aplica a agencia/freelance).
+    const _tVenta0 = performance.now();
+    const { error: ve } = await sb.from("ventas").insert({
+      numero_contrato: numero,
+      reserva_token: reservaToken,
+      contrato_uid: contratoUid,
+      tenant,
+      ...camposClienteVenta({ modo: null, fiscal: null, titular: titularDeCliente(input.cliente) }),
+      destino: prog.subtitulo ?? prog.nombre,
+      tipo_paquete: "programa",
+      moneda: prog.moneda,
+      fecha_salida: rangoDelViaje.desde,
+      fecha_regreso: fechaRegreso,
+      pax: totalPax,
+      hotel: prog.nombre,
+      precio_venta: precioExigible,
+      estado: "pendiente",
+      canal,
+      tipo_asesor: input.tipoAsesor,
+      agencia_nombre: oNull(input.agenciaNombre),
+      agencia_asesor: oNull(input.agenciaAsesor),
+      freelance_nombre: oNull(input.freelanceNombre),
+      plazo: oNull(input.plazo),
+      asesor_firma_nombre: oNull(asesorNombre),
+      plan_nombre: catNombre ?? prog.nombre,
+      ...(estanciaEntrada ? { financiero_estado: "pendiente" } : {}),
+      ...(impuestoVenta != null ? { impuesto: impuestoVenta } : {}),
+    });
+    registrarEtapa("reservar_programa", flujoId, "insert_venta", Math.round(performance.now() - _tVenta0), ve ? "error" : "ok");
+    if (ve) {
+      elevarEstadoFlujo(estado, "error");
+      registrarErrorTecnico("reservar_programa", flujoId, "insert_venta", "error_insert_venta", ve);
+      return { ok: false, error: MSG_ERROR_GUARDAR_RESERVA };
     }
   }
+
+  const idc = identidadDe(numero, contratoUid);
+  sb = await createClient(idc); // todo lo que sigue al INSERT declara la identidad del contrato recién creado
 
   // 5bis) Congelar condiciones de pago (Rama B, migración 165) — best-effort,
   // nunca bloquea la reserva. Un programa es UN SOLO componente ("programa")

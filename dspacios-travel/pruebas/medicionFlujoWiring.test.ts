@@ -390,10 +390,21 @@ describe("validacion_negocio/validacion_programa registran 'rechazado' en CADA r
   // PR #409 agrega 7 rechazos de la venta B2B de Programas (modalidad PVP/NETO sin elegir, aliado ausente, aliado no resoluble, tipo de aliado distinto,
   // plan de comisión inválido, y los dos de la vista previa de términos), todos ANTES de numerar y envueltos igual: 27 → 34.
   // PR #409 (blackouts con alcance e itinerario completo) agrega 2 más: itinerario incompleto fuera del modo hotel y blackout de alcance «viaje»: 34 → 36.
-  test("reservarProgramaInterno: 36 puntos de rechazo pasan por _rechazarValidacionPrograma(); el log de éxito ('ok') aparece UNA sola vez", () => {
+  // #57 agrega 2 más (precio distinto al confirmado — `confirmacion.error`/`cambioPrecio` — y "errorFechas" del neto vigente, ambos ANTES de numerar):
+  // 36 → 38. 355 (comisión B2B propia de Programas, ronda de atomicidad) agrega 1 más — el importe de la comisión cambió contra lo confirmado por el
+  // aliado, devuelto por la transacción atómica `programa_crear_venta_b2b_atomica` antes de numerar/crear nada: 38 → 39.
+  // 355 (ronda de seguridad — las dos RPC quedaron bloqueadas a `service_role`, así que ya no hay `mi_rol()`/JWT del que leer el actor; se resuelve
+  // `sb.auth.getUser()` ANTES de llamar vía admin-client) agrega 1 más: si no se puede identificar al usuario, se rechaza antes de numerar: 39 → 40.
+  // 355 (corrección de la base comisionable — ya no se llama a `planComisionReserva`, que es la fórmula de paquetes/tarifario; `planB2B` se construye
+  // directo con la base DEL PROVEEDOR) quita 1: ese `if (!plan.ok) return _rechazarValidacionPrograma(...)` nunca era alcanzable (el modo de compra ya
+  // se validó antes), así que desaparece junto con la llamada que lo producía: 40 → 39.
+  // 355 (0% configurado vs. sin configurar — distinción pedida por el dueño) agrega 1: un programa `modo_precio` distinto de "categoria" (no es de
+  // matriz) con `regla_comisionable_pct_comision is null` exige configurarlo antes de generar la reserva ("Configura la comisión del proveedor para
+  // este programa.") — nuevo punto de rechazo, `comisionPrograma.bloqueado`, ANTES de numerar: 39 → 40.
+  test("reservarProgramaInterno: 40 puntos de rechazo pasan por _rechazarValidacionPrograma(); el log de éxito ('ok') aparece UNA sola vez", () => {
     const cuerpo = cuerpoDeFuncion(leer(RESERVAR_ARCHIVO), "reservarProgramaInterno");
     const usos = [...cuerpo.matchAll(/return _rechazarValidacionPrograma\(/g)];
-    assert.equal(usos.length, 36, `se esperaban 36 puntos de rechazo envueltos, hubo ${usos.length}`);
+    assert.equal(usos.length, 40, `se esperaban 40 puntos de rechazo envueltos, hubo ${usos.length}`);
     const logsOk = [...cuerpo.matchAll(/registrarEtapa\("reservar_programa", flujoId, "validacion_programa", Math\.round\(performance\.now\(\) - _tValidacionProg0\), "ok"\)/g)];
     assert.equal(logsOk.length, 1, "el log de éxito de validacion_programa debe aparecer exactamente una vez (al final de la sección)");
     const logsRechazado = [...cuerpo.matchAll(/registrarEtapa\("reservar_programa", flujoId, "validacion_programa", Math\.round\(performance\.now\(\) - _tValidacionProg0\), "rechazado"\)/g)];

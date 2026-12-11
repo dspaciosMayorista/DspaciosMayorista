@@ -34,6 +34,7 @@
 //     impuesto. `montoNoComisionable` NO se usa en ningún modo.
 // ─────────────────────────────────────────────────────────────────────────
 import {
+  calcularNetoPrograma,
   calcularNetoProgramaConModalidad,
   calcularPvpAcomodacionSalida,
   pvpPrograma,
@@ -148,6 +149,17 @@ export type UnidadPrecio = {
    * (modo `pct`, `ninguno`, sin tarifa, categoría, niño).
    */
   impuestoFiscal: number | null;
+  /**
+   * Base comisionable DEL PROVEEDOR (#57-programas-b2b-355): la misma `base`
+   * que calcula `calcularNetoPrograma` a partir de la tarifa de proveedor de
+   * ESTA acomodación/salida — antes de restar la comisión (≠ `neto`). `null`
+   * si la regla comisionable no está activa o esta acomodación no tiene
+   * tarifa de proveedor cargada (modo categoría: siempre `null`, no existe el
+   * concepto de tarifa de proveedor ahí). Es la base que debe usar la comisión
+   * B2B de Programas — NUNCA `baseComisionableB2B(pvp, impuesto)` (fórmula de
+   * paquetes/tarifario, otra pata del negocio).
+   */
+  baseComisionable: number | null;
 };
 
 /** Modo categoría: PVP de una fila de `programa_precios` (null = sin precio). */
@@ -156,7 +168,7 @@ export function precioUnitarioCategoria(programa: ProgramaPrecioCabecera, fila: 
   if (fila.bajo_solicitud || neto == null || !(Number(neto) > 0)) return null;
   const pvp = pvpPrograma(Number(neto), opcionesPvp(programa, programa.dias));
   if (!(pvp > 0)) return null;
-  return { acomodacion: fila.acomodacion, pvp, neto: Number(neto), via: "historica", netoRecalculado: null, netoVigente: null, impuestoFiscal: null };
+  return { acomodacion: fila.acomodacion, pvp, neto: Number(neto), via: "historica", netoRecalculado: null, netoVigente: null, impuestoFiscal: null, baseComisionable: null };
 }
 
 /** Modo salida: PVP de una acomodación de una salida (null = sin precio). Igual que `pvpDeSalida` de la ficha. */
@@ -202,6 +214,12 @@ export function precioUnitarioSalida(programa: ProgramaPrecioCabecera, salida: S
   const fiscalVerificable =
     r.activa && r.modo === "impuesto" && usaTarifaProveedor &&
     Number.isFinite(valorRegla) && valorRegla >= 0 && valorRegla <= Number(tarifa);
+  // Base comisionable del proveedor para ESTA acomodación/salida puntual —
+  // misma regla (modo/valor/%comisión) que decidió el PVP arriba, nunca
+  // recalculada aparte (así nunca puede divergir del PVP/NETO ya cobrados).
+  const baseComisionable = r.activa && usaTarifaProveedor
+    ? calcularNetoPrograma({ tarifa: Number(tarifa), modo: r.modo, valor: valorRegla, pctComision: r.pctComision }).baseComisionable
+    : null;
   return {
     acomodacion,
     pvp,
@@ -210,6 +228,7 @@ export function precioUnitarioSalida(programa: ProgramaPrecioCabecera, salida: S
     netoRecalculado,
     netoVigente,
     impuestoFiscal: fiscalVerificable ? valorRegla : null,
+    baseComisionable,
   };
 }
 
@@ -270,6 +289,8 @@ export type LineaLiquidada = {
   netoUnit: number;
   via: UnidadPrecio["via"];
   impuestoUnit: number | null;
+  /** Base comisionable del proveedor de esta línea (ver `UnidadPrecio.baseComisionable`). */
+  baseComisionableUnit: number | null;
 };
 
 export type LiquidacionPrograma =
@@ -396,7 +417,7 @@ export function liquidarSeleccion(e: EntradaLiquidacion): LiquidacionPrograma {
     } else {
       paxSinFuente += nPax;
     }
-    lineas.push({ acomodacion: acom, habitaciones: nHab, paxPorHabitacion: paxHab, pax: nPax, pvpUnit: u.pvp, netoUnit: u.neto, via: u.via, impuestoUnit: u.impuestoFiscal });
+    lineas.push({ acomodacion: acom, habitaciones: nHab, paxPorHabitacion: paxHab, pax: nPax, pvpUnit: u.pvp, netoUnit: u.neto, via: u.via, impuestoUnit: u.impuestoFiscal, baseComisionableUnit: u.baseComisionable });
   }
 
   let nino: { cantidad: number; pvpUnit: number; netoUnit: number } | null = null;
@@ -534,6 +555,28 @@ export function avisoResidualBaseB2B(liq: Extract<LiquidacionPrograma, { ok: tru
   if (!liq.impuesto.reglaActiva || liq.impuesto.modo !== "impuesto") return null;
   if (liq.impuesto.paxSinFuente <= 0) return null;
   return `Base comisionable B2B: ${liq.impuesto.paxSinFuente} pasajero(s) sin impuesto del proveedor verificable (niños o acomodaciones sin tarifa de proveedor) cuentan con su PVP completo. Revisa la comisión del aliado.`;
+}
+
+/**
+ * Base comisionable DEL PROVEEDOR para la comisión B2B de Programas (#355),
+ * para TODA la reserva: Σ `baseComisionableUnit × pax` de las habitaciones
+ * reservadas (el niño nunca aporta — no tiene tarifa de proveedor, igual que
+ * `impuestoFiscal`). `null` — nunca $0 "adivinado" — si la regla comisionable
+ * no está activa, o si al menos una habitación cobrada no tiene una base
+ * verificable (modo categoría, o salida sin tarifa de proveedor cargada para
+ * esa acomodación): mezclar un número exacto con uno inventado daría una
+ * comisión B2B incorrecta sin ningún aviso. El llamador decide qué hacer con
+ * `null` (hoy: comisión $0, pendiente de decisión del dueño — mismo caso que
+ * "programa sin % de proveedor configurado").
+ */
+export function baseComisionableProveedor(liq: Extract<LiquidacionPrograma, { ok: true }>): number | null {
+  if (!liq.lineas.length) return null;
+  let centavos = 0;
+  for (const l of liq.lineas) {
+    if (l.baseComisionableUnit == null) return null;
+    centavos += Math.round(l.baseComisionableUnit * 100) * l.pax;
+  }
+  return centavos / 100;
 }
 
 // ── Confirmación del precio ──────────────────────────────────────────────

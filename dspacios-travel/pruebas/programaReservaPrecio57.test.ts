@@ -19,7 +19,8 @@ process.env.SUPABASE_SERVICE_ROLE_KEY ??= "clave-de-prueba";
 const { reservarPrograma, terminosB2BPrograma } = await import("../app/(dashboard)/dashboard/reservar/actions.ts");
 const { getProgramaDetalle } = await import("../lib/programas.ts");
 const { totalDesdePrecios } = await import("../lib/programas/precioReserva57.ts");
-const { calcularNetoProgramaConModalidad } = await import("../lib/calc/programaPrecio.ts");
+const { calcularNetoPrograma, calcularNetoProgramaConModalidad } = await import("../lib/calc/programaPrecio.ts");
+const { paxDeAcomodacion } = await import("../lib/acomodaciones.ts");
 
 type Fila = Record<string, unknown>;
 type BD = ReturnType<typeof usarBD>;
@@ -244,10 +245,19 @@ const salidaConTarifa = (modo: "pct" | "impuesto" | "ninguno" = "pct", valor = 3
     neto_doble: calcularNetoProgramaConModalidad({ tarifa: 1000, modo, valor, pctComision: 10 }, "base_neta_impuestos_al_final").neto,
   });
 
+// 355 — la comisión B2B del PROGRAMA (base × %proveedor/100 × %participación) ya NO es
+// la del % general del aliado: hay que confirmarla, igual que el precio (#57). Se pide la
+// vista previa REAL (mismo camino que `ProgramaReservaForm.tsx`) en vez de adivinar el
+// importe a mano — así esta prueba sigue sirviendo aunque la fórmula cambie otra vez.
 async function reservarB2B(prog: Fila, sal: Fila, over: Fila = {}) {
   const bd = usarBD(conAliados(seed(prog, [sal])), RPCS);
   const esperado = await importeFicha(bd, { salidaId: 11, habs: { doble: 1 }, ninos: Number(over.ninos ?? 0) });
-  const r = await reservarPrograma(entrada({ tipoAsesor: "agencia", agenciaNombre: "Viajes Sol", aliadoId: 5, modoCompra: "comisionable", precioConfirmado: esperado, ...over }));
+  const base = entrada({ tipoAsesor: "agencia", agenciaNombre: "Viajes Sol", aliadoId: 5, modoCompra: "comisionable", precioConfirmado: esperado, ...over });
+  const previa = await terminosB2BPrograma({ ...base, pasajeros: [] });
+  const comisionProgramaConfirmada = previa.ok && previa.comisionPrograma
+    ? { importe: previa.comisionPrograma.importe, pctProveedor: previa.comisionPrograma.pctProveedor, pctParticipacion: previa.comisionPrograma.pctParticipacion, moneda: String(prog.moneda ?? "COP") }
+    : null;
+  const r = await reservarPrograma({ ...base, comisionProgramaConfirmada });
   assert.equal(r.ok, true, JSON.stringify(r));
   return { bd, r, venta: bd.filas("ventas")[0], esperado };
 }
@@ -290,13 +300,54 @@ test("interno (B2C): nunca se escribe ventas.impuesto, aunque haya fuente fiscal
   assert.equal(bd.filas("ventas")[0].impuesto, undefined);
 });
 
-test("la reserva B2B no escribe aliados_b2b por su cuenta: la comisión la crea la RPC de la base, una sola vez (sin tocar históricos)", async () => {
+test("la reserva B2B de un programa no escribe aliados_b2b por su cuenta: la comisión la crea la transacción atómica (355), una sola vez (sin tocar históricos)", async () => {
   const { bd, r } = await reservarB2B(reglaImpuesto("impuesto", 120), salidaConTarifa("impuesto", 120));
-  assert.equal(bd.filas("aliados_b2b").length, 0);
   assert.ok(r.ok);
-  const llamadas = bd.llamadasRpc.filter((c) => c.fn === "registrar_comision_b2b_reserva");
+  // 355 (ronda de atomicidad): numerar + crear la venta + registrar su comisión ahora
+  // viven en UNA sola RPC (`programa_crear_venta_b2b_atomica`) — ya no hay un `insert`
+  // de `ventas` aparte en TypeScript ni una llamada independiente a
+  // `registrar_comision_b2b_programa`; por eso la fila de `aliados_b2b` SÍ existe
+  // (la crea esa misma transacción), una sola vez, ligada al contrato numerado.
+  assert.equal(bd.filas("aliados_b2b").length, 1);
+  assert.equal(bd.filas("aliados_b2b")[0].numero_contrato, bd.filas("ventas")[0].numero_contrato);
+  const llamadas = bd.llamadasRpc.filter((c) => c.fn === "programa_crear_venta_b2b_atomica");
   assert.equal(llamadas.length, 1);
-  assert.equal(llamadas[0].args.p_numero, bd.filas("ventas")[0].numero_contrato);
+  assert.equal(bd.llamadasRpc.filter((c) => c.fn === "registrar_comision_b2b_reserva").length, 0, "programas usa su propia RPC, nunca la de tarifario/paquetes");
+});
+
+// 355 (ronda 10 del dueño) — distinguir 0% CONFIGURADO de sin-configurar. En modo
+// categoría (matriz), sin configurar NUNCA bloquea la reserva: genera comisión $0 de
+// respaldo y avisa al personal interno — nunca al aliado. Un 0% EXPLÍCITO también
+// deja comisión $0, pero sin aviso (es una configuración válida, no un olvido).
+async function reservarB2BCategoria(pctComisionProveedor: number | null) {
+  const prog = programa({ moneda: "COP", modo_precio: "categoria", regla_comisionable_pct_comision: pctComisionProveedor, pct_participacion_b2b: 0.5 });
+  const bd = usarBD(conAliados({
+    programa_dias: diasDe(Number(prog.dias ?? 8)), programas: [prog], programa_salidas: [],
+    programa_categorias: [{ id: 5, programa_id: 3, orden: 0, nombre: "Turista" }],
+    programa_precios: [{ categoria_id: 5, acomodacion: "doble", neto: 1_000_000, bajo_solicitud: false }],
+  }), RPCS);
+  const esperado = await importeFicha(bd, { categoriaId: 5, habs: { doble: 1 }, ninos: 0 });
+  const base = entrada({ categoriaId: 5, salidaId: undefined, tipoAsesor: "agencia", agenciaNombre: "Viajes Sol", aliadoId: 5, modoCompra: "comisionable", precioConfirmado: esperado });
+  const previa = await terminosB2BPrograma({ ...base, pasajeros: [] });
+  assert.ok(previa.ok && previa.comisionPrograma, `la previa no debe bloquear en modo matriz: ${JSON.stringify(previa)}`);
+  const cp = (previa as { comisionPrograma: { importe: number; pctProveedor: number; pctParticipacion: number } }).comisionPrograma;
+  const comisionProgramaConfirmada = { importe: cp.importe, pctProveedor: cp.pctProveedor, pctParticipacion: cp.pctParticipacion, moneda: "COP" };
+  const r = await reservarPrograma({ ...base, comisionProgramaConfirmada });
+  assert.equal(r.ok, true, JSON.stringify(r));
+  return { bd, r, venta: bd.filas("ventas")[0] };
+}
+const AVISO_CONFIGURAR = "Configura la comisión del proveedor para este programa.";
+
+test("355 — excepción de matriz: proveedor SIN CONFIGURAR en modo categoría genera comisión $0 y avisa al personal (nunca bloquea)", async () => {
+  const { r, venta } = await reservarB2BCategoria(null);
+  assert.equal(venta.comision_b2b, 0);
+  assert.ok(r.ok && r.advertencias?.includes(AVISO_CONFIGURAR), `debe avisar al personal: ${JSON.stringify(r.ok ? r.advertencias : null)}`);
+});
+
+test("355 — control: 0% EXPLÍCITO en modo categoría también da comisión $0, pero SIN el aviso de configuración incompleta", async () => {
+  const { r, venta } = await reservarB2BCategoria(0);
+  assert.equal(venta.comision_b2b, 0);
+  assert.ok(r.ok && !(r.advertencias ?? []).includes(AVISO_CONFIGURAR), `0% explícito no debe avisar: ${JSON.stringify(r.ok ? r.advertencias : null)}`);
 });
 
 // ── PR #409 — B2B en Programas: elección EXPRESA de PVP o NETO ─────────────────
@@ -326,19 +377,24 @@ test("B2B a PVP: cobra el total, la comisión queda pendiente, cliente = la pers
   assert.equal(venta.precio_venta, esperado);
   assert.equal(venta.modo_compra, "comisionable");
   assert.equal(venta.comision_estado, "pendiente");
-  assert.equal(venta.comision_b2b, Math.round(esperado * 0.1), "10 % propio del aliado sobre la base (PVP − impuesto no comisionable)");
+  // 355 — la comisión B2B de un PROGRAMA ya no sale del % general del aliado (10 % de
+  // Viajes Sol): sale de `regla_comisionable_pct_comision` del programa, que este
+  // fixture base deja en 0 (sin configurar) -> comisión 0, igual criterio que
+  // infante/mascota sin tarifa cargada (no es un error, es "no aplica").
+  assert.equal(venta.comision_b2b, 0, "el programa base no configuró regla_comisionable_pct_comision");
   assert.equal(venta.aliado_id, 5);
   assert.equal(venta.agencia_nombre, "Viajes Sol");
   assert.equal(venta.cliente, "Ana Ruiz");
   assert.equal(venta.cliente_documento, "1010");
   assert.equal(venta.titular_nombre, null);
   assert.equal(venta.b2b_usuario_id, undefined, "es venta asistida por personal interno: no se amplía el acceso de aliados");
-  assert.equal(bd.llamadasRpc.filter((c) => c.fn === "registrar_comision_b2b_reserva").length, 1);
+  assert.equal(bd.llamadasRpc.filter((c) => c.fn === "programa_crear_venta_b2b_atomica").length, 1, "355: numerar + venta + comisión de un programa van en una sola transacción, no la RPC de tarifario/paquetes");
 });
 
 test("B2B a NETO: se cobra PVP − comisión, la comisión queda descontada, cliente = el ALIADO (con su documento) y la persona es el titular", async () => {
   const { venta, esperado } = await reservarB2B(programa(), salida(), { modoCompra: "neta" });
-  const comision = Math.round(esperado * 0.1);
+  // 355 — comisión de PROGRAMA, no el % general del aliado (ver nota en la prueba de PVP); el fixture base no la configura -> 0.
+  const comision = 0;
   assert.equal(venta.modo_compra, "neta");
   assert.equal(venta.comision_estado, "descontada");
   assert.equal(venta.comision_b2b, comision);
@@ -351,11 +407,27 @@ test("B2B a NETO: se cobra PVP − comisión, la comisión queda descontada, cli
   assert.equal(venta.aliado_id, 5);
 });
 
-test("NETO sin restricción adicional: aunque la comisión deje el importe por debajo del costo, la reserva se genera (la decisión comercial es del asesor)", async () => {
-  const { venta, esperado } = await reservarB2B(programa(), salida(), { aliadoId: 8, modoCompra: "neta" });
-  const comision = Math.round(esperado * 0.6);
-  assert.equal(venta.comision_b2b, comision);
-  assert.equal(venta.precio_venta, esperado - comision);
+test("NETO: con la regla comisionable del programa configurada, la comisión puede dejar el importe por debajo del costo y la reserva se genera igual (decisión comercial del asesor)", async () => {
+  // 355-corrección — la comisión B2B de Programas se calcula sobre la base DEL
+  // PROVEEDOR (tarifa de la salida/acomodación elegida), nunca sobre el PVP —
+  // así que, a diferencia de antes de la corrección, esta prueba necesita una
+  // tarifa de proveedor REAL cargada (`regla_comisionable: true` + `tarifa_doble`)
+  // para que haya una base sobre la que aplicar el 90 % de comisión: 100 % de
+  // participación sobre un 90 % que paga el proveedor, sobre una tarifa ($1.100)
+  // deliberadamente distinta del PVP (demuestra que no se usa el PVP).
+  const baseProveedorPorPersona = 1100;
+  const { venta, esperado } = await reservarB2B(
+    programa({ regla_comisionable: true, regla_comisionable_pct_comision: 90, pct_participacion_b2b: 1 }),
+    salida({ tarifa_doble: baseProveedorPorPersona }),
+    { aliadoId: 8, modoCompra: "neta" },
+  );
+  const baseTotal = baseProveedorPorPersona * paxDeAcomodacion("doble"); // 1 habitación doble = 2 pax
+  const comision = Math.round(baseTotal * 0.9 * 100) / 100; // USD: redondea al centavo (redondearComisionOrdinaria)
+  // Dos caminos de redondeo matemáticamente equivalentes (este test vs. el arnés) pueden
+  // diferir en el último bit de un float en JS — se compara con tolerancia de centavo, no
+  // con igualdad estricta de bits.
+  assert.ok(Math.abs(Number(venta.comision_b2b) - comision) < 0.005, `comision_b2b=${venta.comision_b2b} esperado≈${comision}`);
+  assert.ok(Math.abs(Number(venta.precio_venta) - (esperado - comision)) < 0.005, `precio_venta=${venta.precio_venta} esperado≈${esperado - comision}`);
   assert.ok(Number(venta.precio_venta) < 1000 * 2 + 8 * 2, "el exigible quedó por debajo del costo del programa: igual se genera");
 });
 
@@ -364,24 +436,30 @@ test("B2B fuera del modo hotel: la venta nace en curso para que la base acepte l
   assert.equal(venta.financiero_estado, "completo");
 });
 
-test("freelance sin % propio usa el parámetro general; el aliado queda en freelance_nombre", async () => {
-  const { venta, esperado } = await reservarB2B(programa(), salida(), { tipoAsesor: "freelance", aliadoId: 6, agenciaNombre: "", modoCompra: "comisionable" });
+test("freelance: igual fórmula de programa que agencia (355 — ya no depende del % general del aliado/parámetro de tipo)", async () => {
+  const { venta } = await reservarB2B(programa(), salida(), { tipoAsesor: "freelance", aliadoId: 6, agenciaNombre: "", modoCompra: "comisionable" });
   assert.equal(venta.freelance_nombre, "Freelance Luna");
   assert.equal(venta.agencia_nombre, null);
-  assert.equal(venta.comision_b2b, Math.round(esperado * 0.08));
+  assert.equal(venta.comision_b2b, 0, "el programa base no configuró regla_comisionable_pct_comision — ni agencia ni freelance tendrían comisión aquí");
 });
 
-test("si la base rechaza la comisión, el contrato se revierte completo y se avisa", async () => {
+test("si la base rechaza la comisión del programa, nada queda a medias (sin venta, sin comisión, sin revertir — la transacción nunca llegó a escribir)", async () => {
+  // 355 (ronda de atomicidad): numerar + crear la venta + registrar la comisión ya NO
+  // son 3 llamadas separadas (donde la 3ª podía fallar dejando la venta ya numerada) —
+  // son UNA sola transacción (`programa_crear_venta_b2b_atomica`). Si la base rechaza
+  // la comisión, la transacción entera se deshace sola: no hay "contrato a medias" que
+  // revertir, así que `revertir_contrato_incompleto` ni se llama.
   const bd = usarBD(conAliados(seed(programa(), [salida()])), {
     ...RPCS,
-    registrar_comision_b2b_reserva: () => ({ __error: { message: "La comisión no cuadra con la regla." } }),
-    revertir_contrato_incompleto: () => ({ estado: "revertido" }),
+    programa_crear_venta_b2b_atomica: () => ({ __error: { message: "La comisión no cuadra con la regla." } }),
   });
   const esperado = await importeFicha(bd, { salidaId: 11, habs: { doble: 1 }, ninos: 0 });
-  const r = await reservarPrograma(entrada({ tipoAsesor: "agencia", aliadoId: 5, modoCompra: "neta", precioConfirmado: esperado }));
+  const r = await reservarPrograma(entrada({ tipoAsesor: "agencia", aliadoId: 5, modoCompra: "neta", precioConfirmado: esperado, comisionProgramaConfirmada: { importe: 0, pctProveedor: 0, pctParticipacion: 0.5 } }));
   assert.equal(r.ok, false);
   assert.match(r.ok ? "" : r.error, /no cuadra/);
-  assert.equal(bd.llamadasRpc.filter((c) => c.fn === "revertir_contrato_incompleto").length, 1);
+  assert.equal(bd.filas("ventas").length, 0, "la transacción atómica no dejó ninguna venta a medias");
+  assert.equal(bd.filas("aliados_b2b").length, 0);
+  assert.equal(bd.llamadasRpc.filter((c) => c.fn === "revertir_contrato_incompleto").length, 0, "no hay nada que revertir: nunca se escribió nada");
 });
 
 test("terminosB2BPrograma: muestra base, impuesto, % y comisión de cada modalidad SIN crear nada", async () => {
@@ -390,15 +468,27 @@ test("terminosB2BPrograma: muestra base, impuesto, % y comisión de cada modalid
   const pvp = await terminosB2BPrograma(entrada({ tipoAsesor: "agencia", aliadoId: 5, modoCompra: "comisionable", precioConfirmado: 1 }));
   assert.ok(pvp.ok, pvp.ok ? "" : pvp.error);
   if (!pvp.ok) return;
+  // 355-corrección — `terminos.base`/`comision` ya NO salen de `PVP − impuesto`
+  // (eso es la base de paquetes/tarifario, otra pata del negocio): salen de la
+  // base DEL PROVEEDOR para esta acomodación (`calcularNetoPrograma` sobre la
+  // tarifa real de la salida, 1000, modo "impuesto"/120 → base 880 por persona),
+  // × 2 pax (1 habitación doble) = 1760 total. `pct` sigue siendo el combinado
+  // del PROGRAMA (regla_comisionable_pct_comision=10 × participación default
+  // 0,5 = 5 %), no el 10 % general del aliado: lo que se muestra aquí es
+  // EXACTAMENTE lo que se registraría en `aliados_b2b` (ya no pueden divergir).
+  const baseProveedorPorPersona = calcularNetoPrograma({ tarifa: 1000, modo: "impuesto", valor: 120, pctComision: 10 }).baseComisionable;
+  const baseTotal = baseProveedorPorPersona * paxDeAcomodacion("doble");
+  const comisionPrograma = Math.round(baseTotal * 0.05 * 100) / 100; // USD: centavo
   assert.deepEqual(
     [pvp.terminos.pvp, pvp.terminos.impuesto, pvp.terminos.base, pvp.terminos.pct, pvp.terminos.pct_origen, pvp.terminos.comision, pvp.terminos.total_exigible, pvp.terminos.aliado_nombre],
-    [esperado, 240, esperado - 240, 0.1, "aliado", Math.round((esperado - 240) * 0.1), esperado, "Viajes Sol"],
+    [esperado, 240, baseTotal, 0.05, "aliado", comisionPrograma, esperado, "Viajes Sol"],
   );
+  assert.equal(pvp.comisionPrograma?.importe, comisionPrograma, "la comisión del programa (vista separada, #57 de este lote) coincide con la de términos B2B");
   const neto = await terminosB2BPrograma(entrada({ tipoAsesor: "agencia", aliadoId: 5, modoCompra: "neta", precioConfirmado: 1 }));
   assert.ok(neto.ok);
-  if (neto.ok) assert.equal(neto.terminos.total_exigible, esperado - Math.round((esperado - 240) * 0.1));
+  if (neto.ok) assert.equal(neto.terminos.total_exigible, esperado - comisionPrograma);
   afirmarSinEscrituras(bd);
-  assert.equal(bd.llamadasRpc.filter((c) => c.fn === "registrar_comision_b2b_reserva" || c.fn === "revertir_contrato_incompleto").length, 0);
+  assert.equal(bd.llamadasRpc.filter((c) => c.fn === "registrar_comision_b2b_reserva" || c.fn === "registrar_comision_b2b_programa" || c.fn === "revertir_contrato_incompleto").length, 0);
   const interno = await terminosB2BPrograma(entrada({ precioConfirmado: 1 }));
   assert.equal(interno.ok, false, "una venta interna no tiene términos B2B");
 });

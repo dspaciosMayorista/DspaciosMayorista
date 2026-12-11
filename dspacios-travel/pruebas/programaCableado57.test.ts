@@ -70,15 +70,23 @@ test("el formulario usa la misma aritmética que el servidor y exige aceptación
   assert.match(form, /totalDesdePrecios\(/);
   assert.doesNotMatch(form, /t \+= \(a\.pvp \?\? 0\) \* paxPorHab/, "volvió la suma local del total");
   assert.match(form, /precioConfirmado/);
-  // Con un cambio pendiente el submit normal no reenvía el importe viejo…
-  assert.match(form, /if \(cambioVigente\) return;/);
-  assert.match(form, /disabled=\{pending \|\| !!cambioVigente\}/);
-  // …y el nuevo importe solo se envía desde el botón de aceptación.
+  // Con un cambio de precio O de comisión B2B del programa (355) pendiente, el submit
+  // normal no reenvía el valor viejo…
+  assert.match(form, /if \(cambioVigente \|\| cambioComisionVigente\) return;/);
+  assert.match(form, /disabled=\{pending \|\| !!cambioVigente \|\| !!cambioComisionVigente\}/);
+  // …y el nuevo importe solo se envía desde su propio botón de aceptación.
   const envios = [...form.matchAll(/(?<!function )enviar\(([^)]*)\)/g)].map((m) => m[1]);
-  assert.deepEqual(envios.sort(), ["cambioVigente.nuevo", "total"].sort());
+  assert.deepEqual(envios.sort(), ["cambioVigente.nuevo", "total", "total"].sort(), "submit normal (total), aceptar cambio de precio (cambioVigente.nuevo) y aceptar cambio de comisión del programa (total, con el nuevo importe ya en comisionConfirmada)");
   assert.match(form, /onClick=\{\(\) => enviar\(cambioVigente\.nuevo\)\}/);
+  // El botón de aceptar el cambio de comisión del programa vive en su propio componente
+  // (`BannerCambioComisionPrograma`, para poder probar su texto visible sin montar todo el
+  // formulario) — aquí se verifica que SE LE PASE `enviar(total)` como `onAceptar`, no que el
+  // JSX inline tenga un `onClick` propio.
+  assert.match(form, /<BannerCambioComisionPrograma\b/, "debe usar el componente extraído del banner de cambio de comisión");
+  assert.match(form, /onAceptar=\{\(\) => enviar\(total\)\}/, "botón de aceptar el cambio de comisión del programa (vía BannerCambioComisionPrograma)");
   // La aceptación vale solo para la selección en que se produjo.
   assert.match(form, /cambio\.clave === claveSeleccion/);
+  assert.match(form, /cambioComision\.clave === claveSeleccion/);
 });
 
 test("el fee bancario no entra al costo atribuible y el control de neto vigente corre antes de confirmar el precio", () => {

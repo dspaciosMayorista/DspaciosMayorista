@@ -5,7 +5,7 @@ import { useEffect, useMemo, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { formatMoneda, calcularEdad } from "@/lib/utils";
+import { formatMoneda, formatMonedaDocumento, calcularEdad } from "@/lib/utils";
 import { paxDeAcomodacion, textoEdadesHotel } from "@/lib/acomodaciones";
 import { esInfantePorEdad } from "@/lib/reservar/pasajeros";
 import { truncarPasajeros, recalcularVinculosPorEdad } from "@/lib/reservar/pasajerosFilas";
@@ -16,6 +16,8 @@ import { BuscarTitular } from "@/components/personas/BuscarTitular";
 import { BuscarPasajeroDocumento } from "@/components/pasajeros/BuscarPasajeroDocumento";
 import { reservarPrograma, terminosB2BPrograma } from "../../actions";
 import { TerminosB2BAsistido, type TerminosVisibles } from "@/components/cotizacion/TerminosB2BAsistido";
+import type { ComisionProgramaB2B, ComisionProgramaConfirmada, CambioComisionPrograma } from "@/lib/programas/comisionB2BPrograma";
+import { BannerCambioComisionPrograma } from "@/components/programas/BannerCambioComisionPrograma";
 import { blackoutQueAplica, mensajeBlackout, type BlackoutPrograma } from "@/lib/programas/blackouts409";
 import { rangoViajeConTraslados, trasladosDeItinerario } from "@/lib/programas/trasladosFechas";
 import type { AliadoListado } from "@/lib/cotizacion/asistidaB2BServidor";
@@ -154,6 +156,13 @@ export function ProgramaReservaForm({
   const [terminos, setTerminos] = useState<TerminosVisibles | null>(null);
   const [terminosError, setTerminosError] = useState<string | null>(null);
   const [calculandoTerminos, setCalculandoTerminos] = useState(false);
+  // Comisión B2B propia del PROGRAMA (migración 355) — lo que el aliado ve antes de
+  // confirmar. `comisionConfirmada` es el snapshot que se envía con la reserva: la
+  // vista previa lo fija, y un cambio detectado por el servidor (abajo) lo actualiza
+  // al valor nuevo para que "aceptar y generar" reenvíe exactamente lo que se mostró.
+  const [comisionPrograma, setComisionPrograma] = useState<ComisionProgramaB2B | null>(null);
+  const [comisionConfirmada, setComisionConfirmada] = useState<ComisionProgramaConfirmada | null>(null);
+  const [cambioComision, setCambioComision] = useState<{ clave: string; datos: CambioComisionPrograma } | null>(null);
   const esB2B = tipoAsesor !== "interno";
   const aliadosDelTipo = aliados.filter((a) => a.tipo === tipoAsesor);
   const aliadoElegido = aliadosDelTipo.find((a) => a.id === aliadoId) ?? null;
@@ -204,6 +213,7 @@ export function ProgramaReservaForm({
   const claveSeleccion = JSON.stringify([categoriaId, fechaIda, habs, Number(ninos) || 0, Number(infantes) || 0, hotelId, modalidad, adicionales]);
   const [cambio, setCambio] = useState<{ clave: string; datos: CambioPrecioPrograma } | null>(null);
   const cambioVigente = cambio && cambio.clave === claveSeleccion ? cambio.datos : null;
+  const cambioComisionVigente = cambioComision && cambioComision.clave === claveSeleccion ? cambioComision.datos : null;
 
   // Pasajeros: tantos como pax total
   const [pasajeros, setPasajeros] = useState<Pasajero[]>([]);
@@ -258,9 +268,9 @@ export function ProgramaReservaForm({
 
   function submit(e: React.FormEvent) {
     e.preventDefault();
-    // Con un cambio de precio pendiente NO se reenvía el importe viejo: se acepta
-    // el nuevo con su botón, o se cambia la selección.
-    if (cambioVigente) return;
+    // Con un cambio de precio o de comisión B2B pendiente NO se reenvía el valor
+    // viejo: se acepta el nuevo con su botón, o se cambia la selección.
+    if (cambioVigente || cambioComisionVigente) return;
     enviar(total);
   }
 
@@ -286,12 +296,17 @@ export function ProgramaReservaForm({
     aliadoId: esB2B ? aliadoId : null,
     modoCompra: esB2B && modoCompra ? modoCompra : undefined,
     plazo,
+    // #57 de este lote (migración 355): el snapshot de comisión B2B del programa que
+    // se le mostró al aliado. Sin él, el servidor no numera (pide confirmación).
+    comisionProgramaConfirmada: comisionConfirmada,
   });
 
   // Vista previa de los términos B2B: la calcula el servidor con las reglas de siempre y NO crea nada.
   useEffect(() => {
     setTerminos(null);
     setTerminosError(null);
+    setComisionPrograma(null);
+    setComisionConfirmada(null);
     if (!esB2B || !aliadoId || !modoCompra) return;
     let vigente = true;
     setCalculandoTerminos(true);
@@ -299,8 +314,17 @@ export function ProgramaReservaForm({
       const r = await terminosB2BPrograma({ ...datosReserva(total), pasajeros: [] });
       if (!vigente) return;
       setCalculandoTerminos(false);
-      if (r.ok) setTerminos(r.terminos);
-      else setTerminosError(r.error);
+      if (r.ok) {
+        setTerminos(r.terminos);
+        if (r.comisionPrograma) {
+          setComisionPrograma(r.comisionPrograma);
+          // La moneda confirmada es la de los TÉRMINOS que se le mostraron al aliado en
+          // este instante (`r.terminos.moneda`) — no la que el programa tenga más
+          // adelante al momento de enviar; así la comparación detecta un cambio de
+          // moneda aunque el importe coincida numéricamente.
+          setComisionConfirmada({ importe: r.comisionPrograma.importe, pctProveedor: r.comisionPrograma.pctProveedor, pctParticipacion: r.comisionPrograma.pctParticipacion, moneda: r.terminos.moneda });
+        }
+      } else setTerminosError(r.error);
     }, 350);
     return () => { vigente = false; clearTimeout(t); };
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -344,9 +368,17 @@ export function ProgramaReservaForm({
           setCambio({ clave: claveSeleccion, datos: res.cambioPrecio });
           return setError(null);
         }
+        if ("cambioComisionPrograma" in res) {
+          setCambioComision({ clave: claveSeleccion, datos: res.cambioComisionPrograma });
+          // El importe nuevo pasa a ser lo "confirmado" para el próximo intento —
+          // aceptar el cambio y reenviar debe llevar exactamente ese valor.
+          setComisionConfirmada((prev) => ({ importe: res.cambioComisionPrograma.nuevo, pctProveedor: prev?.pctProveedor ?? 0, pctParticipacion: prev?.pctParticipacion ?? 0, moneda: res.cambioComisionPrograma.moneda }));
+          return setError(null);
+        }
         return setError(res.error);
       }
       setCambio(null);
+      setCambioComision(null);
       if (res.advertencias?.length) window.alert(`Contrato creado, pero con avisos:\n\n${res.advertencias.join("\n")}`);
       router.push(`/dashboard/contratos/${encodeURIComponent(res.numero)}`);
     });
@@ -697,6 +729,11 @@ export function ProgramaReservaForm({
             {calculandoTerminos && <p className="text-xs text-gray-500" role="status">Calculando términos…</p>}
             {terminosError && <p className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs text-amber-800" role="status">No se pueden mostrar los términos todavía: {terminosError}</p>}
             {terminos && <TerminosB2BAsistido plan={terminos} previa />}
+            {comisionPrograma && (
+              <p className="mt-2 rounded-lg border border-emerald-200 bg-emerald-50 p-3 text-sm text-emerald-900">
+                Tu comisión por este programa es de <strong>{formatMonedaDocumento(comisionPrograma.importe, terminos?.moneda ?? "COP")}</strong>.
+              </p>
+            )}
           </div>
         )}
         <div className="mt-3">
@@ -725,7 +762,10 @@ export function ProgramaReservaForm({
           </Button>
         </div>
       )}
-      <Button type="submit" disabled={pending || !!cambioVigente} style={{ backgroundColor: "var(--brand-primary)" }}>
+      {cambioComisionVigente && (
+        <BannerCambioComisionPrograma cambio={cambioComisionVigente} pending={pending} onAceptar={() => enviar(total)} />
+      )}
+      <Button type="submit" disabled={pending || !!cambioVigente || !!cambioComisionVigente} style={{ backgroundColor: "var(--brand-primary)" }}>
         {pending ? "Generando…" : "Generar reserva"}
       </Button>
     </form>
