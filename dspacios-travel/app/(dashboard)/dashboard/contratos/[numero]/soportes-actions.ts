@@ -78,25 +78,31 @@ export async function rechazarSoporte(id: number, motivo: string, identidad: Ide
   const sb = await createClient(); // identidad:n/a — solo lectura (la RLS decide si el soporte es visible)
   const { data: fila } = await sb.from("contrato_soportes_pago").select("numero_contrato").eq("id", n).maybeSingle();
   if (!fila) return { ok: false, error: "No tienes acceso a ese soporte." };
-  const { error } = await createAdminClient(parseIdentidad(identidad)).rpc("soporte_rechazar", { p_id: n, p_actor: a.id, p_motivo: m.motivo });
+  const { data, error } = await createAdminClient(parseIdentidad(identidad)).rpc("soporte_rechazar", { p_id: n, p_actor: a.id, p_motivo: m.motivo });
   if (error) return { ok: false, error: mensajeRechazo(error.message) };
-  const aviso = await enviarAvisoRechazo(n, depsAviso());
+  // 354: el reintento del correo opera por el id DURADERO del aviso (sigue sirviendo aunque el aliado elimine el soporte después), no por el id del soporte.
+  const avisoId = Number((data as { aviso_id?: number } | null)?.aviso_id);
+  const aviso = Number.isInteger(avisoId) && avisoId > 0 ? await enviarAvisoRechazo(avisoId, depsAviso()) : { estado: "nada_que_enviar" as const, mensaje: "El rechazo quedó registrado, pero no se pudo preparar el aviso." };
   revalidatePath(`/dashboard/contratos/${fila.numero_contrato}`);
   revalidatePath("/portal/b2b/cartera");
   return { ok: true, aviso };
 }
 
-/** Reintento (acotado a 5 intentos por la base) del aviso de un rechazo cuyo correo no salió. */
+/**
+ * Reintento (acotado a 5 intentos por la base) del aviso de un rechazo cuyo correo no salió. `avisoId` es el id
+ * DURADERO del aviso (tabla `soporte_rechazo_aviso`, migración 354) — no el id del soporte, que puede haberse
+ * borrado si el aliado ya pulsó «Eliminar soporte»; el reintento sigue funcionando igual en ese caso.
+ */
 // identidad:n/a — solo reenvía un correo y actualiza el estado del aviso; no escribe ninguna tabla del contrato
-export async function reintentarAvisoRechazo(id: number): Promise<ResultadoRechazo> {
+export async function reintentarAvisoRechazo(avisoId: number): Promise<ResultadoRechazo> {
   const a = await actorRechazo();
   if (!a.ok) return a;
-  const n = Number(id);
-  if (!Number.isInteger(n) || n <= 0) return { ok: false, error: "No tienes acceso a ese soporte." };
-  const sb = await createClient(); // identidad:n/a — solo lectura
-  const { data: fila } = await sb.from("contrato_soportes_pago").select("numero_contrato, motivo_retiro").eq("id", n).maybeSingle();
-  if (!fila || fila.motivo_retiro !== "rechazo") return { ok: false, error: "No tienes acceso a ese soporte." };
+  const n = Number(avisoId);
+  if (!Number.isInteger(n) || n <= 0) return { ok: false, error: "No tienes acceso a ese aviso." };
+  const sb = await createClient(); // identidad:n/a — solo lectura (la RLS decide por tenant, no por el soporte — ver 354)
+  const { data: fila } = await sb.from("soporte_rechazo_aviso").select("numero_contrato_al_rechazar").eq("id", n).maybeSingle();
+  if (!fila) return { ok: false, error: "No tienes acceso a ese aviso." };
   const aviso = await enviarAvisoRechazo(n, depsAviso());
-  revalidatePath(`/dashboard/contratos/${fila.numero_contrato}`);
+  revalidatePath(`/dashboard/contratos/${fila.numero_contrato_al_rechazar}`);
   return { ok: true, aviso };
 }

@@ -9,3 +9,4 @@ export const urlSoporteInterno = nada;
 export const corregirSoporte = nada;
 export const rechazarSoporte = nada;
 export const reintentarAvisoRechazo = nada;
+export const eliminarSoporteRechazado = nada;

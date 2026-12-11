@@ -62,6 +62,13 @@ const MENSAJES: Record<string, string> = {
   SOPORTE_COT_SALIDA_PASADA: "La fecha de salida ya pasó. Genera una nueva cotización.",
   SOPORTE_COT_ACTOR: "Tu cuenta no puede adjuntar comprobantes.",
   SOPORTE_COT_INEXISTENTE: "Ese comprobante ya no está vigente. Actualiza la página.",
+  // 354: eliminar un rechazado y aceptar vinculando a un abono.
+  SOPORTE_ACEPTADO: "Ese soporte ya quedó aceptado y vinculado a un abono: ya no se puede editar.",
+  SOPORTE_EN_ELIMINACION: "El aliado ya inició la eliminación de ese soporte. Actualiza la página.",
+  SOPORTE_NO_RECHAZADO: "Ese soporte no está rechazado. Actualiza la página.",
+  SOPORTE_SIN_RESERVA: "No se pudo confirmar la eliminación. Inténtalo de nuevo.",
+  SOPORTE_ABONO_CONTRATO: "Ese soporte es de otro contrato.",
+  SOPORTE_YA_ACEPTADO: "Ese soporte ya está vinculado a otro abono.",
 };
 const SIN_CONFIRMAR = "No pudimos confirmar si el soporte quedó registrado. El archivo se conservó; revisa tus soportes en unos minutos antes de volver a subirlo.";
 

@@ -1359,6 +1359,9 @@ export async function registrarAbono(
   // #126: moneda en que LLEGÓ el dinero (solo contratos cobrados en USD): USD = dólares recibidos y `valor` es su equivalente contable en pesos a `trmInput`. Opcional y DESPUÉS de la
   // identidad para no cambiar a ningún llamador existente.
   monedaPago?: "COP" | "USD",
+  // 354: soporte de pago (del ALIADO) aceptado como evidencia de este abono — se vincula en la MISMA transacción que lo registra.
+  // Opcional y al final para no cambiar a ningún llamador existente.
+  soporteId?: number,
 ): Promise<ResultadoAbono> {
   const id = parseIdentidad(identidad);
   const sb = await createClient(id);
@@ -1385,7 +1388,10 @@ export async function registrarAbono(
   if (!user) return { ok: false, error: "Sesión no válida." };
 
   // 313 (#126, F3): UNA sola operación atómica registra el abono Y la moneda en que llegó el dinero (nace con la fila; repetir con otra moneda se rechaza). Sin segunda escritura.
-  const r = await rpcFinanciero<RegistroAbonoSql>("registrar_abono_moneda", {
+  // 354: si se eligió un soporte del aliado como evidencia aceptada, el vínculo se hace en la MISMA transacción (registrar_abono_con_soporte) —
+  // si falla el vínculo (otro contrato, ya rechazado, ya aceptado por otro abono), el abono tampoco queda registrado.
+  const sId = Number.isInteger(soporteId) && (soporteId as number) > 0 ? (soporteId as number) : null;
+  const r = await rpcFinanciero<RegistroAbonoSql>(sId == null ? "registrar_abono_moneda" : "registrar_abono_con_soporte", {
     p_numero: numeroContrato,
     p_tenant: (venta as { tenant?: string }).tenant ?? "mayorista",
     p_actor: user.id,
@@ -1397,6 +1403,7 @@ export async function registrarAbono(
     p_confirmar: confirmarExcedente === true,
     p_operacion: operacionId ?? null,
     p_moneda_pago: monedaPago ?? null,
+    ...(sId == null ? {} : { p_soporte_id: sId }),
   }, id);
   if (!r.ok) return { ok: false, error: mensajeSiIdentidad({ message: r.error, code: r.code }) ?? r.error };
 

@@ -118,3 +118,38 @@ export async function correccionDe(id: number): Promise<{ estado: "ninguna" } | 
   if (error) return { estado: "error" };
   return data ? { estado: "existe", sha256: data.sha256 } : { estado: "ninguna" };
 }
+
+/**
+ * Avisos de rechazo (354) del ALIADO (su identidad original, snapshot en `soporte_rechazo_aviso.subido_por`/
+ * `b2b_usuario_id`/`aliado_id` al momento del rechazo) — NUNCA filtrados por el `numero_contrato` (DTM) que posea
+ * HOY, porque ese número se puede reutilizar (#75/287) para un contrato y un aliado totalmente distintos. Filtrar
+ * por "contratos propios actuales" entregaría el aviso de un aliado viejo al nuevo dueño del mismo DTM. A propósito
+ * NO se filtra por si el soporte original todavía existe: la notificación debe seguir disponible aunque el aliado
+ * ya haya eliminado el soporte rechazado.
+ */
+export type AvisoRechazoPortal = {
+  id: number; numero_contrato_al_rechazar: string; contrato_uid: string; nombre_original: string; motivo: string; creado_en: string;
+  /** null = el soporte original ya se eliminó (354); la notificación se conserva igual. */
+  soporte_id: number | null;
+};
+const TOPE_AVISOS = 200;
+
+/**
+ * `contrato_uid IS NOT NULL` a propósito: un aviso HISTÓRICO cuya identidad no se pudo demostrar en el backfill de la
+ * 354 (contrato eliminado y el DTM reutilizado por algo más nuevo, o nunca reutilizado) se CONSERVA en la base — el
+ * motivo no es secreto, no se borra — pero nunca se muestra aquí ni se reenvía por correo (`f354_destinatarios_rechazo`
+ * tiene el mismo gate): mostrarlo filtrando solo por `subido_por`/`b2b_usuario_id`/`aliado_id` confiaría en columnas
+ * que para esa fila pueden no estar fijadas de forma verificable. El tipo de retorno sigue declarando `contrato_uid`
+ * como `string` (no `string | null`) porque esta consulta garantiza que nunca llega una fila sin él.
+ */
+export async function avisosRechazoPortal(ctx: Aliado): Promise<{ filas: AvisoRechazoPortal[]; completa: boolean }> {
+  if (!ctx.tenant) return { filas: [], completa: false }; // sin tenant no se puede filtrar con seguridad — nunca se asume uno.
+  const admin = createAdminClient(); // identidad:n/a — solo lectura
+  const or = [`subido_por.eq.${ctx.userId}`, `b2b_usuario_id.eq.${ctx.userId}`];
+  if (ctx.aliadoId) or.push(`aliado_id.eq.${ctx.aliadoId}`);
+  const { data, error } = await admin.from("soporte_rechazo_aviso")
+    .select("id, numero_contrato_al_rechazar, contrato_uid, nombre_original, motivo, creado_en, soporte_id")
+    .eq("tenant", ctx.tenant).not("contrato_uid", "is", null).or(or.join(",")).order("id", { ascending: false }).limit(TOPE_AVISOS);
+  if (error || !data || data.length >= TOPE_AVISOS) return { filas: [], completa: false };
+  return { filas: data as AvisoRechazoPortal[], completa: true };
+}

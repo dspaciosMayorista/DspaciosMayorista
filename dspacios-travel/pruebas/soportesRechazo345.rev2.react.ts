@@ -15,7 +15,7 @@ registerHooks({
   resolve(specifier, context, nextResolve) {
     const padre = context.parentURL ?? "";
     if (specifier === "./soportes-actions" && /SoportesPagoInterno/.test(padre)) return { url: datos(stub(["urlSoporteInterno", "rechazarSoporte", "reintentarAvisoRechazo"])), shortCircuit: true };
-    if (specifier === "@/app/portal/b2b/cartera/soportes-actions") return { url: datos(stub(["subirSoporte", "reemplazarSoporte", "retirarSoporte", "corregirSoporte", "urlSoporteAliado"])), shortCircuit: true };
+    if (specifier === "@/app/portal/b2b/cartera/soportes-actions") return { url: datos(stub(["subirSoporte", "reemplazarSoporte", "retirarSoporte", "corregirSoporte", "urlSoporteAliado", "eliminarSoporteRechazado"])), shortCircuit: true };
     return nextResolve(specifier, context);
   },
 });
@@ -84,7 +84,7 @@ test("interno: un rechazo que el servidor niega muestra el error y no oculta nad
 });
 
 test("interno: el rechazado sale de la lista activa y vive en «Rechazados» (archivo, motivo, quién, cuándo, aviso, estado de corrección); NO en el historial común", async () => {
-  await montar(h(SoportesPagoInterno, { soportes: [vigente, rechazado], abonos: 1, puedeRechazar: true, avisos: { 10: { estado: "enviado", intentos: 1 } }, nombres: { "u-ger": "Gerente Uno" } }));
+  await montar(h(SoportesPagoInterno, { soportes: [vigente, rechazado], abonos: 1, puedeRechazar: true, avisos: { 10: { avisoId: 10, estado: "enviado", intentos: 1, nombreOriginal: "mal-contrato.pdf", motivo: "Es de otro contrato", creadoEn: "2026-11-21T16:30:00Z" } }, nombres: { "u-ger": "Gerente Uno" } }));
   const activa = container.querySelector("ul") as HTMLUListElement;
   assert.match(activa.textContent ?? "", /transferencia-A\.pdf/); assert.ok(!(activa.textContent ?? "").includes("mal-contrato.pdf"), "el rechazado no está en la lista activa");
   assert.match(texto(), /Vigentes 1 de 2 permitidos/, "el rechazado no cuenta como vigente");
@@ -97,16 +97,17 @@ test("interno: el rechazado sale de la lista activa y vive en «Rechazados» (ar
 
 test("interno: aviso fallido → «Reintentar aviso» (solo con permiso y por debajo de 5 intentos); corregido → muestra el soporte que lo corrige", async () => {
   R.reintentarAvisoRechazo = async () => ({ ok: true, aviso: { estado: "enviado", enviados: 1, mensaje: "Aviso enviado a 1 cuenta(s) del aliado." } });
-  await montar(h(SoportesPagoInterno, { soportes: [vigente, rechazado], abonos: 1, puedeRechazar: true, avisos: { 10: { estado: "fallido", intentos: 2 } } }));
+  const avisoFallido = (intentos: number) => ({ avisoId: 10, estado: "fallido" as const, intentos, nombreOriginal: "mal-contrato.pdf", motivo: "Es de otro contrato", creadoEn: "2026-11-21T16:30:00Z" });
+  await montar(h(SoportesPagoInterno, { soportes: [vigente, rechazado], abonos: 1, puedeRechazar: true, avisos: { 10: avisoFallido(2) } }));
   assert.match(texto(), /el correo no salió \(intentos: 2 de 5\)/);
   await clic(boton(/Reintentar aviso/)!);
   assert.deepEqual(llamadas("reintentarAvisoRechazo"), [["reintentarAvisoRechazo", 10]]);
   assert.match(texto(), /Aviso enviado a 1 cuenta\(s\)/);
   await act(async () => { root!.unmount(); }); container.remove();
-  await montar(h(SoportesPagoInterno, { soportes: [vigente, rechazado], abonos: 1, puedeRechazar: false, avisos: { 10: { estado: "fallido", intentos: 2 } } }));
+  await montar(h(SoportesPagoInterno, { soportes: [vigente, rechazado], abonos: 1, puedeRechazar: false, avisos: { 10: avisoFallido(2) } }));
   assert.equal(boton(/Reintentar aviso/), undefined, "sin permiso no hay reintento");
   await act(async () => { root!.unmount(); }); container.remove();
-  await montar(h(SoportesPagoInterno, { soportes: [vigente, rechazado], abonos: 1, puedeRechazar: true, avisos: { 10: { estado: "fallido", intentos: 5 } } }));
+  await montar(h(SoportesPagoInterno, { soportes: [vigente, rechazado], abonos: 1, puedeRechazar: true, avisos: { 10: avisoFallido(5) } }));
   assert.equal(boton(/Reintentar aviso/), undefined, "agotados los 5 intentos no se ofrece reintentar");
   await act(async () => { root!.unmount(); }); container.remove();
   const correccion = { ...base, id: 11, nombre_original: "bueno.pdf", corrige_id: 10 };
@@ -132,6 +133,48 @@ test("aliado: ve el soporte rechazado con el motivo y «Corregir soporte»; eleg
   assert.deepEqual(llamadas("corregirSoporte"), [["corregirSoporte", { formData: { archivo: "FILE:bueno.pdf", id: "10" } }, { "DTM-9301": "uid" }]]);
   assert.equal(llamadas("reemplazarSoporte").length + llamadas("subirSoporte").length, 0, "no usa las otras acciones");
   assert.match(texto(), /Soporte corregido enviado/);
+});
+
+test("aliado: «Eliminar soporte» pide confirmación, llama a eliminarSoporteRechazado con el id del rechazado y muestra el resultado", async () => {
+  R.eliminarSoporteRechazado = async () => ({ ok: true });
+  dom.window.confirm = () => true;
+  await montar(h(SoportesPago, { contratos: [contrato({ rechazados: rech })], maximo: 4_000_000, maximoTexto: "4 MB" }));
+  const r = container.querySelector("[data-testid=rechazado-10]")!;
+  await clic(r.querySelector("button")!);
+  assert.deepEqual(llamadas("eliminarSoporteRechazado"), [["eliminarSoporteRechazado", 10, { "DTM-9301": "uid" }]]);
+  assert.match(texto(), /Soporte eliminado\. Ya puedes subir el comprobante correcto\./);
+});
+
+test("aliado: cancelar la confirmación de «Eliminar soporte» no llama al servidor", async () => {
+  dom.window.confirm = () => false;
+  await montar(h(SoportesPago, { contratos: [contrato({ rechazados: rech })], maximo: 4_000_000, maximoTexto: "4 MB" }));
+  const r = container.querySelector("[data-testid=rechazado-10]")!;
+  await clic(r.querySelector("button")!);
+  assert.equal(llamadas("eliminarSoporteRechazado").length, 0, "cancelar el confirm() no debe disparar la Server Action");
+});
+
+test("aliado: un rechazo que un error de servidor al eliminar muestra el mensaje y deja el soporte disponible para reintentar", async () => {
+  R.eliminarSoporteRechazado = async () => ({ ok: false, error: "No se pudo eliminar el archivo. Inténtalo de nuevo." });
+  dom.window.confirm = () => true;
+  await montar(h(SoportesPago, { contratos: [contrato({ rechazados: rech })], maximo: 4_000_000, maximoTexto: "4 MB" }));
+  const r = container.querySelector("[data-testid=rechazado-10]")!;
+  await clic(r.querySelector("button")!);
+  assert.match(container.querySelector("[role=alert]")?.textContent ?? "", /No se pudo eliminar el archivo/);
+  assert.ok(container.querySelector("[data-testid=rechazado-10]"), "el rechazado sigue ahí para reintentar (no se asume éxito)");
+});
+
+test("aliado: 354 — los avisos de rechazo son DURADEROS: se listan aunque el soporte original ya no exista, con motivo y nombre de archivo", async () => {
+  await montar(h(SoportesPago, {
+    contratos: [contrato({ rechazados: [], avisos: [{ id: 30, nombre_original: "viejo-rechazado.pdf", motivo: "Comprobante de otro contrato", creado_en: "2026-11-22T10:00:00Z" }] })],
+    maximo: 4_000_000, maximoTexto: "4 MB",
+  }));
+  const resumen = [...container.querySelectorAll("summary")].find((s) => /Avisos de soportes rechazados/.test(s.textContent ?? ""))!;
+  assert.match(resumen.textContent ?? "", /Avisos de soportes rechazados \(1\)/);
+  const a = container.querySelector("[data-testid=aviso-30]")!;
+  assert.ok((a.textContent ?? "").includes("viejo-rechazado.pdf"));
+  assert.ok((a.textContent ?? "").includes("Comprobante de otro contrato"));
+  // No hay ninguna fila "rechazado-" para este soporte: ya se eliminó, pero el aviso sigue ahí.
+  assert.equal(container.querySelector("[data-testid=rechazado-30]"), null);
 });
 
 test("aliado: sin cupo (lleno por otros soportes) «Corregir» se deshabilita y explica la salida (reemplazar uno); sin rechazos no hay aviso", async () => {

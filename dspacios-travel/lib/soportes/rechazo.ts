@@ -23,24 +23,30 @@ export function urlSoportesPortal(env: Record<string, string | undefined> = proc
 
 export type DatosCorreoRechazo = { numeroVisible: string; archivo: string; motivo: string; url: string; nombre?: string | null };
 
-/** Mensaje al aliado: contrato, nombre del archivo que él mismo subió, motivo y enlace. Sin montos, sin cliente, sin datos del contrato. */
+/**
+ * Mensaje al aliado: contrato, nombre del archivo que él mismo subió, motivo y enlace. Sin montos, sin cliente, sin
+ * datos del contrato. Texto base exacto pedido por el dueño: «Tu soporte de abono fue rechazado. Motivo: [motivo].
+ * Elimina el soporte rechazado y sube el comprobante correcto.» — con el contrato/archivo/enlace como contexto
+ * adicional alrededor (354: ahora también explica que puede CORREGIR o ELIMINAR el soporte rechazado).
+ */
 export function construirCorreoRechazo(d: DatosCorreoRechazo): { asunto: string; html: string; texto: string } {
   const saludo = d.nombre?.trim() ? `Hola ${d.nombre.trim()},` : "Hola,";
   const asunto = `Soporte de pago rechazado · Contrato ${d.numeroVisible}`;
+  const base = `Tu soporte de abono fue rechazado. Motivo: ${d.motivo}. Elimina el soporte rechazado y sube el comprobante correcto.`;
   const texto = [
     saludo, "",
-    `El equipo revisó el soporte de pago «${d.archivo}» del contrato ${d.numeroVisible} y lo rechazó.`,
-    `Motivo: ${d.motivo}`, "",
-    `Para corregirlo, entra a tu portal y sube el archivo correcto en «Soportes de pago»: ${d.url}`, "",
+    base, "",
+    `Contrato ${d.numeroVisible} · archivo «${d.archivo}».`,
+    `Entra a tu portal, en «Soportes de pago»: ${d.url}`, "",
     "Este mensaje no confirma ni cambia ningún pago: el soporte es solo evidencia que el equipo revisa.",
-    "El archivo rechazado queda guardado en el historial del equipo.",
+    "El archivo rechazado queda guardado en el historial del equipo hasta que lo elimines.",
   ].join("\n");
   const html = [
     `<p>${esc(saludo)}</p>`,
-    `<p>El equipo revisó el soporte de pago <strong>«${esc(d.archivo)}»</strong> del contrato <strong>${esc(d.numeroVisible)}</strong> y lo rechazó.</p>`,
-    `<p><strong>Motivo:</strong> ${esc(d.motivo)}</p>`,
-    `<p>Para corregirlo, entra a tu portal y sube el archivo correcto en «Soportes de pago»:<br><a href="${esc(d.url)}">${esc(d.url)}</a></p>`,
-    `<p style="color:#666;font-size:12px">Este mensaje no confirma ni cambia ningún pago: el soporte es solo evidencia que el equipo revisa. El archivo rechazado queda guardado en el historial del equipo.</p>`,
+    `<p>${esc(base)}</p>`,
+    `<p>Contrato <strong>${esc(d.numeroVisible)}</strong> · archivo <strong>«${esc(d.archivo)}»</strong>.</p>`,
+    `<p>Entra a tu portal, en «Soportes de pago»:<br><a href="${esc(d.url)}">${esc(d.url)}</a></p>`,
+    `<p style="color:#666;font-size:12px">Este mensaje no confirma ni cambia ningún pago: el soporte es solo evidencia que el equipo revisa. El archivo rechazado queda guardado en el historial del equipo hasta que lo elimines.</p>`,
   ].join("");
   return { asunto, html, texto };
 }

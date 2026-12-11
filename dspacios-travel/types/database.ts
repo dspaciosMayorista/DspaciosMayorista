@@ -955,16 +955,26 @@ export type Database = {
           archivado_en: string | null;
           /** 345: soporte rechazado que esta fila corrige. */
           corrige_id: number | null;
+          /** 354: abono para el que este soporte quedó ACEPTADO como evidencia. No nulo bloquea retirar/reemplazar/rechazar/eliminar. */
+          abono_id: number | null;
+          aceptado_en: string | null;
+          aceptado_por: string | null;
+          /** 354: reserva de borrado real (paso 1 de soporte_eliminar_reclamar), ANTES de tocar Storage. */
+          eliminacion_iniciada_en: string | null;
+          eliminacion_por: string | null;
         };
         /** Solo lectura: se escribe únicamente con las funciones soporte_* (migración 281). */
         Insert: never;
         Update: never;
         Relationships: [];
       };
-      /** 345: estado del correo al aliado por un soporte rechazado. Solo lectura: se escribe con soporte_rechazar / soporte_rechazo_aviso_*. */
+      /** 345/354: estado del correo al aliado por un soporte rechazado. Solo lectura: se escribe con soporte_rechazar / soporte_rechazo_aviso_*. */
       soporte_rechazo_aviso: {
         Row: {
-          soporte_id: number;
+          /** 354: identificador DURADERO — PK desde la 354 (antes la PK era soporte_id). El reintento opera por este id. */
+          id: number;
+          /** 354: nullable — queda NULL si el soporte original se eliminó (soporte_eliminar_cerrar). */
+          soporte_id: number | null;
           estado: "pendiente" | "enviando" | "enviado" | "fallido" | "sin_destinatario";
           intentos: number;
           destinatarios: number | null;
@@ -972,6 +982,20 @@ export type Database = {
           enviado_en: string | null;
           error: string | null;
           creado_en: string;
+          /** 354: desnormalizados al nacer — sobreviven al borrado del soporte original. */
+          tenant: string;
+          /** 354: SOLO etiqueta histórica — nunca usar para resolver destinatarios/propiedad (el DTM puede reutilizarse, #75/287). */
+          numero_contrato_al_rechazar: string;
+          /** 354: identidad ESTABLE del contrato (284) al momento del rechazo — distingue de un contrato nuevo que reutilice el mismo DTM.
+           * NULLABLE: un aviso histórico cuya identidad no se pudo demostrar en el backfill queda así para siempre (conservado, nunca
+           * mostrado/reenviado — ver el gate en f354_destinatarios_rechazo y en avisosRechazoPortal). */
+          contrato_uid: string | null;
+          /** 354: identidad ORIGINAL del aliado, snapshot al momento del rechazo — nunca re-derivada de `ventas` después. */
+          aliado_id: number | null;
+          b2b_usuario_id: string | null;
+          nombre_original: string;
+          motivo: string;
+          subido_por: string;
         };
         Insert: never;
         Update: never;
@@ -4551,6 +4575,7 @@ export type Database = {
         Args: { p_id: number; p_actor: string; p_path: string; p_nombre: string; p_mime: string; p_size: number; p_sha: string };
         Returns: Json;
       };
+      // Migración 354: `p_id` pasa a ser el id PROPIO del aviso (soporte_rechazo_aviso.id), no el id del soporte — sigue funcionando si el soporte ya se eliminó.
       soporte_rechazo_aviso_reclamar: {
         Args: { p_id: number };
         Returns: Json | null;
@@ -4558,6 +4583,23 @@ export type Database = {
       soporte_rechazo_aviso_cerrar: {
         Args: { p_id: number; p_estado: string; p_destinatarios: number; p_error: string | null };
         Returns: undefined;
+      };
+      // Migración 354: eliminar un soporte RECHAZADO (archivo + fila), en dos pasos (reservar en base → Storage, en la app → confirmar).
+      soporte_eliminar_reclamar: {
+        Args: { p_id: number; p_actor: string };
+        Returns: Json;
+      };
+      soporte_eliminar_cerrar: {
+        Args: { p_id: number; p_actor: string };
+        Returns: undefined;
+      };
+      // Migración 354: registrar_abono_moneda (313) + vincular un soporte como evidencia aceptada, en UNA transacción.
+      registrar_abono_con_soporte: {
+        Args: {
+          p_numero: string; p_tenant: string; p_actor: string; p_monto_cop: number; p_trm: number | null; p_forma: string | null;
+          p_ref: string | null; p_fecha: string; p_confirmar: boolean; p_operacion: string | null; p_moneda_pago: string | null; p_soporte_id: number;
+        };
+        Returns: Json;
       };
       avisos_reclamar: {
         Args: { p_usuario: string; p_limite?: number };

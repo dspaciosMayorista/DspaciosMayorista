@@ -4,8 +4,8 @@
 // Un soporte NO es un pago: no cambia abonos ni saldos. El límite (soportes vigentes ≤ pagos registrados + 1 adicional) lo impone la base de datos;
 // aquí solo se explica y se evitan clics inútiles. Reemplazar y retirar conservan el historial y el archivo anterior (visible para el equipo interno).
 import { useRef, useState, useTransition } from "react";
-import { FileText, Image as ImagenIcono, Paperclip, RefreshCw, Trash2, ExternalLink, AlertTriangle } from "lucide-react";
-import { subirSoporte, reemplazarSoporte, retirarSoporte, corregirSoporte, urlSoporteAliado } from "@/app/portal/b2b/cartera/soportes-actions";
+import { FileText, Image as ImagenIcono, Paperclip, RefreshCw, Trash2, ExternalLink, AlertTriangle, Bell } from "lucide-react";
+import { subirSoporte, reemplazarSoporte, retirarSoporte, corregirSoporte, eliminarSoporteRechazado, urlSoporteAliado } from "@/app/portal/b2b/cartera/soportes-actions";
 import { estaExcedido, cabeUnoNuevo, maximoSoportes } from "@/lib/soportes/archivo";
 import { numeroVisible } from "@/lib/tenant";
 import type { IdentidadContrato } from "@/lib/contrato/identidad";
@@ -13,7 +13,12 @@ import type { IdentidadContrato } from "@/lib/contrato/identidad";
 export type SoporteVista = { id: number; nombre_original: string; mime: string; size_bytes: number; subido_en: string };
 /** S339-02: soporte que el equipo RECHAZÓ y aún no tiene corrección (con el motivo que escribió quien lo rechazó). */
 export type SoporteRechazadoVista = { id: number; nombre_original: string; motivo: string; rechazado_en: string };
-export type ContratoSoportes = { numero: string; cliente: string | null; abonos: number; soportes: SoporteVista[]; rechazados?: SoporteRechazadoVista[]; identidad: IdentidadContrato };
+/** 354: aviso de rechazo DURADERO — sigue disponible aunque el soporte original ya se haya eliminado. */
+export type AvisoRechazoVista = { id: number; nombre_original: string; motivo: string; creado_en: string };
+export type ContratoSoportes = {
+  numero: string; cliente: string | null; abonos: number; soportes: SoporteVista[]; rechazados?: SoporteRechazadoVista[];
+  avisos?: AvisoRechazoVista[]; identidad: IdentidadContrato;
+};
 
 const kb = (b: number) => (b >= 1_000_000 ? `${(b / 1_000_000).toFixed(1)} MB` : `${Math.max(1, Math.round(b / 1000))} KB`);
 
@@ -40,6 +45,7 @@ function TarjetaContrato({ c, maximo }: { c: ContratoSoportes; maximo: number })
   const inputNuevo = useRef<HTMLInputElement>(null);
   const vigentes = c.soportes.length;
   const rechazados = c.rechazados ?? [];
+  const avisos = c.avisos ?? [];
   const excedido = estaExcedido(vigentes, c.abonos);
   const permitidos = maximoSoportes(c.abonos);
   const puedeSubir = cabeUnoNuevo(vigentes, c.abonos);
@@ -95,17 +101,38 @@ function TarjetaContrato({ c, maximo }: { c: ContratoSoportes; maximo: number })
               <p className="flex items-center gap-1.5 text-sm font-semibold text-[#C0392B]"><AlertTriangle size={16} aria-hidden /> Soporte rechazado por el equipo</p>
               <p className="mt-1 truncate text-sm text-gray-800" title={r.nombre_original}>{r.nombre_original} <span className="text-[11px] text-gray-500">· {new Date(r.rechazado_en).toLocaleDateString("es-CO", { dateStyle: "medium" })}</span></p>
               <p className="mt-1 text-sm text-gray-800"><strong>Motivo:</strong> {r.motivo}</p>
-              <p className="mt-1 text-[11px] text-gray-500">Sube el archivo correcto: el rechazado queda en el historial del equipo y no cuenta como vigente. Corregir no registra ni cambia ningún pago.</p>
-              <div className="mt-2">
+              <p className="mt-1 text-[11px] text-gray-500">Puedes subir el archivo correcto corrigiendo este rechazo, o eliminarlo y subir uno nuevo. Corregir o eliminar no registra ni cambia ningún pago, solo el archivo.</p>
+              <div className="mt-2 flex flex-wrap items-center gap-2">
                 <label className={`inline-flex cursor-pointer items-center gap-1.5 rounded-lg bg-[#1D7C9A] px-3 py-1.5 text-xs font-semibold text-white hover:opacity-90 ${pend || !puedeSubir ? "pointer-events-none opacity-40" : ""}`}>
                   <RefreshCw size={14} aria-hidden /> Corregir soporte
                   <input type="file" accept="application/pdf,image/jpeg,image/png" className="sr-only" disabled={pend || !puedeSubir} onChange={(e) => alElegir(e, undefined, r.id)} />
                 </label>
-                {!puedeSubir && <p className="mt-1 text-[11px] text-gray-500">Ya tienes todos los soportes vigentes permitidos: reemplaza uno de ellos con el archivo correcto, o espera a que se registre un pago.</p>}
+                <button
+                  type="button" disabled={pend}
+                  onClick={() => { if (window.confirm("¿Eliminar este soporte rechazado? Se borrará el archivo. Podrás subir el comprobante correcto después.")) correr(() => eliminarSoporteRechazado(r.id, c.identidad), "Soporte eliminado. Ya puedes subir el comprobante correcto."); }}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-red-200 px-3 py-1.5 text-xs font-semibold text-[#C0392B] hover:bg-red-50 disabled:opacity-50"
+                >
+                  <Trash2 size={14} aria-hidden /> Eliminar soporte
+                </button>
               </div>
+              {!puedeSubir && <p className="mt-1 text-[11px] text-gray-500">Ya tienes todos los soportes vigentes permitidos: reemplaza uno de ellos con el archivo correcto, o espera a que se registre un pago.</p>}
             </li>
           ))}
         </ul>
+      )}
+
+      {avisos.length > 0 && (
+        <details className="mt-3">
+          <summary className="flex cursor-pointer items-center gap-1.5 text-xs font-medium text-gray-600"><Bell size={14} aria-hidden /> Avisos de soportes rechazados ({avisos.length})</summary>
+          <ul className="mt-2 space-y-2">
+            {avisos.map((a) => (
+              <li key={a.id} data-testid={`aviso-${a.id}`} className="rounded-lg border border-gray-100 bg-gray-50 px-3 py-2">
+                <p className="truncate text-xs text-gray-700" title={a.nombre_original}>{a.nombre_original} <span className="text-gray-400">· {new Date(a.creado_en).toLocaleDateString("es-CO", { dateStyle: "medium" })}</span></p>
+                <p className="mt-0.5 text-xs text-gray-600">Motivo: {a.motivo}</p>
+              </li>
+            ))}
+          </ul>
+        </details>
       )}
 
       {vigentes > 0 && (

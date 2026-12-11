@@ -8,7 +8,7 @@ import { numeroVisible } from "@/lib/tenant";
 import { resolverContextoPortal, cargarConjuntoPortal, linkPagoPortal } from "@/lib/portal/b2bPortalServidor";
 import { carteraDe, partirCartera } from "@/lib/portal/b2bPortal";
 import { SoportesPago, type ContratoSoportes } from "@/components/portal/SoportesPago";
-import { soportesVigentes, soportesRechazadosPendientes } from "@/lib/soportes/servidor";
+import { soportesVigentes, soportesRechazadosPendientes, avisosRechazoPortal } from "@/lib/soportes/servidor";
 import { identidadDe } from "@/lib/contrato/identidad";
 import { maxBytesSoporte, formatoMaximo } from "@/lib/soportes/archivo";
 
@@ -35,16 +35,24 @@ export default async function PortalCartera({ searchParams }: { searchParams: Pr
     // contrato_uid viene en la MISMA consulta que trajo los contratos, abonos y saldos de esta pantalla (cargarConjuntoPortal), no de una consulta posterior por número.
     const s = await soportesVigentes(propios.map((v) => v.numero_contrato));
     const rech = await soportesRechazadosPendientes(propios.map((v) => v.numero_contrato)); // S339-02: rechazados sin corrección = lo que el aliado debe corregir
-    soportesCompletos = s.completa && rech.completa;
+    // 354: avisos DURADEROS — se leen aparte de `rech` porque siguen disponibles aunque el aliado ya haya eliminado el
+    // soporte original. Se piden por la IDENTIDAD del aliado (ver avisosRechazoPortal), nunca por `numero_contrato`:
+    // emparejar después por `contrato_uid` (no por el número, que se puede reutilizar #75/287) con el contrato vigente.
+    const avisos = await avisosRechazoPortal(ctx);
+    soportesCompletos = s.completa && rech.completa && avisos.completa;
     const abonosPor = new Map<string, number>();
     for (const a of conjunto.abonos) abonosPor.set(a.numero_contrato, (abonosPor.get(a.numero_contrato) ?? 0) + 1);
     contratosSoportes = propios
-      .map((v) => ({
-        numero: v.numero_contrato, cliente: (v as { cliente?: string | null }).cliente ?? null,
-        abonos: abonosPor.get(v.numero_contrato) ?? 0, soportes: s.filas.filter((x) => x.numero_contrato === v.numero_contrato),
-        rechazados: rech.filas.filter((x) => x.numero_contrato === v.numero_contrato).map((x) => ({ id: x.id, nombre_original: x.nombre_original, motivo: x.motivo, rechazado_en: x.rechazado_en })),
-        identidad: identidadDe(v.numero_contrato, (v as { contrato_uid?: string | null }).contrato_uid),
-      }));
+      .map((v) => {
+        const uid = (v as { contrato_uid?: string | null }).contrato_uid ?? null;
+        return {
+          numero: v.numero_contrato, cliente: (v as { cliente?: string | null }).cliente ?? null,
+          abonos: abonosPor.get(v.numero_contrato) ?? 0, soportes: s.filas.filter((x) => x.numero_contrato === v.numero_contrato),
+          rechazados: rech.filas.filter((x) => x.numero_contrato === v.numero_contrato).map((x) => ({ id: x.id, nombre_original: x.nombre_original, motivo: x.motivo, rechazado_en: x.rechazado_en })),
+          avisos: avisos.filas.filter((x) => uid !== null && x.contrato_uid === uid).map((x) => ({ id: x.id, nombre_original: x.nombre_original, motivo: x.motivo, creado_en: x.creado_en })),
+          identidad: identidadDe(v.numero_contrato, uid),
+        };
+      });
     // Un contrato SIN pagos registrados también admite un soporte (el adicional, migración 339): se listan todos los propios.
   }
 

@@ -10,6 +10,7 @@ import { parseIdentidad, uidDeclarado, MENSAJE_IDENTIDAD, type IdentidadContrato
 import { aliadoActual, contratosPropios, contarAbonos, contarVigentes, confirmarRuta, soporteVigenteConHash, sucesorDe, correccionDe, BUCKET_SOPORTES } from "@/lib/soportes/servidor";
 import { cabeUnoNuevo, maxBytesSoporte, nombreSeguro, rutaSoporte, validarArchivo } from "@/lib/soportes/archivo";
 import { mensajeDeBase, precomprobarIdentidad, subirYVincular, type Validado } from "@/lib/soportes/operaciones";
+import { eliminarSoporteRechazado as eliminarOrquestado } from "@/lib/soportes/eliminar";
 
 export type ResultadoSoporte = { ok: true } | { ok: false; error: string };
 const SIN_ACCESO = { ok: false, error: "No tienes acceso a ese contrato." } as const;
@@ -175,6 +176,38 @@ export async function retirarSoporte(id: number, nota: string | undefined, ident
   const ident = parseIdentidad(identidad);
   const { error } = await createAdminClient(ident).rpc("soporte_retirar", { p_id: Number(id), p_actor: s.actor, p_nota: (nota ?? "").slice(0, 500) || null });
   if (error) return { ok: false, error: mensajeDeBase(error) };
+  revalidatePath(RUTA);
+  return { ok: true };
+}
+
+/**
+ * Eliminar un soporte RECHAZADO (354): borra el archivo de Storage y la fila. Solo el aliado dueño del contrato, solo
+ * si está rechazado, sin corrección propia y sin estar aceptado (vinculado a un abono) — todo lo valida la base,
+ * en dos pasos (reservar en base → Storage → confirmar) porque Storage no comparte transacción con Postgres.
+ * Reintentable: si falla el borrado del archivo, la reserva queda puesta y el siguiente intento repite desde ahí.
+ */
+export async function eliminarSoporteRechazado(id: number, identidad: IdentidadContrato): Promise<ResultadoSoporte> {
+  const s = await soporteDelAliado(id, identidad);
+  if (!s.ok) return s;
+  const admin = createAdminClient(parseIdentidad(identidad));
+  const bucket = createAdminClient() /* identidad:n/a — Storage, sin tablas de contrato */.storage.from(BUCKET_SOPORTES);
+  const r = await eliminarOrquestado(Number(id), s.actor, {
+    reclamar: async (idSoporte, actor) => {
+      const { data, error } = await admin.rpc("soporte_eliminar_reclamar", { p_id: idSoporte, p_actor: actor });
+      return { data: (data as { id: number; numero_contrato: string; path: string } | null) ?? null, error: error ? { message: error.message } : null };
+    },
+    borrarStorage: async (path) => {
+      const { error } = await bucket.remove([path]);
+      // "No encontrado" = éxito: un intento anterior ya lo borró (reintento tras un fallo al confirmar).
+      if (error && /not.?found/i.test(error.message)) return { error: null };
+      return { error: error ? { message: error.message } : null };
+    },
+    cerrar: async (idSoporte, actor) => {
+      const { error } = await admin.rpc("soporte_eliminar_cerrar", { p_id: idSoporte, p_actor: actor });
+      return { error: error ? { message: error.message } : null };
+    },
+  });
+  if (!r.ok) return { ok: false, error: r.error };
   revalidatePath(RUTA);
   return { ok: true };
 }
