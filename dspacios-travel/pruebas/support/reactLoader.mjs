@@ -360,7 +360,9 @@ export async function resolve(specifier, context, nextResolve) {
        context.parentURL?.endsWith("/dashboard/tarifario/actions.ts") ||
        // Acciones reales de inventario de vuelos (pruebas/vuelosOperacionesActions.react.ts).
        context.parentURL?.endsWith("/dashboard/vuelos/actions.ts") ||
-       context.parentURL?.endsWith("/lib/roles.ts"))) {
+       context.parentURL?.endsWith("/lib/roles.ts") ||
+       // Ficha común de destino del CMS (pruebas/guardarFichaDestinoAction.react.ts).
+       context.parentURL?.endsWith("/cms/actions.ts"))) {
     return { url: STUB_SUPABASE_SERVER, shortCircuit: true };
   }
   if (specifier === "next/cache" &&
@@ -369,7 +371,8 @@ export async function resolve(specifier, context, nextResolve) {
        context.parentURL?.endsWith("/voucher-actions.ts") ||
        context.parentURL?.endsWith("/gestion-actions.ts") ||
        context.parentURL?.endsWith("/dashboard/tarifario/actions.ts") ||
-       context.parentURL?.endsWith("/dashboard/vuelos/actions.ts"))) {
+       context.parentURL?.endsWith("/dashboard/vuelos/actions.ts") ||
+       context.parentURL?.endsWith("/cms/actions.ts"))) {
     return { url: STUB_NEXT_CACHE, shortCircuit: true };
   }
   if (specifier === "./actions" && context.parentURL?.endsWith("/paquetes/total/PaqueteTotalForm.tsx")) {

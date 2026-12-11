@@ -7,6 +7,8 @@ import type { PaginaConSecciones, PaginaNodo } from "./tipos";
 import { PaginasTree } from "./editors/PaginasTree";
 import { PaginaEditor } from "./editors/PaginaEditor";
 import { LienzoVivo } from "./editors/LienzoVivo";
+import { DestinoForm } from "./editors/DestinoForm";
+import { usaPlantillaDestino } from "@/lib/sitio/destinoFicha";
 import { TestimoniosEditor } from "./editors/TestimoniosEditor";
 import { BlogEditor } from "./editors/BlogEditor";
 import { ConfigEditor } from "./editors/ConfigEditor";
@@ -151,13 +153,22 @@ export function CmsClient({
                   </div>
                 </details>
 
-                <LienzoVivo
-                  pagina={paginaSel}
-                  paginas={paginas}
-                  sitio={sitio}
-                  previewSrc={previewSrc}
-                  onChanged={recargar}
-                />
+                {usaPlantillaDestino(paginaSel.tipo, paginaSel.ficha_destino_activa) ? (
+                  <DestinoForm
+                    pagina={paginaSel}
+                    previewSrc={previewSrc}
+                    config={sitio.config}
+                    onChanged={recargar}
+                  />
+                ) : (
+                  <LienzoVivo
+                    pagina={paginaSel}
+                    paginas={paginas}
+                    sitio={sitio}
+                    previewSrc={previewSrc}
+                    onChanged={recargar}
+                  />
+                )}
               </>
             ) : (
               <div className="rounded-xl border border-dashed border-gray-300 bg-white p-8 text-center text-sm text-gray-400">

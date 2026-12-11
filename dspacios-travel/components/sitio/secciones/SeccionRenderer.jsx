@@ -12,6 +12,7 @@ import Actividades from '@/components/sitio/secciones/Actividades';
 import Plan from '@/components/sitio/secciones/Plan';
 import Flyers from '@/components/sitio/secciones/Flyers';
 import ConsultaDisponibilidad from '@/components/sitio/secciones/ConsultaDisponibilidad';
+import Aviso from '@/components/sitio/secciones/Aviso';
 
 // Mapa tipo de sección → componente. Exportado para que el CMS reúse el mismo
 // renderer en su vista previa.
@@ -29,6 +30,7 @@ export const SECCION_COMPONENTES = {
   plan: Plan,
   flyers: Flyers,
   consulta_disponibilidad: ConsultaDisponibilidad,
+  aviso: Aviso,
 };
 
 // Renderiza UNA sección. `contexto` agrupa los datos auxiliares (hijos,
