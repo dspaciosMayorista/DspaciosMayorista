@@ -3,6 +3,7 @@
 import { createClient } from "@/lib/supabase/server";
 import { revalidatePath } from "next/cache";
 import type { Json } from "@/types/database";
+import { validarFichaDestino, type FichaDestino } from "@/lib/sitio/destinoFicha";
 
 type Result = { ok: true } | { ok: false; error: string };
 type ResultId = { ok: true; id: number } | { ok: false; error: string };
@@ -36,6 +37,7 @@ const TIPOS_SECCION = [
   "plan",
   "flyers",
   "consulta_disponibilidad",
+  "aviso",
 ] as const;
 
 // Revalida el sitio público (home + slug afectado) y el propio CMS.
@@ -418,6 +420,76 @@ export async function moverSeccion(
     await auth.sb.from("web_secciones").update({ orden: a.orden }).eq("id", a.id);
     return { ok: false, error: e2.message };
   }
+  revalidarSitio();
+  return { ok: true };
+}
+
+// ───────────────── FICHA COMÚN DE DESTINO (formulario único) ─────────────────
+// Reemplaza, para páginas tipo 'destino', las acciones genéricas de arriba
+// (crearSeccion/actualizarSeccion/reordenarSecciones una por una) por UN solo
+// guardado atómico desde el punto de vista del formulario: hero, plan, texto
+// y el aviso opcional, siempre en ese orden y bajo las mismas reglas de
+// obligatorio (`validarFichaDestino`, compartida con el formulario y con la
+// plantilla pública). No crea una tabla nueva: sigue usando `web_secciones`
+// con los tipos `hero`/`plan`/`texto`/`aviso` ya existentes.
+//
+// El guardado en sí lo hace `guardar_ficha_destino` (migración 359) en UNA
+// sola llamada RPC — Postgres la ejecuta como una única transacción: si
+// cualquier bloque falla (incluido el del aviso, el último), TODO lo que esta
+// llamada haya tocado se revierte, nunca queda hero/plan/texto a medio
+// guardar. Esta Server Action valida primero en el servidor (mensaje rápido
+// para los casos obvios, sin gastar la llamada a la base) pero nunca confía
+// SOLO en eso: la función de la base vuelve a validar todo.
+export async function guardarFichaDestino(
+  paginaId: number,
+  input: FichaDestino
+): Promise<Result> {
+  const auth = await exigirSuperadmin();
+  if (!auth.ok) return auth;
+  const { sb } = auth;
+
+  const errores = validarFichaDestino(input);
+  const primerError = Object.values(errores)[0];
+  if (primerError) return { ok: false, error: primerError };
+
+  // Solo para poder revalidar el slug correcto al final — la propia RPC ya
+  // valida (dentro de su transacción) que la página exista y sea 'destino'.
+  const { data: pagina } = await sb
+    .from("web_paginas")
+    .select("slug")
+    .eq("id", paginaId)
+    .maybeSingle();
+
+  const { error } = await sb.rpc("guardar_ficha_destino", {
+    p_pagina_id: paginaId,
+    p_hero_subtitulo: input.heroSubtitulo,
+    p_hero_imagen: input.heroImagen,
+    p_incluye: input.incluye,
+    p_no_incluye: input.noIncluye,
+    p_texto_titulo: input.textoTitulo,
+    p_texto_cuerpo: input.textoCuerpo,
+    p_aviso: input.aviso,
+  });
+  if (error) return { ok: false, error: error.message };
+
+  revalidarSitio(pagina?.slug ?? null);
+  return { ok: true };
+}
+
+// Interruptor de activación del piloto (migración 359): solo tiene efecto
+// real cuando la página es tipo 'destino' — en cualquier otro tipo queda
+// guardado pero sin consecuencia (usaPlantillaDestino también exige el tipo).
+export async function activarFichaDestino(
+  id: number,
+  activa: boolean
+): Promise<Result> {
+  const auth = await exigirSuperadmin();
+  if (!auth.ok) return auth;
+  const { error } = await auth.sb
+    .from("web_paginas")
+    .update({ ficha_destino_activa: activa })
+    .eq("id", id);
+  if (error) return { ok: false, error: error.message };
   revalidarSitio();
   return { ok: true };
 }

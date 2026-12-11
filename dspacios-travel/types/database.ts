@@ -4166,8 +4166,11 @@ export type Database = {
         Relationships: [];
       };
       web_paginas: {
-        Row: { id: number; parent_id: number | null; slug: string; titulo: string; etiqueta_menu: string | null; tipo: string; es_grupo_menu: boolean; en_menu: boolean; orden: number; seo_titulo: string | null; seo_descripcion: string | null; imagen_portada: string | null; activo: boolean; created_at: string; updated_at: string };
-        Insert: { id?: number; parent_id?: number | null; slug: string; titulo: string; etiqueta_menu?: string | null; tipo?: string; es_grupo_menu?: boolean; en_menu?: boolean; orden?: number; seo_titulo?: string | null; seo_descripcion?: string | null; imagen_portada?: string | null; activo?: boolean; created_at?: string; updated_at?: string };
+        // Migración 359: ficha_destino_activa — solo tiene efecto si tipo='destino'. true =
+        // la página usa la plantilla pública fija (DestinoTemplate) y el formulario común
+        // (DestinoForm) en el CMS; false = sigue con el lienzo libre (LienzoVivo), sin cambios.
+        Row: { id: number; parent_id: number | null; slug: string; titulo: string; etiqueta_menu: string | null; tipo: string; es_grupo_menu: boolean; en_menu: boolean; orden: number; seo_titulo: string | null; seo_descripcion: string | null; imagen_portada: string | null; activo: boolean; ficha_destino_activa: boolean; created_at: string; updated_at: string };
+        Insert: { id?: number; parent_id?: number | null; slug: string; titulo: string; etiqueta_menu?: string | null; tipo?: string; es_grupo_menu?: boolean; en_menu?: boolean; orden?: number; seo_titulo?: string | null; seo_descripcion?: string | null; imagen_portada?: string | null; activo?: boolean; ficha_destino_activa?: boolean; created_at?: string; updated_at?: string };
         Update: Partial<Database["public"]["Tables"]["web_paginas"]["Insert"]>;
         Relationships: [];
       };
@@ -4769,6 +4772,24 @@ export type Database = {
       // publicada, o simplemente invalidada por un cambio de fuente distinto que dejó el paquete en 'pendiente').
       marcar_fallo_inicio_automatico: {
         Args: { p_paquete_id: number; p_error: string; p_generacion_observada: number; p_revision_observada: number };
+        Returns: undefined;
+      };
+      // Migración 359: guarda hero/plan/texto/aviso de una página tipo 'destino' Y ACTIVADA
+      // (ficha_destino_activa) en UNA sola transacción (atómico — un fallo en cualquier
+      // bloque, incluido el aviso, revierte todo). Bloquea la fila de web_paginas con FOR
+      // UPDATE antes de leer sus secciones, serializando dos guardados concurrentes.
+      // SECURITY INVOKER, sujeta a la RLS de web_secciones (migración 079).
+      guardar_ficha_destino: {
+        Args: {
+          p_pagina_id: number;
+          p_hero_subtitulo: string;
+          p_hero_imagen: string;
+          p_incluye: string[];
+          p_no_incluye: string[];
+          p_texto_titulo: string;
+          p_texto_cuerpo: string;
+          p_aviso: string;
+        };
         Returns: undefined;
       };
       // Migración 164. RPC de dinero de los pagos previos de una cotización.

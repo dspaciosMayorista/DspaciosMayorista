@@ -41,6 +41,9 @@ export type Pagina = {
   seoTitulo: string | null;
   seoDescripcion: string | null;
   imagenPortada: string | null;
+  // 359: solo importa cuando tipo === 'destino' (ver usaPlantillaDestino en
+  // lib/sitio/destinoFicha.ts). El fallback estático nunca la trae → false.
+  fichaDestinoActiva: boolean;
   secciones: Seccion[];
 };
 
@@ -108,6 +111,7 @@ function fbPagina(slug: string): Pagina | null {
     seoTitulo: null,
     seoDescripcion: null,
     imagenPortada: p.imagenPortada,
+    fichaDestinoActiva: false,
     secciones: p.secciones
       .slice()
       .sort((a, b) => a.orden - b.orden)
@@ -182,7 +186,7 @@ export async function getPagina(slug: string): Promise<Pagina | null> {
     const { data: pagina, error } = await sb
       .from("web_paginas")
       .select(
-        "id, slug, titulo, tipo, seo_titulo, seo_descripcion, imagen_portada, activo"
+        "id, slug, titulo, tipo, seo_titulo, seo_descripcion, imagen_portada, activo, ficha_destino_activa"
       )
       .eq("slug", realSlug)
       .eq("activo", true)
@@ -204,6 +208,7 @@ export async function getPagina(slug: string): Promise<Pagina | null> {
       seoTitulo: pagina.seo_titulo,
       seoDescripcion: pagina.seo_descripcion,
       imagenPortada: pagina.imagen_portada,
+      fichaDestinoActiva: !!pagina.ficha_destino_activa,
       secciones: (secciones ?? []).map((s) => ({
         id: s.id,
         tipo: (s.tipo as SeccionTipo) ?? "texto",

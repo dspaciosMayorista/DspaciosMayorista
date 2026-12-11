@@ -1,13 +1,24 @@
 import React from 'react';
 import SeccionRenderer from '@/components/sitio/secciones/SeccionRenderer';
+import DestinoTemplate from '@/components/sitio/secciones/DestinoTemplate';
 import { getHijos } from '@/lib/sitio/paginas';
 import { getTestimonios, getBlog, getDestinos } from '@/lib/sitio/cms';
+import { usaPlantillaDestino } from '@/lib/sitio/destinoFicha';
 
 // Server component: dada una `pagina` (con sus secciones) y la `config`, carga
 // SOLO los datos auxiliares que sus secciones necesitan y renderiza todo en
 // orden mediante SeccionRenderer.
 export default async function PaginaRenderer({ pagina, config }) {
   if (!pagina) return null;
+
+  // Piloto: SOLO las páginas de destino con `ficha_destino_activa=true` usan
+  // la plantilla pública fija (hero → plan → actividades → aviso opcional).
+  // Las que aún no se han adaptado siguen exactamente con el camino genérico
+  // de abajo (el mismo lienzo libre de siempre) — "conserva la página actual".
+  if (usaPlantillaDestino(pagina.tipo, pagina.fichaDestinoActiva)) {
+    return <DestinoTemplate pagina={pagina} config={config} />;
+  }
+
   const secciones = pagina.secciones || [];
   const tipos = new Set(secciones.map((s) => s.tipo));
 

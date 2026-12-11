@@ -6,7 +6,7 @@ import {
   Image as ImageIcon, Type, Images, LayoutGrid, Sparkles, Quote, Newspaper,
   MousePointerClick, Mail, MapPin, ClipboardCheck, FileImage, CalendarSearch,
   GripVertical, SlidersHorizontal, Copy, Eye, EyeOff, Trash2, Plus,
-  Monitor, Smartphone, type LucideIcon,
+  Monitor, Smartphone, AlertTriangle, type LucideIcon,
 } from "lucide-react";
 // El sitio se renderiza con los MISMOS componentes del público (.jsx).
 import SeccionRenderer from "@/components/sitio/secciones/SeccionRenderer";
@@ -39,6 +39,7 @@ const BLOQUES: Record<string, { Icon: LucideIcon; label: string }> = {
   plan: { Icon: ClipboardCheck, label: "Plan incluye / no incluye" },
   flyers: { Icon: FileImage, label: "Flyers" },
   consulta_disponibilidad: { Icon: CalendarSearch, label: "Consulta disponibilidad" },
+  aviso: { Icon: AlertTriangle, label: "Aviso destacado" },
 };
 const meta = (t: string) => BLOQUES[t] ?? { Icon: LayoutGrid, label: t };
 
