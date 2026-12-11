@@ -4,7 +4,7 @@ import { createClient } from "@/lib/supabase/server";
 import { Logo } from "@/components/Logo";
 import { LogoutButton } from "../(dashboard)/LogoutButton";
 import { tenantContext } from "@/lib/tenant.server";
-import { Contact, Send, Upload, Settings, Megaphone, Users, Inbox, UserSearch, FileUser, Handshake } from "lucide-react";
+import { Contact, Send, Upload, Settings, Megaphone, Users, Inbox, UserSearch, FileUser, Handshake, MessageCircleQuestion } from "lucide-react";
 
 const NAV = [
   { href: "/crm", label: "Contactos", Icon: Contact },
@@ -12,6 +12,10 @@ const NAV = [
   // menú NO autoriza: cada ruta y action de /crm/leads validan rol por su
   // cuenta, porque el layout solo exige sesión.
   { href: "/crm/leads", label: "Leads", Icon: Inbox },
+  // Asistente del Portal B2B (#56-portal-b2b, migración 358): bandeja de las conversaciones que
+  // pidieron un asesor. Misma regla del comentario de arriba — la entrada NO autoriza, la página
+  // y las actions de /crm/asistente validan rol por su cuenta (CRM_LEAD_ROLES).
+  { href: "/crm/asistente", label: "Asistente", Icon: MessageCircleQuestion },
   // Deliberadamente SEPARADO de "Contactos": pasajeros de contrato_pasajeros,
   // nunca destinatarios de campaña por defecto (migración 187, rama CRM
   // pasajeros de contratos — ver PasajerosContratoPage).

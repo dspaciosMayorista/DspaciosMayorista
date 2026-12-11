@@ -4,6 +4,7 @@ import { CreditCard, FileText, House, ClipboardList, ReceiptText, Wallet, Users,
 import { Logo } from "@/components/Logo";
 import { LogoutButton } from "@/app/(dashboard)/LogoutButton";
 import { CampanaAvisos } from "@/components/avisos/CampanaAvisos";
+import { AsistenteAyuda } from "@/components/portal/asistente/AsistenteAyuda";
 import s from "./vidrio.module.css";
 
 export type PestanaPortal = "inicio" | "cotizaciones" | "ventas" | "clientes" | "cartera" | "documentos" | "agentes" | "perfil";
@@ -104,6 +105,8 @@ export function PortalShell({ children, nombre, rol, detalle, activa, mostrarAge
                   </a>
                 )}
                 {activa && <CampanaAvisos />}
+                {/* #56-portal-b2b: solo con sesión de aliado activa (resuelto de nuevo por el servidor en cada llamada del widget). */}
+                {activa && <AsistenteAyuda />}
                 {activa && (
                   <Link href="/cuenta/contrasena" className={s.btnVidrio}>
                     <KeyRound aria-hidden size={18} /> Contraseña

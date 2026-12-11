@@ -1,0 +1,172 @@
+# Gate del asistente del Portal B2B (#56-portal-b2b, migracion 358, DRAFT: sin correr en ningun
+# entorno persistente). Tres jobs, independientes entre si:
+#   - sql-358: la migracion 358 (permisos corregidos: tenant/elegibilidad B2B resueltos en
+#     servidor en cada llamada; portal_asistente_responder_bot reservada a service_role) sobre
+#     un Postgres DESECHABLE (el propio script administra su contenedor; no usa la cadena real
+#     001-357 ni preparar_esquema_local.sh, es un esquema stub autocontenido — ver el encabezado
+#     de supabase/scripts/test_358_portal_asistente.sh).
+#   - pruebas-ts-358: el router/FAQ puros (sin base de datos) + las pruebas de interfaz del
+#     widget del Portal B2B y de la bandeja del asistente en el CRM (jsdom, Server Actions
+#     sustituidas por mock.module — nunca Supabase real).
+#   - tsc-build-358: tsc --noEmit y next build de todo el proyecto (un cambio en este piloto
+#     puede romper un tipo compartido fuera de sus propias rutas; next build es la unica forma
+#     de detectar errores de Next/Turbopack que tsc no ve).
+# Sin secretos del repositorio, sin Supabase remoto, sin pull_request_target y con permisos de
+# solo lectura. Produccion sigue sin tocar: nada de esto se ha aplicado en ningun entorno.
+name: test-portal-b2b-asistente-56
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - '.github/workflows/test-portal-b2b-asistente-56.yml'
+      - 'dspacios-travel/lib/portal/asistente/**'
+      - 'dspacios-travel/components/portal/asistente/**'
+      - 'dspacios-travel/components/portal/PortalShell.tsx'
+      - 'dspacios-travel/app/portal/b2b/**'
+      - 'dspacios-travel/app/(crm)/crm/asistente/**'
+      - 'dspacios-travel/app/(crm)/layout.tsx'
+      - 'dspacios-travel/supabase/migrations/20260601000358_portal_asistente.sql'
+      - 'dspacios-travel/supabase/scripts/preflight_358_portal_asistente.sql'
+      - 'dspacios-travel/supabase/scripts/postcheck_358_portal_asistente.sql'
+      - 'dspacios-travel/supabase/scripts/rollback_358_portal_asistente.sql'
+      - 'dspacios-travel/supabase/scripts/test_358_portal_asistente.sh'
+      - 'dspacios-travel/pruebas/portalAsistente.test.ts'
+      - 'dspacios-travel/pruebas/portalAsistenteAyuda56.react.ts'
+      - 'dspacios-travel/pruebas/crmAsistenteDetalle56.react.ts'
+      - 'dspacios-travel/pruebas/support/reactLoader.mjs'
+      - 'dspacios-travel/docs/futuro/portal-b2b-asistente.md'
+      - 'dspacios-travel/package.json'
+      - 'dspacios-travel/pnpm-lock.yaml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: test-portal-b2b-asistente-56-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  sql-358:
+    name: 358 · permisos (elegibilidad B2B, tenant en servidor, responder_bot reservada) en Postgres desechable
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    defaults:
+      run:
+        shell: bash
+        working-directory: dspacios-travel
+    steps:
+      - name: Codigo (solo lectura, sin credenciales persistidas)
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+
+      - name: '358 · stubs, preflight, migracion, postcheck, elegibilidad, aislamiento de lectura y escritura, lead del CRM idempotente, recorrido con asesor'
+        timeout-minutes: 15
+        run: |
+          set +e
+          set -uo pipefail
+          salida="$RUNNER_TEMP/sql358.out"
+          sh supabase/scripts/test_358_portal_asistente.sh 2>&1 | tee "$salida"
+          rc="${PIPESTATUS[0]}"
+          if [ "$rc" != 0 ] || grep -q '^FALLA' "$salida" || ! grep -q '^TODO OK$' "$salida"; then
+            echo "::error::Prueba SQL de la 358 en rojo (rc=$rc)"
+            exit 1
+          fi
+
+      - name: Diagnostico del contenedor (solo si falla)
+        if: failure()
+        run: docker logs --tail 200 pg358asistente 2>&1 || true
+
+      - name: Limpieza del contenedor (siempre, tambien si falla o se cancela)
+        if: always()
+        run: docker rm -f pg358asistente || true
+
+  pruebas-ts-358:
+    name: 358 · router/FAQ puros + interfaz (widget del portal y bandeja del CRM)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    defaults:
+      run:
+        shell: bash
+        working-directory: dspacios-travel
+    steps:
+      - name: Codigo (solo lectura, sin credenciales persistidas)
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+
+      - name: Node 24.14.0 (misma version que packageManager/pnpm 10 via corepack)
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: '24.14.0'
+
+      - run: corepack enable
+      - run: pnpm install --frozen-lockfile
+
+      - name: 'Router/FAQ puros (sin base de datos)'
+        timeout-minutes: 5
+        run: |
+          set +e
+          set -uo pipefail
+          salida="$RUNNER_TEMP/ts358.out"
+          node --test --experimental-strip-types --experimental-test-module-mocks \
+            --experimental-loader ./pruebas/support/aliasLoader.mjs \
+            pruebas/portalAsistente.test.ts 2>&1 | tee "$salida"
+          rc="${PIPESTATUS[0]}"
+          if [ "$rc" != 0 ] || [ "$(grep -cE '^ℹ fail 0$' "$salida")" != 1 ] || grep -qE '^✖|^ *✖ ' "$salida"; then
+            echo "::error::Pruebas puras del asistente en rojo (rc=$rc)"
+            exit 1
+          fi
+
+      - name: 'Interfaz: widget del Portal B2B + bandeja del asistente en el CRM'
+        timeout-minutes: 10
+        run: |
+          set +e
+          set -uo pipefail
+          salida="$RUNNER_TEMP/react358.out"
+          node --experimental-test-module-mocks --import ./pruebas/support/registrarProgramasRuta.mjs \
+            --experimental-loader ./pruebas/support/reactLoader.mjs --test \
+            pruebas/portalAsistenteAyuda56.react.ts pruebas/crmAsistenteDetalle56.react.ts 2>&1 | tee "$salida"
+          rc="${PIPESTATUS[0]}"
+          if [ "$rc" != 0 ] || [ "$(grep -cE '^ℹ fail 0$' "$salida")" != 2 ] || grep -qE '^✖|^ *✖ ' "$salida"; then
+            echo "::error::Pruebas de interfaz del asistente en rojo (rc=$rc)"
+            exit 1
+          fi
+
+      - name: 'eslint (rutas de este piloto)'
+        timeout-minutes: 5
+        run: pnpm exec eslint lib/portal/asistente/ components/portal/asistente/ components/portal/PortalShell.tsx "app/portal/b2b/" "app/(crm)/crm/asistente/" "app/(crm)/layout.tsx" pruebas/portalAsistente.test.ts pruebas/portalAsistenteAyuda56.react.ts pruebas/crmAsistenteDetalle56.react.ts
+
+  tsc-build-358:
+    name: 358 · tsc --noEmit y next build (todo el proyecto)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+        working-directory: dspacios-travel
+    steps:
+      - name: Codigo (solo lectura, sin credenciales persistidas)
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+
+      - name: Node 24.14.0 (misma version que packageManager/pnpm 10 via corepack)
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: '24.14.0'
+
+      - run: corepack enable
+      - run: pnpm install --frozen-lockfile
+
+      - name: tsc --noEmit
+        run: pnpm exec tsc --noEmit -p .
+
+      - name: next build (claves de Supabase ficticias; no se conecta a nada real)
+        run: pnpm run build
+        env:
+          NEXT_PUBLIC_SUPABASE_URL: https://example.supabase.co
+          NEXT_PUBLIC_SUPABASE_ANON_KEY: dummy-anon-key
+          NEXT_TELEMETRY_DISABLED: '1'
