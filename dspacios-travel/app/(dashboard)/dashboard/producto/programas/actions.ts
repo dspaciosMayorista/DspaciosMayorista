@@ -357,52 +357,90 @@ export async function guardarDias(
 export type CategoriaInput = {
   nombre: string;
   hoteles: { ciudad: string; hotel: string }[];
-  precios: { acomodacion: string; neto: number | null; bajoSolicitud: boolean }[];
+  // #461 (migración 360): `pvpProveedor` solo se usa/persiste si `modoMatriz`
+  // es 'pvp_proveedor'; `neto` solo si es 'neto'. Ambos viajan siempre para
+  // que cambiar de modalidad y volver no pierda lo cargado en la otra.
+  precios: { acomodacion: string; neto: number | null; pvpProveedor: number | null; bajoSolicitud: boolean }[];
+};
+
+// Regla comisionable reutilizada por la matriz en modalidad 'pvp_proveedor'
+// (#461): mismas columnas de `programas` que ya configura "Salidas y
+// precios" (migración 151) — un programa solo usa un `modo_precio` a la vez,
+// así que no hay conflicto entre las dos pantallas. A diferencia de
+// `ReglaComisionableInput` (SalidasEditor), esta no lleva `activa`/
+// `modalidadMk`/`impuestoPorAcomodacion`: la matriz no tiene el concepto de
+// MK-sobre-tarifa (161, exclusivo de modo_precio='salida') ni impuesto por
+// acomodación — y el % de comisión sin configurar es simplemente la
+// "excepción de matriz" ya resuelta por la migración 355, no un estado
+// "apagado" que haya que distinguir con un booleano aparte.
+export type ReglaComisionableMatrizInput = {
+  modo: "pct" | "impuesto" | "ninguno";
+  valor: number | null;
+  pctComision: number | null;
 };
 
 export async function guardarMatriz(
   programaId: number,
-  categorias: CategoriaInput[]
+  categorias: CategoriaInput[],
+  modoMatriz: "neto" | "pvp_proveedor",
+  regla: ReglaComisionableMatrizInput
 ): Promise<Result> {
-  const sb = await createClient();
-  // Borra categorías del programa (cascada limpia hoteles y precios).
-  await sb.from("programa_categorias").delete().eq("programa_id", programaId);
-  for (let i = 0; i < categorias.length; i++) {
-    const cat = categorias[i];
-    const { data: catRow, error: ce } = await sb
-      .from("programa_categorias")
-      .insert({ programa_id: programaId, orden: i, nombre: oNull(cat.nombre) })
-      .select("id")
-      .single();
-    if (ce) return { ok: false, error: mensajeErrorPrograma(ce, "guardarMatriz") };
-    const catId = catRow.id;
-
-    const hoteles = cat.hoteles
-      .filter((h) => h.ciudad.trim())
-      .map((h, j) => ({ categoria_id: catId, ciudad: h.ciudad.trim(), hotel: oNull(h.hotel), orden: j }));
-    if (hoteles.length) {
-      const { error } = await sb.from("programa_categoria_hoteles").insert(hoteles);
-      if (error) return { ok: false, error: mensajeErrorPrograma(error, "guardarMatriz") };
-    }
-
-    const precios = cat.precios
-      // Solo se guarda una tarifa si tiene neto > 0 o está "a solicitud".
-      // Un neto 0/vacío no es una acomodación válida (evita columnas fantasma).
-      .filter((p) => {
-        const n = num(p.neto);
-        return p.acomodacion.trim() && ((n != null && n > 0) || p.bajoSolicitud);
-      })
-      .map((p) => ({
-        categoria_id: catId,
-        acomodacion: p.acomodacion.trim(),
-        neto: p.bajoSolicitud ? null : num(p.neto),
-        bajo_solicitud: !!p.bajoSolicitud,
-      }));
-    if (precios.length) {
-      const { error } = await sb.from("programa_precios").insert(precios);
-      if (error) return { ok: false, error: mensajeErrorPrograma(error, "guardarMatriz") };
-    }
+  if (modoMatriz !== "neto" && modoMatriz !== "pvp_proveedor") {
+    return { ok: false, error: "Modalidad de matriz inválida." };
   }
+  // Frontera `unknown`: `regla.modo` llega de una Server Action invocable
+  // desde el navegador — no depender solo del tipo declarado.
+  const modoRaw: unknown = regla?.modo;
+  if (modoRaw !== "pct" && modoRaw !== "impuesto" && modoRaw !== "ninguno") {
+    return { ok: false, error: "La base comisionable de la matriz no es válida." };
+  }
+  const sb = await createClient();
+
+  // Regla comisionable (solo tiene efecto real en modalidad 'pvp_proveedor',
+  // pero se guarda siempre que llegue — así un cambio de modalidad no pierde
+  // en silencio lo ya configurado). A diferencia de `validarReglaComisionable`
+  // (pensada para `activa: true` con % de comisión SIEMPRE obligatorio), la
+  // matriz SÍ acepta `pctComision: null` como estado válido — es la
+  // "excepción de matriz" que la migración 355 ya reconoce (se monta como
+  // neto completo, con aviso interno, nunca se bloquea por esto).
+  const valorNum = num(regla.valor);
+  const pctComisionNum = num(regla.pctComision);
+  if (modoRaw === "pct" && (valorNum == null || valorNum < 0 || valorNum > 100)) {
+    return { ok: false, error: "El % a restar debe ser un número entre 0 y 100." };
+  }
+  if (modoRaw === "impuesto" && (valorNum == null || valorNum < 0)) {
+    return { ok: false, error: "El impuesto debe ser un número mayor o igual a 0." };
+  }
+  if (pctComisionNum != null && (pctComisionNum < 0 || pctComisionNum > 100)) {
+    return { ok: false, error: "El % de comisión debe ser un número entre 0 y 100." };
+  }
+  // #461 (migración 360, tarea 19): modalidad + regla + TODAS las categorías/
+  // hoteles/precios se guardan con UNA sola llamada RPC (`programa_guardar_
+  // matriz_atomica`), no con la secuencia de update/delete/N-inserts que
+  // había antes (cada llamada su propia transacción: una fila que fallara a
+  // mitad de camino dejaba la matriz a medias, porque el `delete` ya había
+  // borrado la anterior). La función hace las 4 cosas dentro de la misma
+  // transacción del RPC: cualquier fallo revierte TODO, la matriz anterior
+  // queda intacta.
+  const payloadCategorias = categorias.map((cat) => ({
+    nombre: oNull(cat.nombre),
+    hoteles: cat.hoteles.filter((h) => h.ciudad.trim()).map((h) => ({ ciudad: h.ciudad.trim(), hotel: oNull(h.hotel) })),
+    precios: cat.precios.map((p) => ({
+      acomodacion: p.acomodacion,
+      neto: num(p.neto),
+      pvpProveedor: num(p.pvpProveedor),
+      bajoSolicitud: !!p.bajoSolicitud,
+    })),
+  }));
+  const { error: eMatriz } = await sb.rpc("programa_guardar_matriz_atomica", {
+    p_programa_id: programaId,
+    p_modo_matriz: modoMatriz,
+    p_regla_modo: regla.modo,
+    p_regla_valor: valorNum,
+    p_regla_pct_comision: pctComisionNum,
+    p_categorias: payloadCategorias,
+  });
+  if (eMatriz) return { ok: false, error: mensajeErrorPrograma(eMatriz, "guardarMatriz") };
   rev(programaId);
   return { ok: true };
 }

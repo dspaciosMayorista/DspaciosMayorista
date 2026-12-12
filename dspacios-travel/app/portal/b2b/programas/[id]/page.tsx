@@ -18,9 +18,10 @@ const PREFIJO_HAB = "hab_";
  * nunca permite (gateado a `ROLES_INTERNOS` en `proxy.ts`/`lib/constants.ts`
  * — un aliado que entra ahí termina en `/portal/b2b`, nunca ve ese formulario).
  *
- * Elige SALIDA + cuántas HABITACIONES por acomodación (mismo patrón de
+ * Elige SALIDA (o CATEGORÍA, #461/migración 360 — matriz en modalidad
+ * 'pvp_proveedor') + cuántas HABITACIONES por acomodación (mismo patrón de
  * "reservar por habitaciones" que ya usa `ProgramaReservaForm.tsx`) porque la
- * base del proveedor es POR PERSONA y puede variar de una salida a otra —
+ * base del proveedor es POR PERSONA y puede variar de una opción a otra —
  * mostrar un número "por unidad" aislado, sin la ocupación real, daría una
  * comisión distinta a la que de verdad se registra al reservar esa
  * combinación exacta. El total que se muestra aquí sale de la MISMA
@@ -40,6 +41,7 @@ export default async function PortalComisionPrograma({
   const sp = await searchParams;
   const programaId = Number(id);
   const salidaId = sp.salida ? Number(Array.isArray(sp.salida) ? sp.salida[0] : sp.salida) : null;
+  const categoriaId = sp.categoria ? Number(Array.isArray(sp.categoria) ? sp.categoria[0] : sp.categoria) : null;
 
   // Habitaciones pedidas: cualquier parámetro `hab_<acomodacion>` con un entero > 0.
   const habitacionesPedidas: Record<string, number> = {};
@@ -54,6 +56,7 @@ export default async function PortalComisionPrograma({
   const info = Number.isInteger(programaId) && programaId > 0
     ? await cargarComisionProgramaPortal(createAdminClient(), programaId, {
         salidaId: Number.isInteger(salidaId) ? salidaId : null,
+        categoriaId: Number.isInteger(categoriaId) ? categoriaId : null,
         habitaciones: huboSeleccion ? habitacionesPedidas : null,
       })
     : null;
@@ -67,10 +70,30 @@ export default async function PortalComisionPrograma({
         <div>
           <p>{info.nombre}</p>
           {!info.acomodaciones.length ? (
-            <Aviso>Este programa no tiene tarifas de salida cargadas por ahora.</Aviso>
+            <Aviso>
+              {info.modo === "categoria"
+                ? "Este programa no tiene tarifas de proveedor cargadas en su matriz por ahora."
+                : "Este programa no tiene tarifas de salida cargadas por ahora."}
+            </Aviso>
           ) : (
             <form method="get" style={{ display: "flex", flexWrap: "wrap", gap: 16, alignItems: "flex-end", margin: "12px 0" }}>
-              {info.salidas.length > 1 ? (
+              {info.modo === "categoria" ? (
+                info.categorias.length > 1 ? (
+                  <label>
+                    Categoría
+                    <br />
+                    <select name="categoria" defaultValue={info.categoriaId ?? undefined}>
+                      {info.categorias.map((c) => (
+                        <option key={c.id} value={c.id}>
+                          {c.nombre ?? `Categoría #${c.id}`}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                ) : (
+                  <input type="hidden" name="categoria" value={info.categoriaId ?? ""} />
+                )
+              ) : info.salidas.length > 1 ? (
                 <label>
                   Salida
                   <br />
@@ -108,7 +131,11 @@ export default async function PortalComisionPrograma({
           {info.acomodaciones.length > 0 && info.errorSeleccion ? (
             <Aviso>{info.errorSeleccion}</Aviso>
           ) : info.acomodaciones.length > 0 && !info.comision ? (
-            <Aviso>No hay comisión B2B configurada para esta salida/acomodación por ahora.</Aviso>
+            <Aviso>
+              {info.modo === "categoria"
+                ? "No hay comisión B2B configurada para esta categoría/acomodación por ahora."
+                : "No hay comisión B2B configurada para esta salida/acomodación por ahora."}
+            </Aviso>
           ) : info.comision ? (
             <div>
               <p>

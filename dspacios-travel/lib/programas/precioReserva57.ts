@@ -74,6 +74,8 @@ export type ProgramaPrecioCabecera = {
   regla_comisionable_valor?: number | null;
   regla_comisionable_pct_comision?: number | null;
   regla_comisionable_impuesto_por_acomodacion?: boolean | null;
+  /** #461 (migración 360): 'neto' (default) | 'pvp_proveedor'. Solo con efecto en modo categoría. */
+  modo_precio_matriz?: string | null;
 };
 
 type N = number | null | undefined;
@@ -88,7 +90,13 @@ export type SalidaPrecio = {
 };
 
 /** Fila de `programa_precios` (modo categoría). */
-export type NetoCategoria = { acomodacion: string; neto: N; bajo_solicitud: boolean | null | undefined };
+export type NetoCategoria = {
+  acomodacion: string;
+  neto: N;
+  bajo_solicitud: boolean | null | undefined;
+  /** #461 (migración 360): precio de venta del proveedor — solo usado si `modo_precio_matriz = 'pvp_proveedor'`. */
+  pvp_proveedor?: N;
+};
 
 type ColNeto = "neto_sencilla" | "neto_doble" | "neto_triple" | "neto_multiple" | "neto_nino";
 type ColTarifa = "tarifa_sencilla" | "tarifa_doble" | "tarifa_triple" | "tarifa_multiple";
@@ -154,18 +162,76 @@ export type UnidadPrecio = {
    * que calcula `calcularNetoPrograma` a partir de la tarifa de proveedor de
    * ESTA acomodación/salida — antes de restar la comisión (≠ `neto`). `null`
    * si la regla comisionable no está activa o esta acomodación no tiene
-   * tarifa de proveedor cargada (modo categoría: siempre `null`, no existe el
-   * concepto de tarifa de proveedor ahí). Es la base que debe usar la comisión
+   * tarifa de proveedor cargada (modo categoría en modalidad 'neto' —
+   * `programa.modo_precio_matriz`, #461 migración 360 — siempre `null`: esa
+   * modalidad no tiene concepto de tarifa de proveedor. En modalidad
+   * 'pvp_proveedor' SÍ se calcula, siempre que haya tarifa cargada). Es la
+   * base que debe usar la comisión
    * B2B de Programas — NUNCA `baseComisionableB2B(pvp, impuesto)` (fórmula de
    * paquetes/tarifario, otra pata del negocio).
    */
   baseComisionable: number | null;
 };
 
-/** Modo categoría: PVP de una fila de `programa_precios` (null = sin precio). */
+/**
+ * Modo categoría ("matriz"): PVP de una fila de `programa_precios` (null =
+ * sin precio). Dos submodalidades, elegidas por `programa.modo_precio_matriz`
+ * (#461, migración 360):
+ *
+ *   · 'neto' (default, SIN CAMBIOS): la celda (`fila.neto`) es el NETO del
+ *     proveedor — PVP = `pvpPrograma(neto, opt)` (markup + fee + asistencia),
+ *     exactamente el camino de siempre. Nunca aporta `baseComisionable`: el
+ *     modo categoría histórico no tiene concepto de tarifa de proveedor que
+ *     repartir en comisión/neto (comentario ya existente, sin cambios).
+ *
+ *   · 'pvp_proveedor' (nueva): la celda (`fila.pvp_proveedor`) YA es el
+ *     precio de venta — se publica TAL CUAL como `pvp`, SIN volver a aplicar
+ *     markup/fee/asistencia (el proveedor entrega directamente lo que paga
+ *     el cliente; si el proveedor cobra asistencia/fee por separado, deben
+ *     venir YA incluidos en esa tarifa — este camino nunca los suma, para no
+ *     cobrarlos dos veces). A partir de esa tarifa se reutiliza la MISMA
+ *     `calcularNetoPrograma` que ya usa la comisión B2B de Programas (355),
+ *     con la regla comisionable del programa (`regla_comisionable_modo/
+ *     valor`, las mismas columnas que "Salidas y precios" configura para
+ *     modo_precio='salida' — un programa solo usa UN modo a la vez, así que
+ *     reutilizarlas aquí no puede chocar con esa otra pantalla) para repartir
+ *     cuánto es comisión de D'spacios y cuánto queda para pagarle al
+ *     proveedor (`neto`, la base real de la CxP — nunca la tarifa completa).
+ *     `baseComisionable` se calcula SIEMPRE que haya tarifa > 0 (no depende
+ *     de si el % de comisión ya está configurado: `calcularNetoPrograma`
+ *     deriva la base solo de modo/valor, nunca de `pctComision` — igual que
+ *     para modo salida, para que `baseComisionableProveedor` nunca reciba un
+ *     `null` que un `pctProveedorPrograma` SÍ configurado confundiría con "sin
+ *     comisión" en silencio). Sin `regla_comisionable_pct_comision`
+ *     configurado (`null`, nunca se ha guardado), `pctComision` se usa como 0
+ *     — comisión $0, CxP = PVP completo — exactamente la "excepción de
+ *     matriz" que 355 ya reconoce para TODO `modo_precio='categoria'` sin ese
+ *     %, con su aviso interno de siempre (nunca visible al aliado); un 0%
+ *     EXPLÍCITO (el proveedor ya da neto) cae en el mismo cálculo, sin aviso.
+ */
 export function precioUnitarioCategoria(programa: ProgramaPrecioCabecera, fila: NetoCategoria): UnidadPrecio | null {
+  if (fila.bajo_solicitud) return null;
+  if (programa.modo_precio_matriz === "pvp_proveedor") {
+    const tarifa = fila.pvp_proveedor;
+    if (tarifa == null || !(Number(tarifa) > 0)) return null;
+    const t = Number(tarifa);
+    const r = reglaDe(programa);
+    const pctComisionConfigurado = programa.regla_comisionable_pct_comision;
+    const pctComision = pctComisionConfigurado != null ? Number(pctComisionConfigurado) || 0 : 0;
+    const calc = calcularNetoPrograma({ tarifa: t, modo: r.modo, valor: r.valor, pctComision });
+    return {
+      acomodacion: fila.acomodacion,
+      pvp: t,
+      neto: calc.neto,
+      via: "historica",
+      netoRecalculado: null,
+      netoVigente: null,
+      impuestoFiscal: null,
+      baseComisionable: calc.baseComisionable,
+    };
+  }
   const neto = fila.neto;
-  if (fila.bajo_solicitud || neto == null || !(Number(neto) > 0)) return null;
+  if (neto == null || !(Number(neto) > 0)) return null;
   const pvp = pvpPrograma(Number(neto), opcionesPvp(programa, programa.dias));
   if (!(pvp > 0)) return null;
   return { acomodacion: fila.acomodacion, pvp, neto: Number(neto), via: "historica", netoRecalculado: null, netoVigente: null, impuestoFiscal: null, baseComisionable: null };

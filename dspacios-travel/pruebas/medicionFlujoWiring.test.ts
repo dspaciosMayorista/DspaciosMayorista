@@ -401,10 +401,12 @@ describe("validacion_negocio/validacion_programa registran 'rechazado' en CADA r
   // 355 (0% configurado vs. sin configurar — distinción pedida por el dueño) agrega 1: un programa `modo_precio` distinto de "categoria" (no es de
   // matriz) con `regla_comisionable_pct_comision is null` exige configurarlo antes de generar la reserva ("Configura la comisión del proveedor para
   // este programa.") — nuevo punto de rechazo, `comisionPrograma.bloqueado`, ANTES de numerar: 39 → 40.
-  test("reservarProgramaInterno: 40 puntos de rechazo pasan por _rechazarValidacionPrograma(); el log de éxito ('ok') aparece UNA sola vez", () => {
+  // #461 (tarea 19) agrega 1: `categoriaId` de OTRO programa (modo categoría/matriz) se rechaza ANTES de leer `programa_precios` y de numerar — antes
+  // solo se filtraba `programa_id` en la rama `modoSalida`, nunca en la de categoría: 40 → 41.
+  test("reservarProgramaInterno: 41 puntos de rechazo pasan por _rechazarValidacionPrograma(); el log de éxito ('ok') aparece UNA sola vez", () => {
     const cuerpo = cuerpoDeFuncion(leer(RESERVAR_ARCHIVO), "reservarProgramaInterno");
     const usos = [...cuerpo.matchAll(/return _rechazarValidacionPrograma\(/g)];
-    assert.equal(usos.length, 40, `se esperaban 40 puntos de rechazo envueltos, hubo ${usos.length}`);
+    assert.equal(usos.length, 41, `se esperaban 41 puntos de rechazo envueltos, hubo ${usos.length}`);
     const logsOk = [...cuerpo.matchAll(/registrarEtapa\("reservar_programa", flujoId, "validacion_programa", Math\.round\(performance\.now\(\) - _tValidacionProg0\), "ok"\)/g)];
     assert.equal(logsOk.length, 1, "el log de éxito de validacion_programa debe aparecer exactamente una vez (al final de la sección)");
     const logsRechazado = [...cuerpo.matchAll(/registrarEtapa\("reservar_programa", flujoId, "validacion_programa", Math\.round\(performance\.now\(\) - _tValidacionProg0\), "rechazado"\)/g)];

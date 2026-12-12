@@ -4178,9 +4178,14 @@ async function reservarProgramaInterno(
   if (!input.fechaIda) return _rechazarValidacionPrograma({ ok: false, error: "Elige la fecha de salida." });
 
   // 1) Programa + precios (autoritativo). proveedores/neto se leen aquí.
+  // #461 (migración 360): `modo_precio_matriz` decide, en modo categoría, si
+  // la celda de `programa_precios` es neto (histórico) o ya es el PVP del
+  // proveedor — sin seleccionarla aquí, `liquidarSeleccion` recibía siempre
+  // `undefined` y la modalidad nueva nunca se activaba en la reserva real,
+  // aunque el motor (precioReserva57.ts) ya la soportara.
   const { data: prog, error: progError } = await sb
     .from("programas")
-    .select("id, nombre, subtitulo, moneda, pct_mk, pct_fee_tarjeta, asistencia_medica_dia, modo_precio, dias, noches, proveedor_id, proveedor_asistencia_id, tipo_transporte, incluye_aereo, vigencia_desde, vigencia_hasta, edad_nino_min, edad_nino_max, edad_infante_max, condicion_pago_tipo, condicion_pago_pct_inicial, condicion_pago_dias_saldo, restriccion_comercial, regla_comisionable, regla_comisionable_modalidad_mk, regla_comisionable_modo, regla_comisionable_valor, regla_comisionable_pct_comision, regla_comisionable_impuesto_por_acomodacion, pct_participacion_b2b, proveedores!programas_proveedor_id_fkey(nombre, aplica_retencion, pct_retencion)")
+    .select("id, nombre, subtitulo, moneda, pct_mk, pct_fee_tarjeta, asistencia_medica_dia, modo_precio, modo_precio_matriz, dias, noches, proveedor_id, proveedor_asistencia_id, tipo_transporte, incluye_aereo, vigencia_desde, vigencia_hasta, edad_nino_min, edad_nino_max, edad_infante_max, condicion_pago_tipo, condicion_pago_pct_inicial, condicion_pago_dias_saldo, restriccion_comercial, regla_comisionable, regla_comisionable_modalidad_mk, regla_comisionable_modo, regla_comisionable_valor, regla_comisionable_pct_comision, regla_comisionable_impuesto_por_acomodacion, pct_participacion_b2b, proveedores!programas_proveedor_id_fkey(nombre, aplica_retencion, pct_retencion)")
     .eq("id", input.programaId)
     .maybeSingle();
   if (progError) return _errorValidacionPrograma("error_consulta_programa", progError);
@@ -4217,6 +4222,8 @@ async function reservarProgramaInterno(
   let nochesViaje = prog.dias != null ? Math.max(0, prog.dias - 1) : null; // noches del viaje (fecha de regreso)
   let etiquetaOpcion: string | null = null; // nombre de la opción elegida (categoría o salida)
   let hotelSalida: string | null = null;
+  // #461: nombre de la categoría, ya verificada contra `input.programaId` (rama categoría de abajo).
+  let categoriaNombre: string | null = null;
   // #88 — programas por hotel y vigencia: lo resuelto en la validación y usado al escribir.
   let estanciaEntrada: EstanciaEntrada | undefined;
   let modalidadHotel: ModalidadServicios | null = null;
@@ -4309,9 +4316,30 @@ async function reservarProgramaInterno(
       nochesAdicionales: est.nochesAdicionales,
     };
   } else {
+    // #461 (tarea 19): a diferencia de la rama `modoSalida` de arriba (que YA
+    // filtra `.eq("programa_id", input.programaId)` al leer `programa_salidas`),
+    // esta rama leía `programa_precios` por `categoria_id` SIN verificar antes
+    // que esa categoría fuera del programa que llegó en `input.programaId` —
+    // una `categoriaId` de OTRO programa se habría aceptado igual, liquidando
+    // (y cobrando/numerando) con la matriz ajena. Se valida la pertenencia
+    // ANTES de leer precios y antes de numerar/crear nada.
+    const { data: catRow, error: catRowError } = await sb
+      .from("programa_categorias")
+      .select("nombre, programa_id")
+      .eq("id", input.categoriaId)
+      .maybeSingle();
+    if (catRowError) return _errorValidacionPrograma("error_consulta_categoria", catRowError);
+    if (!catRow || catRow.programa_id !== input.programaId) {
+      return _rechazarValidacionPrograma({ ok: false, error: "La categoría elegida no pertenece a este programa." });
+    }
+    categoriaNombre = catRow.nombre ?? null;
+    // #461 (migración 360): `pvp_proveedor` solo tiene valor en modalidad
+    // 'pvp_proveedor' (`prog.modo_precio_matriz`) — sin seleccionarla aquí,
+    // `precioUnitarioCategoria` nunca tenía la tarifa que esa modalidad
+    // necesita y la reserva real caía siempre al camino histórico ('neto').
     const { data: precios, error: preciosError } = await sb
       .from("programa_precios")
-      .select("acomodacion, neto, bajo_solicitud")
+      .select("acomodacion, neto, pvp_proveedor, bajo_solicitud")
       .eq("categoria_id", input.categoriaId);
     if (preciosError) return _errorValidacionPrograma("error_consulta_precios", preciosError);
     if (!precios?.length) return _rechazarValidacionPrograma({ ok: false, error: "La categoría no tiene precios cargados." });
@@ -4343,12 +4371,10 @@ async function reservarProgramaInterno(
   const numInfantes = Math.max(0, Math.trunc(Number(input.infantes) || 0));
 
   const items: { numero_contrato: string; descripcion: string; adultos: number; ninos: number; tarifa_adulto: number; tarifa_nino: number; orden: number; modo_precio?: "total" | "por_persona"; valor_total?: number | null }[] = [];
-  let catNombre: string | null = etiquetaOpcion;
-  if (!modoSalida && !modoHotel) {
-    const { data: catData, error: catError } = await sb.from("programa_categorias").select("nombre").eq("id", input.categoriaId).maybeSingle();
-    if (catError) return _errorValidacionPrograma("error_consulta_categoria", catError);
-    catNombre = catData?.nombre ?? null;
-  }
+  // #461: antes se volvía a leer `programa_categorias` aquí (misma fila ya
+  // leída arriba, en la rama categoría, para la verificación de pertenencia)
+  // — ahora se reutiliza `categoriaNombre` en vez de duplicar la consulta.
+  const catNombre: string | null = !modoSalida && !modoHotel ? categoriaNombre : etiquetaOpcion;
 
   let orden = 0;
   for (const l of liq.lineas) {

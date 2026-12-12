@@ -3081,6 +3081,9 @@ export type Database = {
           // Migración 355: % (0-1, default 0.5) de la comisión que el proveedor
           // paga a D'spacios que le corresponde al aliado B2B.
           pct_participacion_b2b: number;
+          // Migración 360: 'neto' (default) | 'pvp_proveedor'. Solo tiene efecto
+          // cuando modo_precio = 'categoria' (ver programa_precios.pvp_proveedor).
+          modo_precio_matriz: string;
         };
         Insert: {
           id?: number;
@@ -3133,6 +3136,7 @@ export type Database = {
           condicion_pago_dias_saldo?: number | null;
           restriccion_comercial?: string;
           pct_participacion_b2b?: number;
+          modo_precio_matriz?: string;
         };
         Update: Partial<Database["public"]["Tables"]["programas"]["Insert"]>;
         Relationships: [
@@ -3455,6 +3459,10 @@ export type Database = {
           acomodacion: string;
           neto: number | null;
           bajo_solicitud: boolean;
+          // Migración 360: precio de venta cargado por el proveedor (modalidad
+          // programas.modo_precio_matriz = 'pvp_proveedor'). Dato propio, nunca
+          // derivado de `neto`.
+          pvp_proveedor: number | null;
         };
         Insert: {
           id?: number;
@@ -3462,6 +3470,7 @@ export type Database = {
           acomodacion: string;
           neto?: number | null;
           bajo_solicitud?: boolean;
+          pvp_proveedor?: number | null;
         };
         Update: Partial<Database["public"]["Tables"]["programa_precios"]["Insert"]>;
         Relationships: [];
@@ -5522,6 +5531,20 @@ export type Database = {
           p_importe: number;
         };
         Returns: number;
+      };
+      // Migración 360 (#461): guarda modalidad + regla comisionable + TODA la
+      // matriz (categorías/hoteles/precios) de un programa en una sola
+      // transacción. authenticated (mi_rol() interno) únicamente.
+      programa_guardar_matriz_atomica: {
+        Args: {
+          p_programa_id: number;
+          p_modo_matriz: string;
+          p_regla_modo: string;
+          p_regla_valor: number | null;
+          p_regla_pct_comision: number | null;
+          p_categorias: Json;
+        };
+        Returns: undefined;
       };
       // #30 (migración 206): aplica NETO a un contrato manual B2B
       // recién creado — precio = PVP − comisión + fila aliados_b2b descontada,
