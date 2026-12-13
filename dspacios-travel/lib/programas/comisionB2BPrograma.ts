@@ -5,10 +5,11 @@
 // Fórmula (pedida por el dueño):
 //   comisionB2B = baseComisionable × (pctProveedor / 100) × pctParticipacion
 //
-// `baseComisionable` es la MISMA base que ya usa la comisión B2B general de
-// programas (`baseComisionableB2B(precioVenta, impuestoVenta)`, vía
-// `planComisionReserva` en `reservarProgramaInterno`) — nunca se recalcula
-// aparte, para que nunca pueda divergir del PVP/NETO real cobrado.
+// `baseComisionable` es la base del PROVEEDOR (`baseComisionableProveedor(liq)`
+// en `reservarProgramaInterno`: tarifa del proveedor menos su impuesto no
+// comisionable), NUNCA el PVP con markup. Si no hay evidencia de esa base llega
+// `null` (no 0): con % de proveedor y participación > 0 la reserva se bloquea
+// (`calcularComisionProgramaVigente`, #461) en vez de aprobar una comisión de $0.
 //
 // `pctProveedor` = `programas.regla_comisionable_pct_comision` (escala 0-100,
 // "lo que el proveedor paga a D'spacios" — ya existe, se reutiliza tal cual).
@@ -55,6 +56,15 @@ export type ComisionProgramaB2B = {
 export const AVISO_PROVEEDOR_SIN_CONFIGURAR = "Configura la comisión del proveedor para este programa.";
 
 /**
+ * % del proveedor configurado y > 0, pero la selección no tiene base comisionable
+ * verificable (falta la tarifa del proveedor de alguna habitación, la regla comisionable
+ * está inactiva o es una matriz de neto). Nunca se infiere del PVP con markup ni se
+ * aprueba en $0: se exige completar la tarifa o declarar 0% explícito.
+ */
+export const AVISO_BASE_COMISIONABLE_FALTANTE =
+  "No hay una base comisionable verificable del proveedor para esta selección (falta la tarifa del proveedor de alguna habitación). La comisión no se calcula sobre el precio de venta: carga la tarifa del proveedor o configura 0% si el proveedor no paga comisión.";
+
+/**
  * Lo que el servidor recalcularía HOY — para la vista previa (`terminosB2BPrograma`)
  * y para comparar contra lo confirmado. Mismo criterio de 3 estados que la RPC
  * `programa_crear_venta_b2b_atomica` (355): `pctProveedorPrograma` puede llegar
@@ -66,26 +76,31 @@ export const AVISO_PROVEEDOR_SIN_CONFIGURAR = "Configura la comisión del provee
  * configurar antes de continuar (`bloqueado: true`, importe NO es confiable).
  */
 export function calcularComisionProgramaVigente(args: {
-  base: number;
+  /** `null` = SIN evidencia de base (distinto de una base 0 calculada): con % del proveedor > 0 bloquea; con 0% explícito no importa. */
+  base: number | null;
   pctProveedorPrograma: number | null | undefined;
   pctParticipacionPrograma: number | null | undefined;
   moneda: string | null | undefined;
   modoPrecio: string | null | undefined;
-}): ComisionProgramaB2B & { bloqueado: boolean } {
+}): ComisionProgramaB2B & { bloqueado: boolean; motivoBloqueo: "sin_porcentaje" | "sin_base" | null } {
   const pctParticipacion = args.pctParticipacionPrograma == null ? 0.5 : Number(args.pctParticipacionPrograma) || 0;
   if (args.pctProveedorPrograma == null) {
     if (args.modoPrecio === "categoria") {
-      return { pctProveedor: 0, pctParticipacion, importe: 0, avisoInterno: AVISO_PROVEEDOR_SIN_CONFIGURAR, bloqueado: false };
+      return { pctProveedor: 0, pctParticipacion, importe: 0, avisoInterno: AVISO_PROVEEDOR_SIN_CONFIGURAR, bloqueado: false, motivoBloqueo: null };
     }
-    return { pctProveedor: 0, pctParticipacion, importe: 0, avisoInterno: AVISO_PROVEEDOR_SIN_CONFIGURAR, bloqueado: true };
+    return { pctProveedor: 0, pctParticipacion, importe: 0, avisoInterno: AVISO_PROVEEDOR_SIN_CONFIGURAR, bloqueado: true, motivoBloqueo: "sin_porcentaje" };
   }
   const pctProveedor = Number(args.pctProveedorPrograma) || 0;
+  if (args.base == null && pctProveedor > 0 && pctParticipacion > 0) {
+    return { pctProveedor, pctParticipacion, importe: 0, avisoInterno: AVISO_BASE_COMISIONABLE_FALTANTE, bloqueado: true, motivoBloqueo: "sin_base" };
+  }
   return {
     pctProveedor,
     pctParticipacion,
-    importe: calcularComisionB2BPrograma(args.base, pctProveedor, pctParticipacion, args.moneda),
+    importe: calcularComisionB2BPrograma(args.base ?? 0, pctProveedor, pctParticipacion, args.moneda),
     avisoInterno: null,
     bloqueado: false,
+    motivoBloqueo: null,
   };
 }
 

@@ -21,7 +21,8 @@ function Fila({ etiqueta, valor, destacado = false, testid }: { etiqueta: string
   );
 }
 
-export function TerminosB2BAsistido({ plan, previa = false }: { plan: TerminosVisibles; previa?: boolean }) {
+/** `etiquetaPct`: Programas calcula el % efectivo (proveedor × participación), no el propio del aliado; ese caso pasa su propia etiqueta. */
+export function TerminosB2BAsistido({ plan, previa = false, etiquetaPct }: { plan: TerminosVisibles; previa?: boolean; etiquetaPct?: string }) {
   const m = (n: number) => formatMoneda(n, plan.moneda);
   const neta = plan.modo_compra === "neta";
   const pctTexto = `${(plan.pct * 100).toLocaleString("es-CO", { maximumFractionDigits: 2 })} %`;
@@ -48,7 +49,7 @@ export function TerminosB2BAsistido({ plan, previa = false }: { plan: TerminosVi
         <Fila etiqueta={rec ? "PVP (con el recobro dentro de la tarifa de adulto)" : "PVP"} valor={m(plan.pvp)} testid="b2b-pvp" />
         <Fila etiqueta="Impuesto no comisionable" valor={m(plan.impuesto)} testid="b2b-impuesto" />
         <Fila etiqueta="Base comisionable" valor={m(plan.base)} testid="b2b-base" />
-        <Fila etiqueta={ETIQUETA_ORIGEN_PCT[plan.pct_origen]} valor={pctTexto} testid="b2b-pct" />
+        <Fila etiqueta={etiquetaPct ?? ETIQUETA_ORIGEN_PCT[plan.pct_origen]} valor={pctTexto} testid="b2b-pct" />
         {rec && <Fila etiqueta="Recobro incluido" valor={m(rec.total)} testid="b2b-recobro" />}
         {rec && (
           <Fila

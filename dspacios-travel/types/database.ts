@@ -5507,7 +5507,7 @@ export type Database = {
           p_actor: string;
           p_programa_id: number;
           p_aliado_id: number;
-          p_base: number;
+          p_base: number | null;
           p_moneda: string | null;
           p_importe_confirmado: number | null;
           p_modo_compra: string;
@@ -5525,7 +5525,7 @@ export type Database = {
           p_actor: string;
           p_aliado_id: number;
           p_programa_id: number;
-          p_base: number;
+          p_base: number | null;
           p_pct_proveedor: number;
           p_pct_participacion: number;
           p_importe: number;

@@ -9,6 +9,8 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
   calcularComisionB2BPrograma,
+  AVISO_BASE_COMISIONABLE_FALTANTE,
+  AVISO_PROVEEDOR_SIN_CONFIGURAR,
   calcularComisionProgramaVigente,
   comisionProgramaCoincide,
   evaluarComisionProgramaConfirmada,
@@ -134,4 +136,42 @@ test("una reserva ya confirmada en 50 no se mueve si el programa cambia DESPUÉS
   // pura — se deja como documentación del invariante, verificado en la migración.
   const confirmadoHistorico = { importe: 50, pctProveedor: 10, pctParticipacion: 0.5, moneda: "COP" };
   assert.equal(confirmadoHistorico.importe, 50);
+});
+
+// ── #461: evidencia de base ausente ≠ comisión $0 ────────────────────────
+test("461: % proveedor > 0 configurado y base SIN evidencia (null) -> bloquea, nunca $0 silencioso", () => {
+  const r = calcularComisionProgramaVigente({ base: null, pctProveedorPrograma: 10, pctParticipacionPrograma: 0.5, moneda: "COP", modoPrecio: "salida" });
+  assert.equal(r.bloqueado, true);
+  assert.equal(r.motivoBloqueo, "sin_base");
+  assert.equal(r.avisoInterno, AVISO_BASE_COMISIONABLE_FALTANTE);
+});
+
+test("461: la matriz de neto con % > 0 y sin base también bloquea (no hay evidencia, no se aprueba $0)", () => {
+  const r = calcularComisionProgramaVigente({ base: null, pctProveedorPrograma: 12, pctParticipacionPrograma: 0.5, moneda: "USD", modoPrecio: "categoria" });
+  assert.equal(r.bloqueado, true);
+  assert.equal(r.motivoBloqueo, "sin_base");
+});
+
+test("461: 0% explícito con base null NO bloquea y no lleva aviso (el proveedor ya dio tarifa neta)", () => {
+  const r = calcularComisionProgramaVigente({ base: null, pctProveedorPrograma: 0, pctParticipacionPrograma: 0.5, moneda: "COP", modoPrecio: "salida" });
+  assert.deepEqual([r.bloqueado, r.importe, r.avisoInterno, r.motivoBloqueo], [false, 0, null, null]);
+});
+
+test("461: participación 0 explícita con base null tampoco bloquea (la comisión es 0 por decisión, no por falta de dato)", () => {
+  const r = calcularComisionProgramaVigente({ base: null, pctProveedorPrograma: 10, pctParticipacionPrograma: 0, moneda: "COP", modoPrecio: "salida" });
+  assert.equal(r.bloqueado, false);
+  assert.equal(r.importe, 0);
+});
+
+test("461: base 0 CALCULADA (no null) con % > 0 no bloquea: es evidencia, la comisión da 0", () => {
+  const r = calcularComisionProgramaVigente({ base: 0, pctProveedorPrograma: 10, pctParticipacionPrograma: 0.5, moneda: "COP", modoPrecio: "salida" });
+  assert.deepEqual([r.bloqueado, r.importe], [false, 0]);
+});
+
+test("461: % sin configurar sigue igual (matriz: $0 con aviso; no matriz: bloquea por porcentaje) aunque la base sea null", () => {
+  const m = calcularComisionProgramaVigente({ base: null, pctProveedorPrograma: null, pctParticipacionPrograma: 0.5, moneda: "COP", modoPrecio: "categoria" });
+  assert.deepEqual([m.bloqueado, m.importe, m.motivoBloqueo], [false, 0, null]);
+  assert.equal(m.avisoInterno, AVISO_PROVEEDOR_SIN_CONFIGURAR);
+  const s = calcularComisionProgramaVigente({ base: null, pctProveedorPrograma: null, pctParticipacionPrograma: 0.5, moneda: "COP", modoPrecio: "salida" });
+  assert.deepEqual([s.bloqueado, s.motivoBloqueo], [true, "sin_porcentaje"]);
 });

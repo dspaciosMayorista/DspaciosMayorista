@@ -1,0 +1,3 @@
+formatFecha('2027-03-15') con TZ=America/Bogota (contenedor node:24 bookworm, función extraída del fuente):
+America/Bogota ORIGINAL: 14 de mar de 2027
+America/Bogota NUEVO: 15 de mar de 2027

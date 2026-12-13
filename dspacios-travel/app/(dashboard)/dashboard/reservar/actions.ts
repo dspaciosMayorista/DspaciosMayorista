@@ -4512,7 +4512,9 @@ async function reservarProgramaInterno(
   // `al.aliado` sigue resolviéndose (existencia/tipo/identidad fiscal), pero su
   // `.pct` NO alimenta `planComisionReserva` aquí — se reemplaza por el % combinado
   // de esta fórmula, así PVP/NETO nunca divergen de lo que se registra en `aliados_b2b`.
-  let comisionPrograma: (ComisionProgramaB2B & { bloqueado: boolean }) | null = null;
+  let comisionPrograma: (ComisionProgramaB2B & { bloqueado: boolean; motivoBloqueo: "sin_porcentaje" | "sin_base" | null }) | null = null;
+  // #461: `null` = sin evidencia de base del proveedor (NO es una base 0). Se pasa tal cual a la RPC, que lo rechaza si el % del proveedor es > 0.
+  let baseComisionProgramaEvidencia: number | null = null;
   if (input.tipoAsesor !== "interno") {
     if (input.modoCompra !== "comisionable" && input.modoCompra !== "neta") {
       return _rechazarValidacionPrograma({ ok: false, error: "Elige si el contrato se genera a PVP (se cobra el total y la comisión se liquida aparte) o a NETO (se cobra el PVP menos la comisión) antes de generarlo." });
@@ -4532,12 +4534,13 @@ async function reservarProgramaInterno(
     // pata del negocio: con PVP ≠ base del proveedor — p. ej. PVP $1.200 por el
     // markup del programa sobre una base de $1.000 — esa fórmula habría cobrado
     // la comisión sobre el PVP marcado, no sobre lo que de verdad paga el
-    // proveedor). `null` (regla inactiva, o alguna habitación sin tarifa de
-    // proveedor cargada) cae en el mismo caso ya reconocido como pendiente de
-    // decisión del dueño: "programa sin % de proveedor configurado" → $0.
+    // proveedor). `null` = SIN evidencia de base (regla inactiva, matriz de neto o
+    // alguna habitación sin tarifa de proveedor): con % del proveedor > 0 la reserva se
+    // BLOQUEA (nunca $0 silencioso ni base inferida del PVP); con 0% explícito es $0 sin aviso.
     const baseComisionPrograma = baseComisionableProveedor(liq);
+    baseComisionProgramaEvidencia = baseComisionPrograma;
     comisionPrograma = calcularComisionProgramaVigente({
-      base: baseComisionPrograma ?? 0,
+      base: baseComisionPrograma,
       pctProveedorPrograma: prog.regla_comisionable_pct_comision,
       pctParticipacionPrograma: prog.pct_participacion_b2b,
       moneda: prog.moneda,
@@ -4669,7 +4672,7 @@ async function reservarProgramaInterno(
         actorId: actorPrograma.id,
         programaId: input.programaId,
         aliadoId: aliadoPrograma!.id,
-        base: planB2B!.base,
+        base: baseComisionProgramaEvidencia,
         moneda: prog.moneda,
         // La moneda que el aliado confirmó haber visto en la vista previa —
         // ver el comentario en `crearVentaB2BProgramaAtomica`: comparar esto
@@ -4709,7 +4712,7 @@ async function reservarProgramaInterno(
     numero = creado.numero;
     reservaToken = creado.token;
     precioExigible = creado.precioVenta;
-    comisionPrograma = { pctProveedor: creado.pctProveedor, pctParticipacion: creado.pctParticipacion, importe: creado.importe, avisoInterno: creado.avisoInterno, bloqueado: false };
+    comisionPrograma = { pctProveedor: creado.pctProveedor, pctParticipacion: creado.pctParticipacion, importe: creado.importe, avisoInterno: creado.avisoInterno, bloqueado: false, motivoBloqueo: null };
     // Excepción de matriz (355): la reserva SÍ se creó (comisión $0 de respaldo), pero el
     // proveedor sigue sin su % configurado — se avisa al personal por el mismo canal de
     // `advertencias` que ya usa el formulario interno (ver `window.alert` en

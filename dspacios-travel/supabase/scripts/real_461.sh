@@ -1,0 +1,64 @@
+#!/bin/sh
+# ─────────────────────────────────────────────────────────────────────────────────────────────────────────────
+# FLUJO REAL · PR #461 — app COMPILADA (`next start`) + GoTrue REAL + PostgREST REAL + base PostgreSQL REAL, todo desechable y en loopback.
+# Sin cookies falsas ni GoTrue simulado: las cuentas sintéticas de la semilla inician sesión con su contraseña (Prueba461!) y el formulario real
+# «Reservar programa» se ENVÍA desde Edge (CDP) a tres anchos (escritorio, intermedio, móvil real). Después se lee la base para comprobar lo guardado.
+# NUNCA contra una base real. No envía correo (GoTrue con autoconfirm y sin SMTP), no toca nada remoto.
+# Requisitos: `next build` hecho con NEXT_PUBLIC_SUPABASE_URL=http://127.0.0.1:54461 y NEXT_PUBLIC_SUPABASE_ANON_KEY=$(node supabase/scripts/real_461_jwt.mjs anon).
+# Uso (desde dspacios-travel/):  sh supabase/scripts/real_461.sh <contenedor_pg> <plantilla ≤360 sin 361> [evidencia_dir]
+#   La plantilla = esquema hasta la 360 (preparar_esquema_local.sh … 352 + las migraciones 355 y 360 del PR). La 361, la 362 y la semilla se aplican aquí.
+# ─────────────────────────────────────────────────────────────────────────────────────────────────────────────
+set -eu
+export MSYS_NO_PATHCONV=1
+CT="${1:?contenedor}"; PLANTILLA="${2:?plantilla}"; EVID="${3:-./.real461}"
+AQUI="$(cd "$(dirname "$0")" && pwd)"; MIG="$AQUI/../migrations"
+IMG_AUTH="${IMG_AUTH:-public.ecr.aws/supabase/gotrue:v2.197.0}"; IMG_REST="${IMG_REST:-public.ecr.aws/supabase/postgrest:v16.4}"
+SECRETO="$(node supabase/scripts/real_461_jwt.mjs secreto)"
+hex() { od -An -N"$1" -tx1 /dev/urandom | tr -d ' \n'; }
+T="$(hex 4)"; DB="real461_$T"; CLAVE="c$(hex 10)"; RED="real461net_$T"; AUTH="real461auth_$T"; REST="real461rest_$T"
+P_GW=54461; P_AUTH=54462; P_REST=54463
+PS="docker exec -i -e PGPASSWORD=postgres $CT psql -h 127.0.0.1 -U supabase_admin -X -q -t -A -v ON_ERROR_STOP=1"
+limpiar() { st=$?
+  docker rm -f "$AUTH" "$REST" >/dev/null 2>&1 || true
+  docker network disconnect "$RED" "$CT" >/dev/null 2>&1 || true; docker network rm "$RED" >/dev/null 2>&1 || true
+  if [ -z "${CONSERVAR_BASE:-}" ]; then $PS -d postgres -c "drop database if exists $DB with (force)" >/dev/null 2>&1 || true; else echo "Base conservada: $DB"; fi
+  exit "$st"; }
+trap limpiar EXIT
+
+$PS -d postgres -c "select pg_terminate_backend(pid) from pg_stat_activity where datname = '$PLANTILLA' and pid <> pg_backend_pid()" >/dev/null
+$PS -d postgres -c "create database $DB template $PLANTILLA" >/dev/null
+# Entorno (no esquema de la app): el esquema auth debe ser de supabase_auth_admin para que GoTrue corra sus migraciones.
+$PS -d "$DB" -f - < "$AQUI/local4360/dueno_auth_local4360.sql" >/dev/null
+$PS -d postgres -c "alter role authenticator with password '$CLAVE'; alter role supabase_auth_admin with password '$CLAVE';" >/dev/null
+docker network create "$RED" >/dev/null; docker network connect "$RED" "$CT" --alias real461_pg
+docker run -d --name "$AUTH" --network "$RED" --memory 192m -p "127.0.0.1:$P_AUTH:9999" \
+  -e GOTRUE_API_HOST=0.0.0.0 -e GOTRUE_API_PORT=9999 -e API_EXTERNAL_URL="http://127.0.0.1:$P_GW" \
+  -e GOTRUE_DB_DRIVER=postgres -e "GOTRUE_DB_DATABASE_URL=postgres://supabase_auth_admin:$CLAVE@real461_pg:5432/$DB?search_path=auth" \
+  -e GOTRUE_SITE_URL="http://127.0.0.1:3461" -e "GOTRUE_URI_ALLOW_LIST=http://127.0.0.1:3461/**" \
+  -e GOTRUE_DISABLE_SIGNUP=true -e GOTRUE_JWT_ADMIN_ROLES=service_role -e GOTRUE_JWT_AUD=authenticated -e GOTRUE_JWT_DEFAULT_GROUP_NAME=authenticated -e GOTRUE_JWT_EXP=3600 -e "GOTRUE_JWT_SECRET=$SECRETO" \
+  -e GOTRUE_EXTERNAL_EMAIL_ENABLED=true -e GOTRUE_MAILER_AUTOCONFIRM=true -e GOTRUE_EXTERNAL_PHONE_ENABLED=false \
+  -e GOTRUE_SMTP_HOST=127.0.0.1 -e GOTRUE_SMTP_PORT=1 -e GOTRUE_SMTP_ADMIN_EMAIL=no-responder@local.test \
+  -e GOTRUE_RATE_LIMIT_EMAIL_SENT=1000 -e GOTRUE_RATE_LIMIT_TOKEN_REFRESH=1000 -e GOTRUE_RATE_LIMIT_VERIFY=1000 -e GOTRUE_PASSWORD_MIN_LENGTH=6 \
+  -e GOTRUE_LOG_LEVEL=warn "$IMG_AUTH" >/dev/null
+OK=0
+for i in $(seq 1 120); do
+  [ "$(node -e "fetch('http://127.0.0.1:$P_AUTH/health').then(r=>console.log(r.status),()=>console.log(0))")" = 200 ] && { OK=1; break; }; sleep 2
+done
+[ "$OK" = 1 ] || { echo "GoTrue no arrancó:"; docker logs "$AUTH" 2>&1 | tail -15; exit 2; }
+echo "GoTrue real listo (migraciones propias aplicadas sobre auth)"
+
+# Migraciones del PR sobre la copia y semilla sintética: DESPUÉS de GoTrue, para que auth.users tenga las columnas reales y la semilla cree contraseña e identidad.
+for f in "$MIG/20260601000361_programa_comision_b2b_actor_base.sql" "$MIG/20260601000362_avisos_tipo_check_union.sql" "$AQUI/seed_461_comision_programa.sql"; do
+  ERR="$($PS -d "$DB" < "$f" 2>&1)" || { echo "No se pudo cargar $f"; echo "$ERR" | tail -6; exit 2; }
+done
+$PS -d "$DB" -c "create or replace function auth.uid() returns uuid language sql stable as \$f\$ select coalesce(nullif(current_setting('request.jwt.claim.sub', true), ''), (nullif(current_setting('request.jwt.claims', true), '')::jsonb ->> 'sub'))::uuid \$f\$" >/dev/null
+docker run -d --name "$REST" --network "$RED" --memory 160m -p "127.0.0.1:$P_REST:3000" \
+  -e "PGRST_DB_URI=postgres://authenticator:$CLAVE@real461_pg:5432/$DB" -e PGRST_DB_SCHEMAS=public -e PGRST_DB_ANON_ROLE=anon -e "PGRST_JWT_SECRET=$SECRETO" -e PGRST_DB_USE_LEGACY_GUCS=false -e PGRST_DB_MAX_ROWS=1000 "$IMG_REST" >/dev/null
+OK=0
+for i in $(seq 1 60); do
+  [ "$(node -e "fetch('http://127.0.0.1:$P_REST/').then(r=>console.log(r.status),()=>console.log(0))")" -gt 0 ] 2>/dev/null && { OK=1; break; }; sleep 1
+done
+[ "$OK" = 1 ] || { echo "PostgREST no arrancó"; docker logs "$REST" 2>&1 | tail -10; exit 2; }
+echo "PostgREST real listo contra $DB"
+mkdir -p "$EVID"
+R461_PS="$PS -d $DB" R461_EVID="$EVID" R461_PG="$CT" R461_DB="$DB" node --experimental-strip-types supabase/scripts/real_461.mjs "${MODO:-recorrer}" 2>&1 | grep -v ExperimentalWarning | grep -v "^(node:" | grep -v "Use .node"

@@ -280,10 +280,30 @@ test("B2B, modo ninguno: la regla no informa impuesto", async () => {
   assert.equal(venta.impuesto, undefined);
 });
 
-test("B2B, modo impuesto SIN tarifa de proveedor en la acomodación: no hay fuente → sin impuesto, con aviso del residual", async () => {
-  const { venta, r } = await reservarB2B(reglaImpuesto("impuesto", 120), salida());
+test("B2B, modo impuesto SIN tarifa de proveedor en la acomodación y % del proveedor > 0: sin evidencia de base → se rechaza, no se aprueba $0 (461)", async () => {
+  const prog = reglaImpuesto("impuesto", 120);
+  const bd = usarBD(conAliados(seed(prog, [salida()])), RPCS);
+  const esperado = await importeFicha(bd, { salidaId: 11, habs: { doble: 1 }, ninos: 0 });
+  const base = entrada({ tipoAsesor: "agencia", agenciaNombre: "Viajes Sol", aliadoId: 5, modoCompra: "comisionable", precioConfirmado: esperado });
+  const previa = await terminosB2BPrograma({ ...base, pasajeros: [] });
+  assert.equal(previa.ok, false, "la vista previa tampoco muestra una comisión inventada");
+  const r = await reservarPrograma({ ...base, comisionProgramaConfirmada: null });
+  assert.equal(r.ok, false);
+  assert.match(String((r as { error?: string }).error), /base comisionable verificable del proveedor/);
+  assert.equal(bd.filas("ventas").length, 0, "nada se numera ni se crea");
+  assert.equal(bd.llamadasRpc.filter((c) => c.fn === "programa_crear_venta_b2b_atomica").length, 0, "ni siquiera se llama la RPC atómica");
+});
+
+test("B2B, modo impuesto SIN tarifa de proveedor con 0% EXPLÍCITO: se genera con comisión $0, sin aviso de configuración, y reporta el residual (461)", async () => {
+  const prog = programa({
+    regla_comisionable: true, regla_comisionable_modalidad_mk: "base_neta_impuestos_al_final",
+    regla_comisionable_modo: "impuesto", regla_comisionable_valor: 120, regla_comisionable_pct_comision: 0,
+  });
+  const { venta, r } = await reservarB2B(prog, salida());
   assert.equal(venta.impuesto, undefined);
+  assert.equal(venta.comision_b2b, 0);
   assert.ok(r.ok && r.advertencias?.some((a) => /Base comisionable B2B/.test(a)), "reporta el residual, no lo oculta");
+  assert.ok(!(r.ok && r.advertencias?.some((a) => /Configura la comisión del proveedor/.test(a))), "0% explícito no es 'sin configurar'");
 });
 
 test("B2B, modo impuesto con niño: el niño no tiene tarifa de proveedor → el impuesto cubre solo a los adultos y se avisa", async () => {

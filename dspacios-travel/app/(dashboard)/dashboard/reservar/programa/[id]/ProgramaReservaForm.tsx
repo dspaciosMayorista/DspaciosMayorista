@@ -701,7 +701,7 @@ export function ProgramaReservaForm({
                 {!aliadosDelTipo.length && <p className="mt-1 text-xs text-amber-700">No hay {tipoAsesor === "agencia" ? "agencias" : "freelances"} activos en el catálogo.</p>}
                 {aliadoElegido && (
                   <p className="mt-1 text-xs text-gray-500">
-                    Comisión {Math.round(aliadoElegido.pct * 10000) / 100} % · {aliadoElegido.pctOrigen === "aliado" ? "porcentaje propio del aliado" : aliadoElegido.pctOrigen === "general" ? "porcentaje general del sistema" : "porcentaje por defecto"}
+                    En Programas la comisión sale del porcentaje del proveedor y la participación B2B del programa, no del porcentaje del aliado.
                   </p>
                 )}
               </div>
@@ -728,7 +728,15 @@ export function ProgramaReservaForm({
 
             {calculandoTerminos && <p className="text-xs text-gray-500" role="status">Calculando términos…</p>}
             {terminosError && <p className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs text-amber-800" role="status">No se pueden mostrar los términos todavía: {terminosError}</p>}
-            {terminos && <TerminosB2BAsistido plan={terminos} previa />}
+            {terminos && (
+              <TerminosB2BAsistido
+                plan={terminos}
+                previa
+                etiquetaPct={comisionPrograma
+                  ? `Comisión efectiva del programa (${comisionPrograma.pctProveedor.toLocaleString("es-CO", { maximumFractionDigits: 2 })} % del proveedor × ${(comisionPrograma.pctParticipacion * 100).toLocaleString("es-CO", { maximumFractionDigits: 2 })} % de participación B2B)`
+                  : "Comisión efectiva del programa"}
+              />
+            )}
             {comisionPrograma && (
               <p className="mt-2 rounded-lg border border-emerald-200 bg-emerald-50 p-3 text-sm text-emerald-900">
                 Tu comisión por este programa es de <strong>{formatMonedaDocumento(comisionPrograma.importe, terminos?.moneda ?? "COP")}</strong>.

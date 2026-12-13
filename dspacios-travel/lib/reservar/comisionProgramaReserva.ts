@@ -57,7 +57,7 @@ export async function crearVentaB2BProgramaAtomica(
     actorId: string;
     programaId: number;
     aliadoId: number;
-    base: number;
+    base: number | null;
     moneda: string | null | undefined;
     importeConfirmado: number | null;
     /**
