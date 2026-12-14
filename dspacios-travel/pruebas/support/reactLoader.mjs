@@ -343,7 +343,10 @@ export async function resolve(specifier, context, nextResolve) {
       // Promociones del hotel (#90, pruebas/reglasDescuentoCarga90.react.ts).
       context.parentURL?.endsWith("/HotelPromociones.tsx") ||
       // Montaje del paquete dinámico (#82, pruebas/selectoresDin82.react.ts).
-      context.parentURL?.endsWith("/paquetes/total/PaqueteTotalForm.tsx"))
+      context.parentURL?.endsWith("/paquetes/total/PaqueteTotalForm.tsx") ||
+      // Bandeja del asistente del Portal B2B en el CRM (#56-portal-b2b, pruebas/crmAsistenteDetalle56.react.ts): mismo patrón que LeadDetalleClient (router.refresh() tras tomar/responder).
+      // Solo el nombre de archivo (sin la carpeta de ruta dinámica "[id]"): no asumir cómo codifica Node los corchetes en el file:// URL.
+      context.parentURL?.endsWith("/AsistenteConversacionClient.tsx"))
   ) {
     return { url: STUB_NEXT_NAVIGATION, shortCircuit: true };
   }

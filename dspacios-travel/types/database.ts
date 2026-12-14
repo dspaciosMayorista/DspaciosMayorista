@@ -5566,6 +5566,19 @@ export type Database = {
         Args: { p_tenant: string | null; p_texto?: string | null; p_limite?: number; p_offset?: number };
         Returns: Json;
       };
+      // Migración 358 (#56-portal-b2b): asistente del Portal B2B — bandeja de atención en el CRM.
+      portal_asistente_tomar: {
+        Args: { p_conversacion_id: number };
+        Returns: undefined;
+      };
+      portal_asistente_responder_asesor: {
+        Args: { p_conversacion_id: number; p_cuerpo: string };
+        Returns: number;
+      };
+      portal_asistente_cerrar: {
+        Args: { p_conversacion_id: number };
+        Returns: undefined;
+      };
     };
     Enums: {
       rol_usuario:
