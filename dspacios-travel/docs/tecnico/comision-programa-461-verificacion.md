@@ -3,7 +3,9 @@
 Status: implemented on branch `claude/461-comision-evidencia` (worktree `dspacios-travel/.worktrees/461-fix`), based on the PR head
 `f00f2f57564b7cf37111f7059ce5424c627f0a79`. **Nothing is staged, committed, pushed or deployed. No remote SQL was run. No production or
 shared-TEST data was read or copied.** Spanish owner walkthrough (Netlify / shared TEST): [`guia-dueno-461-comision-programas.md`](./guia-dueno-461-comision-programas.md).
-Raw run outputs: `evidencia-461/`.
+Raw run outputs: `evidencia-461/` (round 4: files 05b, 10–13 and `capturas_nino/`; round 5: 05c–05d, 14–23, `capturas_bloqueo/`).
+
+**Round 4 (a NEW owner-confirmed defect, §10): the child was omitted from the commissionable base on the «Precio de venta del proveedor» matrix.**
 
 Round history: round 1 fixed the silent $0 commission and the actor/tenant hole (migration 361). Round 2 fixed the rendered percentage/date, made the real-flow evidence (GoTrue login, submitted form) and replaced the destructive seed. **Round 3** restores migration 355 unchanged and gives an additive bootstrap/upgrade path for the notice types (§3), and removes name-based ownership inference from the cleanup (§4).
 
@@ -120,3 +122,100 @@ Local disposable stack (`real_461.sh`): PostgreSQL + **real GoTrue v2.197** + Po
 * `portal/b2b` hides the commission when the base is null without saying why (unchanged).
 * `nextval` is not transactional: a failure after numbering leaves a numbering gap, never a phantom sale; mismatch/denied/missing-base attempts never reach `nextval`.
 * Docker memory: the build needs a ~3.5 GB heap; the machine had ~1.8 GB free, so the run relied on virtual memory.
+
+## 10. Round 4 — NEW owner-confirmed defect in the Preview: the child was left out of the commissionable base (separate from the closed 355 / bootstrap / cleanup findings)
+
+**This is a new defect, not a repeat.** The migration/bootstrap and cleanup findings of round 3 (§3–§4) stay closed and untouched (migration 355 blob `63c2dbff…`, bootstrap `--verificar` OK, no migration added). The earlier rounds never exercised a *child* line on the «Precio de venta del proveedor» matrix, so they did not catch it.
+
+**Owner case** (matrix «Precio de venta del proveedor», base = tariff − 20 %, supplier commission 10 %, B2B participation 50 %, 2 adults at 1.000.000 + 1 child at 500.000):
+
+| | Before (Preview) | Correct / now |
+|---|---|---|
+| PVP | 2.500.000 | 2.500.000 |
+| Non-commissionable amount shown | 0 | **500.000** (200.000 × 2 + 100.000 of the child) |
+| Commissionable base | 1.600.000 | **2.000.000** (2 × 800.000 + child 400.000) |
+| Supplier commission (PVP − obligation) | not shown on screen; computed from per-person nets, which already included the child — not changed by this fix | **200.000** |
+| Supplier obligation (CxP / expected obligation) | same: not shown; not changed by this fix | **2.300.000** (verified persisted) |
+| B2B commission | 80.000 | **100.000** |
+| NETO payable by the ally | 2.420.000 | **2.400.000** |
+| PVP mode | commission pending 80.000 | customer pays 2.500.000, same 100.000 pending |
+
+**Root cause (calculation).** `baseComisionableProveedor` (`lib/programas/precioReserva57.ts`) summed only the room lines; its comment said the child «nunca aporta». The child's own saved tariff and the same rule produced a base (`UnidadPrecio.baseComisionable` for acomodación `nino`) that `liquidarSeleccion` computed and then dropped. That one aggregate feeds the preview, the real action (`reservarProgramaInterno`) and the portal helper, so the wrong base reached the commission, the NETO total and `aliados_b2b.base_comision`. The database function takes `p_base` and recomputes the commission from it, so **no SQL change and no migration was needed**.
+
+**Root cause (presentation).** The terms panel showed `impuesto: impuestoVenta ?? 0` — only a verifiable fiscal tax — so with a percentage rule the non-commissionable amount was always 0.
+
+**Fix (smallest change).**
+* `liquidarSeleccion` keeps the child's `baseComisionableUnit`; `baseComisionableProveedor` adds `baseComisionableUnit × quantity` **only when the saved tariff has one** (matrix `pvp_proveedor`). In salida mode the child has no provider tariff, so it still contributes nothing (unchanged); a matrix without a child tariff is still rejected («esta categoría no tiene precio de niño»), never inferred.
+* New pure `montoNoComisionablePrograma(liq)` = PVP − base (`null` without a verifiable base). The terms panel uses it **only for the «Precio de venta del proveedor» matrix**, where PVP *is* the provider tariff, and labels it «Monto no comisionable (todos los pasajeros)». Other modes keep the old row, because their PVP includes markup and PVP − base would mix markup into a «non-commissionable» figure. `ventas.impuesto` is **not** changed (still only verifiable fiscal tax).
+
+**Regression** `pruebas/ninoBaseComisionable461.test.ts` (13 tests): exact owner case, PVP and NETO, COP and USD (incl. cents: child 333,33), explicit 0 %, rule «ninguno»/«impuesto», two children, missing child tariff, missing base (neto matrix ⇒ blocked, never $0), and the previous salida / neto paths. **Fails on the previous calculation: 8 of 13** (owner case: base 1.600.000 and B2B 80.000 instead of 2.000.000 and 100.000; the 5 previous-path tests pass) — `evidencia-461/10_…antes_de_la_correccion.txt`; after the fix 13/13 — `11_…despues_de_la_correccion.txt`.
+
+**Real browser flow** (`MODO=nino sh supabase/scripts/real_461.sh`, fixture `real_461_nino.sql` is harness-only and is **not** part of the owner seed; real GoTrue login, compiled app, throw-away database, synthetic data) — **94/94**, `12_flujo_real_defecto_nino.txt`:
+* Screen at desktop 1440, intermediate 820 and true mobile 390 (CDP `mobile`): PVP, «Monto no comisionable (todos los pasajeros)» 500.000, base 2.000.000, commission −100.000, total exigible (NETO) 2.400.000, «Tu comisión … 100.000»; no horizontal overflow (screenshots `capturas_nino/`).
+* Submitted form → persisted, for COP agencia PVP, COP freelance NETO, USD agencia NETO and COP explicit 0 %: `ventas.precio_venta` (2.500.000 / 2.400.000 / USD 2.400 / 2.500.000), `ventas.comision_b2b` (100.000 / 100.000 / USD 100 / 0), `aliados_b2b.base_comision` 2.000.000 (USD 2.000), `comision_valor`, estado `pendiente`/`pagada` and `descontada_en_precio`, supplier obligation 2.300.000 (USD 2.300; 2.500.000 at 0 %) = PVP − supplier commission, `contrato_items` 2 adults + 1 child summing to the PVP, 3 passengers, `ventas.impuesto` untouched.
+* Missing base (neto matrix + 10 % + child): preview blocks, submit is rejected, no contract, numbering not consumed.
+
+**Previous modalities unchanged**: the complete previous real flow (salida, USD, 0 %, missing base, three widths) re-run on the new build — **80/80** (`13_…regresion_modalidades_previas.txt`). Unit: 156/156 over the 8 commission/price files. The database was not touched, so the SQL batteries (RPC 51/51, avisos 37/37, seed 39/39) were not repeated.
+
+**Build.** Application inputs changed ⇒ new production build `cQ1GVQsOq9Y41m0MdVBtm`, source fingerprint `f0ba6b02…f6f` identical before and after the checks (`05b_fuente_y_build_ronda4.txt`).
+
+**Stale test fixed / still failing (both pre-date this defect).** `pruebas/programaEstancia88.react.ts` still asserted the old round-2 wording «Comisión 10 % · porcentaje propio del aliado»; I updated that one assertion to the current neutral line. The same test then fails on its *next* assertion (`/10 %/`, expecting the ally's own percentage in the preview). **That failure also occurs on the committed HEAD without any of this round's changes** (checked by restoring the three source files from HEAD), because the PR's program-commission formula replaced the ally percentage; its fixture would need rewriting, which is outside this defect, so it is reported, not changed.
+
+**Not verified / limits.** Hosted Supabase Auth login (local GoTrue only); the aliado *portal* preview (`/portal/b2b/programas/[id]`) composes rooms only (`ninos: 0`), so it does not show a child line; at 390 px the shared terms panel wraps `5 %` and `−$ 100.000` onto two lines (cosmetic, shared panel). The shared TEST data and the owner seed were not read or changed. A failed passenger step after numbering leaves a half-created contract that the automatic revert could not undo in the throw-away stack (seen once when the harness sent a minor with CC; pre-existing path, not investigated).
+
+## 11. Round 5 — two closure gates after the round-4 review (**both gates closed; verified on the final build**)
+
+Nothing is staged/committed/pushed; no remote SQL; one new migration was needed and added: **363** (see gate 1). Docker Desktop was **not running** at the start of this round (the machine rebooted at 08:41). My first cold start was denied; once allowed it started normally, so the PostgreSQL checks below were run. Nothing was restarted or stopped; I used only my own `pg461b` and removed the containers, network and databases my runs created (the other sessions' containers were not touched).
+
+### Gate 2 — `pruebas/programaEstancia88.react.ts` (closed)
+Same test, identical flags (`node --experimental-test-module-mocks --import ./pruebas/support/registrarProgramasRuta.mjs --experimental-loader ./pruebas/support/reactLoader.mjs --test pruebas/programaEstancia88.react.ts`), three sources, disposable detached worktrees (`evidencia-461/14_programaEstancia88_comparacion_antes.txt`):
+
+| Source | Result | First failing assertion |
+|---|---|---|
+| Original PR head `f00f2f5` | 11/12, **fails** | line 272 `/10 %/` — the preview no longer shows the ally's own 10 % (the PR's program-commission formula replaced it) |
+| Branch HEAD `f720e84` | 11/12, **fails** | line 262 `/Comisión 10 % · porcentaje propio del aliado/` — **my round-2 label change** (the line under the ally selector) made this assertion stale, and I did not run this test in round 2 |
+| Working tree after round 4 (label assertion updated) | 11/12, **fails** | line 273 `/10 %/` — the *same* PR-head failure, now reachable |
+
+So there were **two independent stale assertions**: the label (round 2, mine) and the commission semantics (the PR's own formula; its fixture was never updated). The round-4 edit changed only the first, correctly, and I wrongly described the rest as unrelated "fixture" work.
+
+Fix (behavioural requirement kept, assertions made exact, one case added) — `evidencia-461/14b_programaEstancia88_despues.txt`, 14/14:
+* label: now asserts the real neutral line («En Programas la comisión sale del porcentaje del proveedor y la participación B2B del programa, no del porcentaje del aliado») **and** that «porcentaje propio del aliado» is absent;
+* PVP preview: still asserts base, non-commissionable row, commission, aliado name and the total, now with exact values — program commission **0 % explicit ⇒ « Comisión efectiva del programa (0 % del proveedor × 50 % de participación B2B)», commission USD $0, total PVP USD $1,496**, and that the old matrix-only row label is **not** used in hotel mode;
+* NETO preview: asserts total exigible = USD $1,496 (commission 0) and that the old 1,346 (ally's own 10 %) is gone. The old «NETO lowers the total» requirement cannot be exercised in this mode any more: hotel/validity programs carry no provider tariff, so a configured percentage is **blocked**, never applied. That blocked behaviour is the PR's requirement and is now its own test (10 % + no provider tariff ⇒ preview blocked with the base-missing notice, no panel, nothing created). NETO-lowers-total is covered where it is possible (matrix and salida: real flows 94/94 and 80/80).
+
+### Gate 1 — failed passenger write and failed rollback
+
+**Reproduced on a disposable local PostgreSQL stack** (real GoTrue, PostgREST, compiled app, real form). The round-4 submission (an 8-year-old with CC) and an injected downstream passenger failure behave identically: contract + commission created, passenger write fails, **automatic rollback fails**, message «…quedó creado a medias…». Same in PVP, NETO, USD and explicit 0 % (`17_rollback_sin_363_linea_base.txt`).
+
+**Why the rollback failed — the real error** (PostgreSQL log, `16_rollback_error_real_postgres.txt`):
+`CONTRATO_CAMBIO: el contrato que abriste con el número DTM-0001 ya no existe. No se cambió nada.` (F4601), raised by `contrato_verificar_identidad` ← `contrato_guarda_identidad()` ← `DELETE FROM ONLY contrato_condiciones` ← `delete from public.ventas` ← `revertir_contrato_incompleto` line 56. `revertir_contrato_incompleto` (migration 210) deletes a fixed list of children and then `ventas`; about a dozen other children with `ON DELETE CASCADE` (`contrato_condiciones` always — it is frozen at creation —, `contrato_obligaciones_previstas`, `contrato_resumen_precios`, `contrato_programa_estancia`…) fall in cascade. Each has the identity guard of migration 284; during the cascaded delete the parent `ventas` row is already gone and the request carries the `x-contratos` header (every reservation flow sends it), so the guard answers «ya no existe» and the **whole rollback aborts**. The 210 predates the 284 and was never updated. This is **not specific to Programs**: any flow that sends the identity header and then rolls back hits it. It is not a harness mistake and not a permissions problem (all foreign keys cascade; the `aliados_b2b` delete guard allows the definer; the `ventas` protector only blocks invoicing history).
+
+**Fix — new migration `20260601000363_revertir_contrato_incompleto_guardas.sql`** (no existing migration edited; 363 verified free across all refs and worktrees, and no other branch redefines the function). Same signature, same refusals (contracts with payments/withholdings), same answers (`revertido`/`no_existe`/`ya_completo`). Only the delete changes: **before** deleting `ventas`, it explicitly deletes every child with a single-column `ON DELETE CASCADE` foreign key to `ventas` (discovered from the catalog, so a future table is covered), while the parent row is alive and the declared identity matches — the guard takes its normal path and is **not weakened**; the existing `app.eliminando_contrato` window (migration 166) is opened first. The service key gets no new exception. Owner scripts: `preflight_363_…sql` (LISTA PARA APLICAR / YA APLICADA), `postcheck_363_…sql` (`363 CORRECTA`), rollback = re-apply the 210 body.
+
+**Proof (PostgreSQL):**
+* `test_363_revertir_contrato_incompleto.sql` (`19_test_363_sql.txt`): **without 363, case 1 fails with the exact production error; with 363 all six cases pass** — and the safety behaviours are preserved (contract with payments refused, completed contract → `ya_completo` and kept, other agency unreachable, **a foreign identity still raises F4601 and deletes nothing**).
+* Real form with the injected failure, **baseline without 363: 12 of 57 checks fail** (rollback fails ×4, orphan rows — contract, commission, condiciones — ×4, **the retry produces a duplicate: ventas 2 → 4, aliados_b2b 2 → 4** ×4); **with 363: 57/57** — actionable message «No fue posible guardar la reserva. Intenta nuevamente o contacta a soporte.», no «creado a medias», row counts of 9 contract tables identical before/after the failed attempt, and the retry (failure removed, same form resubmitted) creates **exactly one** contract and one commission (`18_rollback_con_363.txt`). A catalog-wide check over the 40 tables with a contract-number column found **no orphan row** after four failed attempts. A failed attempt still skips its number (DTM-0001/0003/0005/0007 are gaps): `nextval` is not transactional — documented earlier, never a phantom sale.
+
+**Invalid data is rejected before numbering where possible** (`errorPasajerosReserva`, §11 above): minor with CC, empty/malformed/repeated document, missing name or birth date — no number consumed, nothing written (`15_…`). The injected failure stands for what no pre-check can foresee (network, constraint, concurrency).
+
+**If the rollback itself fails for another reason** (e.g. the contract already has a payment): the action now returns the incomplete contract's number as a structured field (`contratoIncompleto`), and `ProgramaReservaForm` names it, **disables «Generar reserva» and blocks any further submit** (guard in the submit logic, not only on the button, so Enter or an old tab cannot bypass it) until the page is reloaded — a retry cannot silently create a second contract. Component tests: rollback OK ⇒ no rows, button enabled, retry creates exactly one; rollback fails ⇒ contract named, button disabled, a second submit creates nothing (`programaEstancia88.react.ts`, 16/16). Two source guards were updated, keeping their invariants: `_errorHijas` still returns only the fixed public message (+ only the contract number), and the submit button/handler guard.
+
+**Owner order (adds one step; independent of 355/360/361/362):** `preflight_363` → `363` → `postcheck_363`. Apply it before deploying the code (the code works with or without it, but without it the rollback keeps failing and the new form block is what stops a duplicate).
+
+### Build and checks
+Application inputs changed twice this round. Final build **`GhlFyqSKcf3uVL8ftPg-I`**, source fingerprint `110cbd7d375b1a3d207333bf5d92785e6e06327aea0bad53f11411a3c2f0741e`, identical before and after (`05d_…`). Tests on the final code: child regression 13/13, passenger pre-check 7/7, `programaEstancia88.react.ts` 16/16, wiring/measurement and surrounding commission/price tests 216/216.
+
+**Browser runs on the FINAL build `GhlFyqSKcf3uVL8ftPg-I` (all run sequentially on disposable local databases with synthetic data; logs `evidencia-461/20…23`).** An earlier attempt at run A on this build was stopped by the system for low memory and was repeated in full afterwards; no partial result is counted.
+
+| # | Run | Result |
+|---|---|---|
+| A | Injected passenger-write failure **with 363**, four modes (COP PVP, COP NETO, USD NETO, COP 0 %) | **57/57** — actionable message, no «creado a medias», 9 contract tables unchanged by the failed attempt, retry creates **exactly one** contract and one commission |
+| B | Same failure **without 363** (rollback fails) | **61/61** — the message names the incomplete contract (DTM-0001…0004), the on-screen alert says the form cannot be resubmitted, «Generar reserva» is **disabled**, and a second submit (`requestSubmit`, the Enter-key path) **creates no second contract** (ventas count unchanged each time) |
+| C1 | Child commission scenario on the matrix «Precio de venta del proveedor» | **94/94** — screen and persisted records match: PVP 2.500.000 · non-commissionable 500.000 · base 2.000.000 · B2B 100.000 · NETO 2.400.000; supplier obligation 2.300.000; USD, explicit 0 %, missing-base rejection |
+| C2 | Previous modalities (salida COP/USD, 0 %, missing base, matrices; three widths) | **80/80** |
+
+**Render check of the blocked state** (run B): inspected at **desktop 1440**, **intermediate 820** and **true mobile 390 (`mobile` emulation)**; screenshots in `evidencia-461/capturas_bloqueo/` (COP PVP and USD NETO at the three widths; all four modes were captured in the run). At each width the red message names the contract, the amber alert explains why resubmitting is blocked, the button is visibly disabled, and nothing overflows. Note: after the second (blocked) submit the red line shows the guard's own wording («El contrato DTM-… quedó a medias: revísalo en Contratos y recarga la página antes de reservar otra vez») instead of the first message; both name the contract.
+
+**Final source fingerprint** recomputed after all runs: `110cbd7d375b1a3d207333bf5d92785e6e06327aea0bad53f11411a3c2f0741e`, **identical to the one taken when the build was made** (`05d_…`); `.next/BUILD_ID` = `GhlFyqSKcf3uVL8ftPg-I`.
+
+**Remaining limits (unchanged, honest):** the injected failure stands in for downstream causes the pre-check cannot foresee (the original CC case is now rejected before numbering); only the local GoTrue login was exercised, not hosted Supabase Auth; the ally portal preview composes rooms only (no child line); at 390 px the shared terms panel wraps «5 %» and «−$ 100.000» onto two lines (cosmetic, shared panel); a failed attempt still skips its contract number (`nextval` is not transactional). `programaEstancia88.react.ts`: all 16 tests pass; its two stale assertions are explained and corrected above. Nothing was staged, committed, pushed, run against remote SQL or deployed; migrations 355 (blob `63c2dbff…`), 360, 361 and 362 are untouched and 363 is the only migration added this round.

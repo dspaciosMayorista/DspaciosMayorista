@@ -34,10 +34,12 @@ Aplique solo lo que ese veredicto indique y verifique con su `postcheck_…`. Si
 | 2 | `preflight_360_programa_matriz_pvp_proveedor.sql` | `LISTA PARA APLICAR` | `migrations/20260601000360_programa_matriz_pvp_proveedor.sql` | `postcheck_360…` → correcto |
 | 3 | `preflight_361_programa_comision_b2b_actor_base.sql` | `LISTA PARA APLICAR` | `migrations/20260601000361_programa_comision_b2b_actor_base.sql` | `postcheck_361…` → `CORRECTA` |
 | 4 | `preflight_362_avisos_tipo_check_union.sql` | `APLICAR LA 362` (con `NO NECESARIA` se omite) | `migrations/20260601000362_avisos_tipo_check_union.sql` | `postcheck_362…` → `362 CORRECTA` |
+| 5 | `preflight_363_revertir_contrato_incompleto_guardas.sql` | `LISTA PARA APLICAR` (con `YA APLICADA` se omite) | `migrations/20260601000363_revertir_contrato_incompleto_guardas.sql` | `postcheck_363…` → `363 CORRECTA` |
 
 Qué esperar en TEST: como ya tiene `cotizacion_publica` y `compra_por_vencer`, el preflight 355 mostrará en la fila 7 esos dos tipos y el veredicto pedirá el **bootstrap** (paso 1b).
 Con el bootstrap el paso 4 dirá `NO NECESARIA`. El paso 4 solo hace falta si la 355 original ya se aplicó antes en esa base, o si más tarde se aplica de nuevo 340/343 (repítalo entonces).
 El bootstrap se niega solo (sin cambiar nada) si la 355 ya está aplicada. Las migraciones 340–352 no se tocan ni se repiten. El código de Netlify va **al final**, después de la sección 2.
+**Paso 5 (migración 363, ronda 5):** corrige que, si la reserva falla DESPUÉS de crear el contrato (p. ej. un dato de pasajero), el deshacer automático también fallaba y dejaba el contrato «a medias». Es independiente de 355/360/361/362; aplíquela **antes** de desplegar el código. Con la 363 una reserva que falla no deja contrato, comisión ni obligación; sin ella, la pantalla ahora bloquea el reenvío (para no duplicar) y le indica el número del contrato a revisar en Contratos.
 
 ## 2. Inicializar los datos de revisión (no destructivo)
 
@@ -106,6 +108,11 @@ Qué comprobar en cada caso: (a) el panel y el recuadro muestran lo de la tabla;
 
 En pantalla aparece «No se pueden mostrar los términos todavía: …» y, si insiste en **Generar reserva**, el mismo mensaje en rojo y se queda en el formulario.
 Compruebe en **Contratos** que no apareció un contrato nuevo.
+
+### Caso con niño (matriz «Precio de venta del proveedor») — corrección de la ronda 4
+Si ya tiene su programa de matriz «Precio de venta del proveedor» con regla «base = tarifa − 20 %», proveedor 10 %, participación B2B 50 %, doble 1.000.000 y niño 500.000, reserve **1 habitación doble + 1 niño** (RC/TI para el niño) como Agencia/Freelance. En el panel de términos debe verse:
+**PVP $ 2.500.000 · Monto no comisionable (todos los pasajeros) $ 500.000 · Base comisionable $ 2.000.000 · Comisión $ 100.000 · Total exigible (NETO) $ 2.400.000** (en PVP el total es $ 2.500.000 y la misma comisión queda pendiente).
+Después de generar: la comisión B2B del contrato es $ 100.000, la base guardada $ 2.000.000 y la obligación con el proveedor $ 2.300.000. No hay migración nueva y la semilla no cambia: use su propio programa (no se agregó nada a sus datos de TEST). Antes de esta corrección la base era $ 1.600.000 (sin el niño) y la comisión $ 80.000.
 
 ## 6. Lo que NO debe cambiar
 * **DTM-946101** (contrato de programa, comisión $ 90.000) y **DTM-946102** (contrato de paquete, comisión general 12 % = $ 360.000): ábralos antes y después; deben verse idénticos. Las comisiones de paquetes/tarifario no se tocan.

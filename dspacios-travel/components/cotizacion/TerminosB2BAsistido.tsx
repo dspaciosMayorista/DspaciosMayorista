@@ -3,7 +3,7 @@ import { formatMoneda } from "@/lib/utils";
 import { ETIQUETA_MODO_B2B, ETIQUETA_ORIGEN_PCT, type PlanB2BCotizacion } from "@/lib/cotizacion/asistidaB2B";
 
 /** Lo que muestra el panel: el plan congelado completo, o (vista previa) solo los términos que el servidor liquida antes de generar. */
-export type TerminosVisibles = Pick<PlanB2BCotizacion, "aliado_nombre" | "tipo_asesor" | "modo_compra" | "moneda" | "pvp" | "impuesto" | "base" | "pct" | "pct_origen" | "comision" | "total_exigible"> & { origen?: PlanB2BCotizacion["origen"]; recobro?: PlanB2BCotizacion["recobro"] } & { asistido_por?: PlanB2BCotizacion["asistido_por"] };
+export type TerminosVisibles = Pick<PlanB2BCotizacion, "aliado_nombre" | "tipo_asesor" | "modo_compra" | "moneda" | "pvp" | "impuesto" | "base" | "pct" | "pct_origen" | "comision" | "total_exigible"> & { origen?: PlanB2BCotizacion["origen"]; recobro?: PlanB2BCotizacion["recobro"] } & { asistido_por?: PlanB2BCotizacion["asistido_por"] } & { /** Programas, matriz «Precio de venta del proveedor»: `impuesto` es el monto NO comisionable de todos los pasajeros y así se rotula. */ etiqueta_impuesto?: string };
 
 // #102 — Términos de una venta B2B ASISTIDA, CONGELADOS en la cotización. Es una vista INTERNA (personal autorizado): muestra
 // comisión y base, así que NO se usa en ningún documento que vea el comprador (esos usan solo el total exigible en NETO).
@@ -47,7 +47,7 @@ export function TerminosB2BAsistido({ plan, previa = false, etiquetaPct }: { pla
         <Fila etiqueta="Aliado" valor={`${plan.aliado_nombre} · ${plan.tipo_asesor === "agencia" ? "Agencia" : "Freelance"}`} testid="b2b-aliado" />
         <Fila etiqueta="Modalidad" valor={ETIQUETA_MODO_B2B[plan.modo_compra]} testid="b2b-modalidad" />
         <Fila etiqueta={rec ? "PVP (con el recobro dentro de la tarifa de adulto)" : "PVP"} valor={m(plan.pvp)} testid="b2b-pvp" />
-        <Fila etiqueta="Impuesto no comisionable" valor={m(plan.impuesto)} testid="b2b-impuesto" />
+        <Fila etiqueta={plan.etiqueta_impuesto ?? "Impuesto no comisionable"} valor={m(plan.impuesto)} testid="b2b-impuesto" />
         <Fila etiqueta="Base comisionable" valor={m(plan.base)} testid="b2b-base" />
         <Fila etiqueta={etiquetaPct ?? ETIQUETA_ORIGEN_PCT[plan.pct_origen]} valor={pctTexto} testid="b2b-pct" />
         {rec && <Fila etiqueta="Recobro incluido" valor={m(rec.total)} testid="b2b-recobro" />}

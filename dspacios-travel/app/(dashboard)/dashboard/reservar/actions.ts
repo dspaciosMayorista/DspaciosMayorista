@@ -16,6 +16,7 @@ import {
   impuestoParaVenta,
   avisoResidualBaseB2B,
   baseComisionableProveedor,
+  montoNoComisionablePrograma,
   evaluarPrecioConfirmado,
   resolverBaseHotel,
   salidaPrecioDesdeBase,
@@ -148,7 +149,7 @@ import {
 } from "@/lib/cotizacion/asistidaB2B";
 import { resolverActorAsistencia, verificarAliadoVivoParaConversion } from "@/lib/cotizacion/asistidaB2BServidor";
 import { resolverFirmasSesion } from "@/lib/cotizacion/firmasSesion";
-import { tipoDocumentoParaVenta } from "@/lib/personas/tiposDocumento";
+import { tipoDocumentoParaVenta, errorPasajerosReserva } from "@/lib/personas/tiposDocumento";
 import { camposClienteVenta, camposVendedorAliado, nombreQuienElabora, titularDeCliente, type FiscalAliado } from "@/lib/cotizacion/identidadB2B";
 import { resolverAliadoAsistencia, type AliadoResuelto } from "@/lib/cotizacion/asistidaB2BServidor";
 import { blackoutQueAplica, mensajeBlackout, type BlackoutPrograma } from "@/lib/programas/blackouts409";
@@ -273,6 +274,8 @@ export type ReservaResult =
   | { ok: true; numero: string; advertencias?: string[]; /** #75: identidad del contrato recién creado (la del INSERT). */ contratoUid?: string }
   | {
       ok: false; error: string;
+      /** #461: número del contrato que QUEDÓ creado a medias porque la reversión automática tampoco pudo deshacerlo; la pantalla no permite reenviar hasta revisarlo. */
+      contratoIncompleto?: string;
       /** B2B individual fuera de la oferta #63: la cotización es anterior al candado de términos (aliado, modalidad, moneda, PVP, BNC, porcentaje, comisión, total exigible) y no se puede verificar contra lo congelado — no hay nada congelado que mostrar aparte. */
       terminosNoVerificables?: boolean;
       /** El bloque completo RECIÉN recalculado (acompaña a `terminosNoVerificables`): la UI lo muestra y, si el operador acepta, lo reenvía tal cual en `confirmarTerminosB2B` de `convertirCotizacion`. El servidor lo vuelve a comparar contra lo que recalcule en ESE momento — no es un interruptor que quede prendido. */
@@ -4433,6 +4436,12 @@ async function reservarProgramaInterno(
       if (errores.length) return _rechazarValidacionPrograma({ ok: false, error: errores.join(" ") });
     }
   }
+  // 3.b1) #461 — datos de los pasajeros que la base rechazaría al guardar (menor con CC, documento vacío o mal formado, repetido…): se rechazan AQUÍ,
+  //       antes de numerar y de cualquier escritura. Sin esto, el rechazo llegaba después de crear el contrato, la comisión y la obligación.
+  {
+    const errorPasajeros = errorPasajerosReserva(input.pasajeros, input.pasajeros.map((p) => calcularEdad(p.fechaNacimiento, input.fechaIda)));
+    if (errorPasajeros) return _rechazarValidacionPrograma({ ok: false, error: errorPasajeros });
+  }
 
   // 3.b2) #88 — asistencia y TRM de costos, ANTES de confirmar el precio y de numerar. La asistencia de la estancia COMPLETA (días incluidos +
   //       noches adicionales, solo quienes pagan) es un costo con su proveedor y su CxP: si es positiva y falta el proveedor no se reserva.
@@ -4578,6 +4587,7 @@ async function reservarProgramaInterno(
     };
   }
   if (vistaPrevia) {
+    const noComisionablePantalla = prog.modo_precio === "categoria" && prog.modo_precio_matriz === "pvp_proveedor" ? montoNoComisionablePrograma(liq) : null;
     if (!aliadoPrograma || !planB2B) return _rechazarValidacionPrograma({ ok: false, error: "Los términos B2B solo aplican a ventas de agencia o freelance." });
     vistaPrevia.terminos = {
       aliado_nombre: aliadoPrograma.nombre,
@@ -4585,7 +4595,11 @@ async function reservarProgramaInterno(
       modo_compra: planB2B.modoCompra as ModoCompra,
       moneda: prog.moneda,
       pvp: precioVenta,
-      impuesto: impuestoVenta ?? 0,
+      // Matriz «Precio de venta del proveedor»: el PVP ES la tarifa del proveedor, así que PVP − base = monto NO comisionable de TODOS los
+      // pasajeros (niños incluidos). En las demás modalidades el PVP lleva markup y esa resta no es un monto no comisionable: se muestra
+      // solo el impuesto fiscal verificable, como siempre. `ventas.impuesto` NO cambia (sigue `impuestoVenta`).
+      impuesto: noComisionablePantalla ?? impuestoVenta ?? 0,
+      ...(noComisionablePantalla != null ? { etiqueta_impuesto: "Monto no comisionable (todos los pasajeros)" } : {}),
       base: planB2B.base,
       pct: planB2B.pct,
       pct_origen: aliadoPrograma.pctOrigen,
@@ -4817,14 +4831,17 @@ async function reservarProgramaInterno(
     // caen en cascada). PR #409: lo mismo en una venta B2B (con su comisión) de cualquier modo: nace 'pendiente' y no se completa hasta terminar
     // pasajeros e ítems. Si la reversión misma falla, el error nombra el contrato y este sigue 'pendiente' (no confirmable, recuperable).
     let mensaje = MSG_ERROR_GUARDAR_RESERVA;
+    let contratoIncompleto: string | undefined;
     if (estanciaEntrada || aliadoPrograma) {
       const rev = await revertirContratoIncompleto({ rpc: (fn, a) => rpcFinanciero(idc, fn, a) }, numero, tenant);
       if (!rev.ok) {
         registrarErrorTecnico("reservar_programa", flujoId, "insert_hijas", "error_revertir_contrato", rev.error);
         mensaje = `${MSG_ERROR_GUARDAR_RESERVA} El contrato ${numero} quedó creado a medias y no se pudo deshacer automáticamente: revísalo antes de volver a reservar.`;
+        // #461: el formulario NO debe poder reenviarse hasta revisarlo — un reintento crearía un SEGUNDO contrato (y otra comisión) sin avisar.
+        contratoIncompleto = numero;
       }
     }
-    return { ok: false as const, error: mensaje };
+    return { ok: false as const, error: mensaje, ...(contratoIncompleto ? { contratoIncompleto } : {}) };
   };
   let _resultadoHijas: ResultadoEtapa = "ok";
 

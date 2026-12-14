@@ -264,6 +264,8 @@ export function ProgramaReservaForm({
   };
 
   const [error, setError] = useState<string | null>(null);
+  // #461: contrato que quedó a medias (la reversión automática falló): bloquea el reenvío hasta recargar, para no duplicar la reserva.
+  const [contratoIncompleto, setContratoIncompleto] = useState<string | null>(null);
   const [pending, startTransition] = useTransition();
 
   function submit(e: React.FormEvent) {
@@ -331,6 +333,8 @@ export function ProgramaReservaForm({
   }, [esB2B, aliadoId, modoCompra, claveSeleccion, tipoAsesor]);
 
   function enviar(precioConfirmado: number) {
+    // #461: con un contrato a medias, reenviar crearía un segundo contrato: se corta aquí aunque el envío no venga del botón (Enter, otra pestaña…).
+    if (contratoIncompleto) return setError(`El contrato ${contratoIncompleto} quedó a medias: revísalo en Contratos y recarga la página antes de reservar otra vez.`);
     setError(null);
     if (errorItinerario) return setError(errorItinerario);
     if (errorBlackout) return setError(errorBlackout);
@@ -375,6 +379,7 @@ export function ProgramaReservaForm({
           setComisionConfirmada((prev) => ({ importe: res.cambioComisionPrograma.nuevo, pctProveedor: prev?.pctProveedor ?? 0, pctParticipacion: prev?.pctParticipacion ?? 0, moneda: res.cambioComisionPrograma.moneda }));
           return setError(null);
         }
+        if ("contratoIncompleto" in res && res.contratoIncompleto) setContratoIncompleto(res.contratoIncompleto);
         return setError(res.error);
       }
       setCambio(null);
@@ -773,7 +778,12 @@ export function ProgramaReservaForm({
       {cambioComisionVigente && (
         <BannerCambioComisionPrograma cambio={cambioComisionVigente} pending={pending} onAceptar={() => enviar(total)} />
       )}
-      <Button type="submit" disabled={pending || !!cambioVigente || !!cambioComisionVigente} style={{ backgroundColor: "var(--brand-primary)" }}>
+      {contratoIncompleto && (
+        <p role="alert" className="rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900" data-testid="contrato-incompleto">
+          Este formulario no se puede reenviar: el contrato {contratoIncompleto} quedó a medias y reservar otra vez crearía un segundo contrato. Revísalo en Contratos y luego recarga la página.
+        </p>
+      )}
+      <Button type="submit" disabled={pending || !!cambioVigente || !!cambioComisionVigente || !!contratoIncompleto} style={{ backgroundColor: "var(--brand-primary)" }}>
         {pending ? "Generando…" : "Generar reserva"}
       </Button>
     </form>

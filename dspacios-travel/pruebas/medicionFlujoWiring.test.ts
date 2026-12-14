@@ -302,7 +302,9 @@ describe("elevarEstadoFlujo(estado, \"error\") — fallos técnicos BLOQUEANTES 
     // #88: en el modo hotel el mensaje puede añadir el número del contrato que no se pudo revertir, pero se arma SOLO con el público fijo más ese
     // texto propio (`mensaje`): nunca error.message de Supabase/Postgres.
     assert.match(cuerpoErrorHijas, /let\s+mensaje\s*=\s*MSG_ERROR_GUARDAR_RESERVA/, "_errorHijas debe partir del mensaje público FIJO");
-    assert.match(cuerpoErrorHijas, /return\s*\{\s*ok:\s*false\s*as\s*const,\s*error:\s*mensaje\s*\}/, "_errorHijas debe devolver ese mensaje, nunca error.message crudo");
+    // #461: puede añadir SOLO el número del contrato que quedó a medias (`contratoIncompleto`, un dato propio) para que la pantalla bloquee el reenvío.
+    assert.match(cuerpoErrorHijas, /return\s*\{\s*ok:\s*false\s*as\s*const,\s*error:\s*mensaje,\s*\.\.\.\(contratoIncompleto\s*\?\s*\{\s*contratoIncompleto\s*\}\s*:\s*\{\}\)\s*\}/, "_errorHijas debe devolver ese mensaje (y, si la reversión falló, solo el número del contrato), nunca error.message crudo");
+    assert.match(cuerpoErrorHijas, /contratoIncompleto\s*=\s*numero/, "el número que se devuelve es el del contrato propio");
     assert.doesNotMatch(cuerpoErrorHijas, /error\.message|\$\{error/, "_errorHijas no expone el error crudo");
   });
 });
@@ -403,10 +405,11 @@ describe("validacion_negocio/validacion_programa registran 'rechazado' en CADA r
   // este programa.") — nuevo punto de rechazo, `comisionPrograma.bloqueado`, ANTES de numerar: 39 → 40.
   // #461 (tarea 19) agrega 1: `categoriaId` de OTRO programa (modo categoría/matriz) se rechaza ANTES de leer `programa_precios` y de numerar — antes
   // solo se filtraba `programa_id` en la rama `modoSalida`, nunca en la de categoría: 40 → 41.
-  test("reservarProgramaInterno: 41 puntos de rechazo pasan por _rechazarValidacionPrograma(); el log de éxito ('ok') aparece UNA sola vez", () => {
+  // #461 ronda 4 agrega 1: datos de pasajero que la base rechazaría al guardar (menor con CC, documento vacío/mal formado/repetido…) se rechazan ANTES de numerar: 41 → 42.
+  test("reservarProgramaInterno: 42 puntos de rechazo pasan por _rechazarValidacionPrograma(); el log de éxito ('ok') aparece UNA sola vez", () => {
     const cuerpo = cuerpoDeFuncion(leer(RESERVAR_ARCHIVO), "reservarProgramaInterno");
     const usos = [...cuerpo.matchAll(/return _rechazarValidacionPrograma\(/g)];
-    assert.equal(usos.length, 41, `se esperaban 41 puntos de rechazo envueltos, hubo ${usos.length}`);
+    assert.equal(usos.length, 42, `se esperaban 42 puntos de rechazo envueltos, hubo ${usos.length}`);
     const logsOk = [...cuerpo.matchAll(/registrarEtapa\("reservar_programa", flujoId, "validacion_programa", Math\.round\(performance\.now\(\) - _tValidacionProg0\), "ok"\)/g)];
     assert.equal(logsOk.length, 1, "el log de éxito de validacion_programa debe aparecer exactamente una vez (al final de la sección)");
     const logsRechazado = [...cuerpo.matchAll(/registrarEtapa\("reservar_programa", flujoId, "validacion_programa", Math\.round\(performance\.now\(\) - _tValidacionProg0\), "rechazado"\)/g)];

@@ -363,7 +363,7 @@ export type LiquidacionPrograma =
   | {
       ok: true;
       lineas: LineaLiquidada[];
-      nino: { cantidad: number; pvpUnit: number; netoUnit: number } | null;
+      nino: { cantidad: number; pvpUnit: number; netoUnit: number; baseComisionableUnit: number | null } | null;
       /** Adultos por habitación + niños + infantes. */
       totalPax: number;
       /** Total a cobrar en la moneda del programa (suma exacta en centavos). */
@@ -486,7 +486,7 @@ export function liquidarSeleccion(e: EntradaLiquidacion): LiquidacionPrograma {
     lineas.push({ acomodacion: acom, habitaciones: nHab, paxPorHabitacion: paxHab, pax: nPax, pvpUnit: u.pvp, netoUnit: u.neto, via: u.via, impuestoUnit: u.impuestoFiscal, baseComisionableUnit: u.baseComisionable });
   }
 
-  let nino: { cantidad: number; pvpUnit: number; netoUnit: number } | null = null;
+  let nino: { cantidad: number; pvpUnit: number; netoUnit: number; baseComisionableUnit: number | null } | null = null;
   if (nNinos > 0) {
     const u = unidad(e.programa, e.fuente, "nino");
     if (!u) return { ok: false, error: `Esta categoría no tiene precio de niño (o es "a solicitud").` };
@@ -494,7 +494,7 @@ export function liquidarSeleccion(e: EntradaLiquidacion): LiquidacionPrograma {
     costoNeto += u.neto * nNinos;
     totalPax += nNinos;
     paxSinFuente += nNinos; // el niño no tiene tarifa de proveedor: sin fuente fiscal
-    nino = { cantidad: nNinos, pvpUnit: u.pvp, netoUnit: u.neto };
+    nino = { cantidad: nNinos, pvpUnit: u.pvp, netoUnit: u.neto, baseComisionableUnit: u.baseComisionable };
   }
 
   // Los infantes son pasajeros adicionales (sin silla ni precio).
@@ -626,8 +626,9 @@ export function avisoResidualBaseB2B(liq: Extract<LiquidacionPrograma, { ok: tru
 /**
  * Base comisionable DEL PROVEEDOR para la comisión B2B de Programas (#355),
  * para TODA la reserva: Σ `baseComisionableUnit × pax` de las habitaciones
- * reservadas (el niño nunca aporta — no tiene tarifa de proveedor, igual que
- * `impuestoFiscal`). `null` — nunca $0 "adivinado" — si la regla comisionable
+ * reservadas, más la del niño cuando su tarifa guardada la tiene (matriz
+ * `pvp_proveedor`; en modo salida el niño no tiene tarifa de proveedor y no
+ * aporta, como siempre). `null` — nunca $0 "adivinado" — si la regla comisionable
  * no está activa, o si al menos una habitación cobrada no tiene una base
  * verificable (modo categoría, o salida sin tarifa de proveedor cargada para
  * esa acomodación): mezclar un número exacto con uno inventado daría una
@@ -642,7 +643,25 @@ export function baseComisionableProveedor(liq: Extract<LiquidacionPrograma, { ok
     if (l.baseComisionableUnit == null) return null;
     centavos += Math.round(l.baseComisionableUnit * 100) * l.pax;
   }
+  // El niño aporta su propia base SOLO si su tarifa guardada tiene una (matriz
+  // «Precio de venta del proveedor»: misma regla/modo/valor que los adultos).
+  // Sin tarifa de proveedor del niño (modo salida: `tarifa` solo existe para
+  // adultos) no se infiere nada y sigue sin aportar, como siempre.
+  if (liq.nino?.baseComisionableUnit != null) {
+    centavos += Math.round(liq.nino.baseComisionableUnit * 100) * liq.nino.cantidad;
+  }
   return centavos / 100;
+}
+
+/**
+ * Monto NO comisionable de TODA la reserva (todos los pasajeros cobrados): PVP − base
+ * comisionable del proveedor. `null` si no hay base verificable (no se inventa).
+ * Es lo que la pantalla B2B muestra como «no comisionable»: PVP = base + no comisionable.
+ */
+export function montoNoComisionablePrograma(liq: Extract<LiquidacionPrograma, { ok: true }>): number | null {
+  const base = baseComisionableProveedor(liq);
+  if (base == null) return null;
+  return Math.max(0, Math.round((liq.precioVenta - base) * 100) / 100);
 }
 
 // ── Confirmación del precio ──────────────────────────────────────────────

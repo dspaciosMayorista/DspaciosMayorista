@@ -267,6 +267,145 @@ try {
     ok(despuesPre === antesPre, "DTM-946101 (programa) y DTM-946102 (paquete) + sus filas de aliados_b2b: huella idéntica antes y después de los envíos");
     ok(dialogos.length >= 0, `diálogos del navegador aceptados: ${dialogos.length}${dialogos.length ? " — " + dialogos.join(" / ").slice(0, 200) : ""}`);
   }
+  if (MODO === "nino") {
+    // ── DEFECTO DEL DUEÑO (Preview tras la ronda 3): 2 adultos a 1.000.000 + 1 niño a 500.000, base = tarifa − 20 %, 10 % proveedor, 50 % B2B.
+    //    Correcto: PVP 2.500.000 · no comisionable 500.000 · base 2.000.000 · comisión proveedor 200.000 · obligación 2.300.000 · comisión B2B 100.000 · NETO 2.400.000.
+    const ninosCant = (k) => evalJs(`(() => { ${JS_SET} const d = [...document.querySelectorAll('div')].find((x) => x.querySelector('input[type=number]') && /^Niños/.test((x.firstElementChild?.innerText ?? '').trim())); const el = d && d.querySelector('input[type=number]'); if (!el) return false; setV(el, ${JSON.stringify(String(k))}); return true; })()`);
+    const fechaNacimientoUltimo = (v) => evalJs(`(() => { ${JS_SET} const els = [...document.querySelectorAll('input[aria-label="Fecha de nacimiento"]')]; const el = els[els.length - 1]; if (!el) return 0; el.focus(); setV(el, ${JSON.stringify(v)}); el.dispatchEvent(new Event('blur', { bubbles: true })); const tipos = [...document.querySelectorAll('fieldset select')].filter((x) => [...x.options].some((o) => o.value === 'RC')); const t = tipos[tipos.length - 1]; if (t) setV(t, 'RC'); return els.length; })()`); // un menor no puede tener CC: registro civil
+    const digitos = (s) => Number(String(s ?? "").replace(/[^0-9]/g, ""));
+    const lineaDe = (t, etiqueta) => { const i = t.indexOf(etiqueta); return i < 0 ? null : (t.slice(i + etiqueta.length).split("\n").map((x) => x.trim()).filter(Boolean)[0] ?? null); };
+    async function prepararFormulario(prog, aliado, nombre, modo, sufijo) {
+      await abrir("/dashboard/reservar/programa/" + prog);
+      await escribirFechaPorEtiqueta("Fecha de salida", "15/03/2027"); await espera(500);
+      await habitacionDoble(1); await ninosCant(1); await espera(500);
+      const r = await llenarPersonas(sufijo);
+      await fechaNacimientoUltimo("15/06/2018"); await espera(400);
+      await elegirRadio(aliado === "agencia" ? "Agencia" : "Freelance"); await espera(800); await elegirAliado(nombre); await espera(400);
+      await elegirRadio(modo); await espera(3500);
+      return r;
+    }
+    // ── a) Pantalla del caso del dueño a los tres anchos (sin enviar) ──
+    for (const a of ANCHOS) {
+      await fijarAncho(a);
+      const r = await prepararFormulario(46110, "agencia", "Agencia Aurora", "NETO", "10");
+      const t = await texto();
+      ok(r.nom === 3, `[${a.n}] el formulario pide 3 pasajeros (2 adultos + 1 niño): ${r.nom}`);
+      const pvpTxt = await evalJs("document.querySelector('[data-testid=b2b-pvp]')?.innerText ?? ''");
+      ok(digitos(pvpTxt) === 2500000, `[${a.n}] PVP = $ 2.500.000 (${pvpTxt})`);
+      ok(digitos(lineaDe(t, "Monto no comisionable (todos los pasajeros)")) === 500000, `[${a.n}] Monto no comisionable (todos los pasajeros) = $ 500.000, ya no 0 (${lineaDe(t, "Monto no comisionable (todos los pasajeros)")})`);
+      ok(digitos(lineaDe(t, "Base comisionable")) === 2000000, `[${a.n}] Base comisionable = $ 2.000.000, con los 400.000 del niño (${lineaDe(t, "Base comisionable")})`);
+      ok(/−\s*\$?\s*100\.000/.test(lineaDe(t, "Comisión (descontada del precio)") ?? ""), `[${a.n}] comisión B2B descontada = 100.000 (${lineaDe(t, "Comisión (descontada del precio)")})`);
+      ok(digitos(lineaDe(t, "Total exigible (NETO)")) === 2400000, `[${a.n}] Total exigible (NETO) = $ 2.400.000 (${lineaDe(t, "Total exigible (NETO)")})`);
+      ok(/Tu comisión por este programa es de \$\s*100\.000/.test(t), `[${a.n}] «Tu comisión por este programa es de $ 100.000»`);
+      const d = await desborda(); ok(d <= 1, `[${a.n}] sin desborde horizontal (${d} px)`);
+      await captura(`${a.n}_N1_agencia_NETO_pantalla`, a);
+    }
+    // ── b) Envíos reales: lo PERSISTIDO debe coincidir con la pantalla ──
+    await fijarAncho(ANCHOS[0]);
+    const CASOS_N = [
+      { n: "N1 COP · agencia · PVP", id: 46110, aliado: "agencia", modo: "PVP", nombre: "Agencia Aurora", venta: 2500000, com: 100000, base: 2000000, cxp: 2300000, estado: "pendiente", desc: false, usd: false, noCom: 500000 },
+      { n: "N1 COP · freelance · NETO", id: 46110, aliado: "freelance", modo: "NETO", nombre: "Freelance Brisa", venta: 2400000, com: 100000, base: 2000000, cxp: 2300000, estado: "pagada", desc: true, usd: false, noCom: 500000 },
+      { n: "N2 USD · agencia · NETO", id: 46111, aliado: "agencia", modo: "NETO", nombre: "Agencia Aurora", venta: 2400, com: 100, base: 2000, cxp: 2300, estado: "pagada", desc: true, usd: true, noCom: 500 },
+      { n: "N3 COP · 0 % explícito · agencia · PVP", id: 46112, aliado: "agencia", modo: "PVP", nombre: "Agencia Aurora", venta: 2500000, com: 0, base: 2000000, cxp: 2500000, estado: "pendiente", desc: false, usd: false, noCom: 500000 },
+    ];
+    const creadosN = [];
+    for (const c of CASOS_N) {
+      console.log(`\n### Envío real del formulario · ${c.n}`);
+      const ventasAntes = Number(sql("select count(*) from public.ventas"));
+      const medida0 = { ...red }; const t0 = performance.now();
+      await prepararFormulario(c.id, c.aliado, c.nombre, c.modo, String(c.id));
+      const antes = await texto();
+      ok(digitos(lineaDe(antes, "Monto no comisionable (todos los pasajeros)")) === c.noCom && digitos(lineaDe(antes, "Base comisionable")) === c.base, `pantalla antes de enviar: no comisionable ${dinero(c.noCom, c.usd)} y base ${dinero(c.base, c.usd)}`);
+      await captura(`envio_${c.id}_${c.aliado}_${c.modo}_antes`, ANCHOS[0]);
+      const TABLAS_CONTRATO = ["ventas", "aliados_b2b", "cuentas_por_pagar", "contrato_obligaciones_previstas", "contrato_items", "contrato_pasajeros", "contrato_condiciones", "contrato_financiero_pendiente", "contrato_resumen_precios"];
+      const huellaTablas = () => TABLAS_CONTRATO.map((t) => `${t}=${sql(`select count(*) from public.${t}`)}`).join(" ");
+      const tablasAntes = huellaTablas();
+      const habil = await clicBoton("Generar reserva");
+      const t1 = Date.now();
+      while (Date.now() - t1 < 40_000 && !(await evalJs("location.pathname")).startsWith("/dashboard/contratos/")) await espera(400);
+      const url = await evalJs("location.pathname"); const numero = decodeURIComponent(url.split("/").pop());
+      if (process.env.R461_FALLO_PASAJEROS && !url.startsWith("/dashboard/contratos/")) {
+        // FALLO INYECTADO en la escritura de pasajeros: la reserva debe fallar LIMPIA — mensaje accionable, sin contrato a medias y sin filas huérfanas.
+        const msg = await evalJs("[...document.querySelectorAll('p.text-red-600,[role=alert]')].map((e) => e.innerText).join(' / ')");
+        ok(/No fue posible guardar la reserva/.test(msg), `el mensaje es accionable: «${msg.slice(0, 160)}»`);
+        if (process.env.R461_SIN_363) {
+          // Sin la 363 la reversión falla (defecto de la base): la PANTALLA debe nombrar el contrato, bloquear el reenvío y no permitir un segundo contrato.
+          const alerta = await evalJs("document.querySelector('[data-testid=contrato-incompleto]')?.innerText ?? ''");
+          const botonOff = await evalJs("[...document.querySelectorAll('button')].find((b) => /Generar reserva/.test(b.innerText))?.disabled === true");
+          ok(/quedó creado a medias/.test(msg) && new RegExp(c.n.includes("N2") ? "DTM-" : "DTM-").test(msg), "el mensaje nombra el contrato que quedó a medias");
+          ok(/no se puede reenviar/.test(alerta) && /segundo contrato/.test(alerta), `aviso en pantalla: «${alerta.slice(0, 140)}»`);
+          ok(botonOff === true, "el botón «Generar reserva» queda inhabilitado");
+          const ventasBloqueo = Number(sql("select count(*) from public.ventas"));
+          await evalJs("document.querySelector('form').requestSubmit()"); await espera(2500);
+          ok(Number(sql("select count(*) from public.ventas")) === ventasBloqueo, `un segundo envío (Enter / requestSubmit) NO crea otro contrato (ventas = ${ventasBloqueo})`);
+          for (const a of ANCHOS) { await fijarAncho(a); await captura(`bloqueo_${c.id}_${c.modo}_${a.n}`, a); }
+          await fijarAncho(ANCHOS[0]);
+          continue;
+        }
+        ok(!/quedó creado a medias/.test(msg), "la reversión automática SÍ pudo deshacer el contrato (no queda «creado a medias»)");
+        const tablasDespues = huellaTablas();
+        ok(tablasDespues === tablasAntes, `sin huérfanos: filas por tabla antes = después (${tablasDespues})`);
+        // REINTENTO: se quita la falla y se reenvía el MISMO formulario. Debe crear UN solo contrato; si la reversión no hubiera funcionado, quedarían DOS (el viejo a medias + el nuevo).
+        sql("drop trigger t461_falla_pasajeros on public.contrato_pasajeros");
+        await clicBoton("Generar reserva");
+        const t2 = Date.now();
+        while (Date.now() - t2 < 40_000 && !(await evalJs("location.pathname")).startsWith("/dashboard/contratos/")) await espera(400);
+        const creado = (await evalJs("location.pathname")).startsWith("/dashboard/contratos/");
+        const ventasAhora = Number(sql("select count(*) from public.ventas")), comisionesAhora = Number(sql("select count(*) from public.aliados_b2b"));
+        ok(creado && ventasAhora === ventasAntes + 1 && comisionesAhora === Number(tablasAntes.match(/aliados_b2b=(\d+)/)?.[1]) + 1,
+          `el reintento crea UN solo contrato y UNA comisión (ventas ${ventasAntes} → ${ventasAhora}; aliados_b2b → ${comisionesAhora})${creado ? "" : " — NO llegó a la ficha"}`);
+        sql("create trigger t461_falla_pasajeros before insert on public.contrato_pasajeros for each row execute function public.t461_falla_pasajeros()");
+        continue;
+      }
+      if (!url.startsWith("/dashboard/contratos/")) {
+        ok(false, `el envío no llegó al contrato (habilitado=${habil}); mensaje: ${(await evalJs("[...document.querySelectorAll('p.text-red-600,[role=alert]')].map((e) => e.innerText).join(' / ')")) || "(sin mensaje)"}`);
+        console.log("--- log del servidor (cola) ---\n" + logApp.slice(-3000));
+        await captura(`envio_${c.id}_${c.aliado}_${c.modo}_fallo`, ANCHOS[0]); continue;
+      }
+      await espera(2500); creadosN.push({ ...c, numero });
+      ok(Number(sql("select count(*) from public.ventas")) === ventasAntes + 1, `se creó UN contrato (${numero})`);
+      const v = sql(`select precio_venta||'|'||coalesce(comision_b2b,0)||'|'||coalesce(comision_estado,'')||'|'||coalesce(modo_compra,'')||'|'||pax||'|'||moneda||'|'||coalesce(impuesto,0) from public.ventas where numero_contrato = '${numero}'`).split("|");
+      ok(Number(v[0]) === c.venta, `ventas.precio_venta = ${dinero(c.venta, c.usd)} (${c.modo === "NETO" ? "PVP − comisión B2B" : "PVP"})`);
+      ok(Number(v[1]) === c.com && v[5] === (c.usd ? "USD" : "COP") && Number(v[4]) === 3, `ventas.comision_b2b = ${dinero(c.com, c.usd)}, ${v[5]}, pax ${v[4]}`);
+      ok(Number(v[6]) === 0, `ventas.impuesto sigue sin tocarse (solo importes fiscales verificables): ${v[6]}`);
+      const a = sql(`select base_comision||'|'||comision_valor||'|'||estado||'|'||descontada_en_precio||'|'||programa_id||'|'||precio_venta from public.aliados_b2b where numero_contrato = '${numero}'`).split("|");
+      ok(Number(a[0]) === c.base, `aliados_b2b.base_comision = ${dinero(c.base, c.usd)} (incluye la base del niño)`);
+      ok(Number(a[1]) === c.com && a[4] === String(c.id), `aliados_b2b.comision_valor = ${dinero(c.com, c.usd)}, programa ${a[4]}`);
+      ok(a[2] === c.estado && (a[3] === "true") === c.desc, `comisión ${a[2]}, descontada_en_precio=${a[3]} (${c.modo})`);
+      const pvpContrato = c.modo === "NETO" ? c.venta + c.com : c.venta;
+      ok(Number(a[5]) === c.venta, `aliados_b2b.precio_venta = precio del contrato ${dinero(c.venta, c.usd)}${c.modo === "NETO" ? ` (PVP ${dinero(pvpContrato, c.usd)} − comisión descontada ${dinero(c.com, c.usd)})` : ""}`);
+      const cxp = Number(sql(`select (select coalesce(sum(valor_total),0) from public.cuentas_por_pagar where numero_contrato = '${numero}') + (select coalesce(sum((payload->>'valor_total')::numeric),0) from public.contrato_obligaciones_previstas where numero_contrato = '${numero}' and clase = 'cxp')`));
+      ok(Math.abs(cxp - c.cxp) < 0.005, `obligación con el proveedor ${dinero(cxp, c.usd)} (esperado ${dinero(c.cxp, c.usd)}) = PVP ${dinero(pvpContrato, c.usd)} − comisión del proveedor ${dinero(pvpContrato - c.cxp, c.usd)}`);
+      const it = sql(`select coalesce(sum(adultos),0)||'|'||coalesce(sum(ninos),0)||'|'||coalesce(sum(adultos*tarifa_adulto + ninos*tarifa_nino),0) from public.contrato_items where numero_contrato = '${numero}'`).split("|");
+      ok(Number(it[1]) === 1 && Number(it[0]) === 2 && Number(it[2]) === pvpContrato, `contrato_items: 2 adultos + 1 niño, suma de líneas = ${dinero(Number(it[2]), c.usd)} = PVP`);
+      ok(Number(sql(`select count(*) from public.contrato_pasajeros where numero_contrato = '${numero}'`)) === 3, "3 pasajeros guardados (2 adultos + el niño)");
+      console.log(`  recursos: ${red.reqs - medida0.reqs} peticiones del navegador, ${((red.bytes - medida0.bytes) / 1024).toFixed(0)} KiB, ${Math.round(performance.now() - t0)} ms`);
+      await captura(`envio_${c.id}_${c.aliado}_${c.modo}_contrato`, ANCHOS[0]);
+    }
+    // ── c) Sin base verificable (matriz de neto, 10 %, con niño): se rechaza y no gasta número ──
+    {
+      console.log("\n### Envío real · N4 matriz de neto con 10 % y niño (sin base verificable)");
+      const ventasAntes = Number(sql("select count(*) from public.ventas")), sec = sql("select last_value::text || '/' || is_called::text from public.contrato_seq_mayorista");
+      await prepararFormulario(46113, "agencia", "Agencia Aurora", "PVP", "13");
+      const t = await texto();
+      ok(/No hay una base comisionable verificable del proveedor/.test(t) && !/Tu comisión por este programa/.test(t), "la pantalla muestra el bloqueo y NO ofrece una comisión de $0");
+      await clicBoton("Generar reserva"); await espera(5000);
+      ok(Number(sql("select count(*) from public.ventas")) === ventasAntes, "no se creó ningún contrato");
+      ok(sql("select last_value::text || '/' || is_called::text from public.contrato_seq_mayorista") === sec, `la numeración no se consumió (secuencia ${sec})`);
+      ok(Number(sql("select count(*) from public.aliados_b2b where programa_id = 46113")) === 0, "no hay comisión registrada para N4");
+      await captura("envio_46113_rechazo", ANCHOS[0]);
+    }
+    // ── d) Ficha persistida del contrato NETO a los tres anchos ──
+    const ref = creadosN[1];
+    if (ref) for (const a of ANCHOS) {
+      await fijarAncho(a); await abrir(`/dashboard/contratos/${encodeURIComponent(ref.numero)}`);
+      const t = await texto(); const d = await desborda();
+      ok(t.includes(ref.numero) || t.includes(ref.numero.replace("DTM-", "")), `[${a.n}] la ficha de ${ref.numero} se muestra`);
+      ok(/2\.400\.000/.test(t), `[${a.n}] la ficha muestra el total NETO 2.400.000`);
+      ok(d <= 1 || a.mobile, `[${a.n}] ficha: desborde horizontal = ${d} px${a.mobile && d > 1 ? " (tablas con scroll propio en móvil)" : ""}`);
+      await captura(`ficha_nino_${a.n}_${ref.numero}`, a);
+    }
+  }
 } catch (e) {
   console.log("ERROR:", e.stack ?? e); fallos++;
   console.log("--- log de la app (cola) ---\n" + logApp.slice(-1500));

@@ -1,0 +1,16 @@
+PUERTA 1 (parte hecha) — rechazo de datos de pasajero ANTES de numerar
+== unitaria pruebas/pasajerosReservaPrograma461.test.ts
+✔ un adulto válido no tiene error
+✔ un menor con CC se rechaza con el mensaje de la base (usa RC o TI)
+✔ sin tipo elegido el servidor asume CC: un menor sin tipo también se rechaza
+✔ un menor con RC o TI es válido; con 18 años cumplidos CC es válido
+✔ sin fecha de salida (edad desconocida) no se inventa la regla de menores
+✔ nombre, documento y fecha son obligatorios; tipo inválido y formato se rechazan
+✔ la lista: devuelve el primer error por orden y rechaza el documento repetido
+ℹ tests 7
+ℹ pass 7
+ℹ fail 0
+== cableado/medición (41→42 puntos de rechazo; guarda de ventas.impuesto)
+ℹ tests 52
+ℹ pass 52
+ℹ fail 0

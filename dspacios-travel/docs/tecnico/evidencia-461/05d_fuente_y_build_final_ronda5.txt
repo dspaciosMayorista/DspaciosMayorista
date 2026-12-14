@@ -1,0 +1,11 @@
+RONDA 5b — correspondencia fuente ↔ build FINAL (verificada otra vez al cerrar las corridas)
+build: GhlFyqSKcf3uVL8ftPg-I  (.next/BUILD_ID)
+huella de fuente al compilar:                 110cbd7d375b1a3d207333bf5d92785e6e06327aea0bad53f11411a3c2f0741e 1053
+huella de fuente al terminar TODAS las corridas: 110cbd7d375b1a3d207333bf5d92785e6e06327aea0bad53f11411a3c2f0741e 1053   (idéntica)
+entradas modificadas desde el build anterior (5cJHPnP69FwxvCLQ37pgH): app/(dashboard)/dashboard/reservar/actions.ts (contratoIncompleto), app/(dashboard)/dashboard/reservar/programa/[id]/ProgramaReservaForm.tsx (bloqueo del reenvío)
+CORRIDAS DEL NAVEGADOR REAL SOBRE ESTE BUILD (todas secuenciales, base desechable de plantilla461n, datos sintéticos; la línea de comandos de cada una está en el encabezado del archivo):
+  20  A: fallo inyectado en la escritura de pasajeros CON la 363 ............... 57/57
+  21  B: lo mismo SIN la 363 (reversión falla ⇒ bloqueo del reenvío, 3 anchos) .. 61/61
+  22  C1: escenario del niño (PVP/NETO, COP/USD, 0 %, sin base) ................ 94/94
+  23  C2: modalidades previas completas (salida, USD, 0 %, sin base, 3 anchos) .. 80/80
+(Una corrida anterior de A sobre este build fue detenida por el sistema por falta de memoria y se repitió completa; no se cuenta ningún resultado parcial.)
