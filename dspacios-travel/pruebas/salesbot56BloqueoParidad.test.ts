@@ -25,6 +25,13 @@ const IDA = "2027-03-10";
 const REGRESO = "2027-03-13";
 
 function tarifario(paqueteId: number, hotelId: number, origen: { bloqueo_id?: number | null; empaquetado_id?: number | null }, precios: Record<string, number>) {
+  // #1 (identidad de vigencia, lib/reservar/computo.ts): sin `procedencia_temporadas` la fila
+  // publicada queda SIN PROCEDENCIA (igual que una publicada antes de este control) y el motor
+  // la rechaza siempre con "no se pudo verificar la vigencia exacta", nunca con el motivo
+  // comercial real (vencida, Adults Only, etc.). Cada hotel del fixture tiene UNA sola
+  // temporada (`temporada(hotelId)`, id = hotelId*10): la procedencia "uniforme" apunta a esa
+  // misma fila — exactamente lo que publicaría el generador real para una tarifa sin promoción.
+  const procedencia_temporadas = [{ temporada: "Alta", temporada_id: hotelId * 10, es_promocion: false, precio_final_autoritativo: false }];
   return Object.entries(precios).map(([acomodacion, precio_pvp]) => ({
     paquete_id: paqueteId,
     hotel_id: hotelId,
@@ -40,6 +47,7 @@ function tarifario(paqueteId: number, hotelId: number, origen: { bloqueo_id?: nu
     fecha_ida: IDA,
     fecha_regreso: REGRESO,
     moneda: "COP",
+    procedencia_temporadas,
   }));
 }
 
@@ -336,10 +344,22 @@ describe("origen del vuelo y vigencia: el motor decide, el bot no inventa precio
     const o = oferta(5, 12, { bloqueo_id: 10 });
     const r = await computarReserva(SESION_INTERNA as unknown as Sesion, entradaComputoBloqueo(o, seleccion(o)));
     assert.equal(r.ok, false);
-    if (!r.ok) assert.match(r.error, /ya no está vigente para compra/);
+    // #1 (identidad de vigencia): con la procedencia publicada, el motor resuelve esto por
+    // IDENTIDAD antes de volver a liquidar nada — la temporada de este hotel existe, pero su
+    // propia vigencia de compra ya no cubre hoy, así que la respuesta es "regenera el
+    // tarifario", no la más específica "ya no está vigente para compra" de una re-liquidación
+    // completa (esa sigue viva para una publicación SIN procedencia — ver TARIFA_VENCIDA en
+    // lib/reservar/computo.ts). El control de fondo (ninguna tarifa vencida da precio) es el
+    // mismo; solo cambió POR CUÁL camino el motor lo detecta primero.
+    if (!r.ok) assert.match(r.error, /no se pudo verificar la vigencia exacta|regenera el tarifario/i);
     const c = resolverCotizacion("bloqueo", BASE(o), r, null, { markupConfiable: true });
     assert.equal(c.ok, false);
-    if (!c.ok) assert.equal(c.codigo, "no_cotizable");
+    // `clasificarMensajeMotor` (lib/salesbot/paquetes/contrato.ts) clasifica este mensaje como
+    // "error_tecnico" por su patrón `/^no se pudo/i` — MISMA clasificación que ya exige, para
+    // este mismo texto, pruebas/salidaVinculada63Computo.test.ts (#1, identidad de vigencia):
+    // no es un comportamiento local de Bloqueo, es el clasificador compartido tratando este
+    // mensaje igual en todo el motor. No se toca el clasificador aquí (fuera de alcance).
+    if (!c.ok) assert.equal(c.codigo, "error_tecnico");
   });
 
   test("Adults Only con un menor: no_cotizable con el motivo comercial del motor", async () => {

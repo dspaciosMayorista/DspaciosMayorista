@@ -130,7 +130,10 @@ jobs:
             --experimental-loader ./pruebas/support/reactLoader.mjs --test \
             pruebas/portalAsistenteAyuda56.react.ts pruebas/crmAsistenteDetalle56.react.ts 2>&1 | tee "$salida"
           rc="${PIPESTATUS[0]}"
-          if [ "$rc" != 0 ] || [ "$(grep -cE '^ℹ fail 0$' "$salida")" != 2 ] || grep -qE '^✖|^ *✖ ' "$salida"; then
+          # Las dos pruebas corren en UN solo proceso `node --test` (no una invocacion por
+          # archivo), asi que el runner imprime un UNICO resumen agregado al final (11 tests:
+          # 7 del widget del portal + 4 de la bandeja del CRM), no uno por archivo.
+          if [ "$rc" != 0 ] || [ "$(grep -cE '^ℹ fail 0$' "$salida")" != 1 ] || grep -qE '^✖|^ *✖ ' "$salida"; then
             echo "::error::Pruebas de interfaz del asistente en rojo (rc=$rc)"
             exit 1
           fi

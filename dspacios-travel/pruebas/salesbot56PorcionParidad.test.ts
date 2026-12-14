@@ -1,6 +1,6 @@
 import { test, describe, mock } from "node:test";
 import assert from "node:assert/strict";
-import { crearClienteFalso, type ClienteFalso, type TablasFalsas } from "./support/fakeSupabase.ts";
+import { crearClienteFalso, type TablasFalsas } from "./support/fakeSupabase.ts";
 
 // #56 multiproducto — PORCIÓN TERRESTRE, paridad con los motores REALES.
 //
@@ -114,6 +114,11 @@ function construirTablas(): TablasFalsas {
     servicio_temporadas: [{ id: 1, servicio_id: 20, nombre: "GENERAL", fecha_inicio: "2027-01-01", fecha_fin: "2027-12-31", compra_inicio: null, compra_fin: null, prioridad: 0, precio_persona: null, precio_infante: null, recargo_individual: 0 }],
         tarifario_composicion_publicada: [],
     hotel_blackouts: [],
+    // #90 (migración 278): reglas EBB/Long Stay por hotel — `cargarReglasDescuentoHotel` falla
+    // cerrado si la tabla no existe en el fixture. Vacía a propósito: ninguno de los dos hoteles
+    // tiene reglas vigentes, consistente con el cálculo a mano del test (sin descuento EBB/Long
+    // Stay de por medio).
+    hotel_reglas_descuento: [],
     hotel_acomodaciones: [...acomodaciones(217), ...acomodaciones(218)],
     tarifario_resultado_publicable: [
       { id: 1, modulo: "porcion_terrestre", paquete_activo: true, paquete_id: 50, hotel_id: 217, destino_nombre: DESTINO, paquete_nombre: "Porción San Andrés" },
@@ -128,31 +133,12 @@ const JOINS = {
   armado_servicios: { servicios_adicionales: "servicio_id" },
 };
 
-/** El cliente simulado no trae `.range()` (lo usa la carga paginada de `buscarHoteles`): se agrega aquí, sin tocar el soporte compartido. */
-function conRange(base: ClienteFalso): ClienteFalso {
-  return {
-    ...base,
-    from(t: string) {
-      const b = base.from(t) as ReturnType<ClienteFalso["from"]> & Record<string, unknown>;
-      const envolver = (x: typeof b): typeof b => {
-        const y = x as typeof b & { range?: unknown };
-        y.range = (desde: number, hasta: number) => ({
-          then: (ok: (v: unknown) => unknown, ko?: (e: unknown) => unknown) =>
-            Promise.resolve(x).then((r: { data: unknown[] | null; error: unknown }) => ({ ...r, data: r.data ? r.data.slice(desde, hasta + 1) : r.data })).then(ok, ko),
-        });
-        for (const m of ["select", "eq", "in", "order"] as const) {
-          const orig = x[m] as (...a: unknown[]) => typeof b;
-          (y as Record<string, unknown>)[m] = (...a: unknown[]) => envolver(orig.apply(x, a));
-        }
-        return y;
-      };
-      return envolver(b);
-    },
-  };
-}
-
 const TABLAS = construirTablas();
-const ADMIN = conRange(crearClienteFalso(TABLAS, { joins: JOINS }));
+// `crearClienteFalso` ya trae `.range()` nativo (soporte compartido, desde #450/#127 —
+// `pruebas/support/fakeSupabase.ts`): el envoltorio local que existía aquí quedó obsoleto y se
+// retiró. No reimplementar la paginación por archivo: cualquier ajuste futuro va en el soporte
+// compartido, para que todas las pruebas que lo usan se beneficien igual.
+const ADMIN = crearClienteFalso(TABLAS, { joins: JOINS });
 const SESION_INTERNA = crearClienteFalso(TABLAS, { joins: JOINS });
 const SESION_VENTA = crearClienteFalso({ ...TABLAS, armado_paquetes: [], armado_servicios: [], armado_hoteles: [] }, { joins: JOINS });
 
