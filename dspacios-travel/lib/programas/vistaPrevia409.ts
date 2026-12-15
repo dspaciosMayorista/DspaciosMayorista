@@ -21,8 +21,11 @@ import {
   type NocheTarifaFila,
   type UnidadCobro,
 } from "./estanciaHotel88.ts";
+import { desgloseConciliado, type DesgloseConciliado } from "./desgloseConciliado461.ts";
+import { lineaAsistenciaDiaria } from "./serviciosAdicionales461.ts";
 import {
   baseComisionableProveedor,
+  coberturaDiariaAsistencia,
   diasAsistencia,
   liquidarSeleccion,
   montoNoComisionablePrograma,
@@ -45,6 +48,8 @@ export type EntradaVistaPrevia = {
   itinerario?: readonly DiaItinerario[];
   /** Quien puede ver netos del proveedor (personal autorizado). Sin esto la salida no lleva ningún neto. */
   verNetos: boolean;
+  /** #461: si la asistencia por día NO se suma porque la configuración guardada ya la cubre (incluida en el precio base, o una asistencia obligatoria). */
+  asistenciaCubiertaPor?: "incluida_en_base" | "otra_asistencia" | null;
 };
 
 export type LineaPrevia = {
@@ -78,7 +83,10 @@ export type VistaPrevia =
       noches: NochePrevia[];
       totalNoches: number;
       total: number;
-      asistencia: { total: number; dias: number | null; pax: number };
+      /** `venta` y `cubiertaPor` solo con «Precio de venta del proveedor»: la asistencia por día es una línea aparte (costo, venta con MK y fee); `total` es su costo. */
+      asistencia: { total: number; dias: number | null; pax: number; venta?: number; cubiertaPor?: "incluida_en_base" | "otra_asistencia" | null };
+      /** #461: solo con «Precio de venta del proveedor» y `verNetos`: precio del proveedor, fee, asistencia y total conciliados. */
+      desglose?: DesgloseConciliado;
       itinerario: { dias: DiaConFecha[]; recogida: string | null } | null;
       /** Solo con `verNetos`. */
       netos?: { costoNeto: number; costoNetoNoches: number; costoAsistencia: number };
@@ -150,6 +158,18 @@ export function calcularVistaPrevia(e: EntradaVistaPrevia): VistaPrevia {
     })),
   }));
 
+  // #461 — asistencia por día con «Precio de venta del proveedor»: línea de servicio aparte (misma función que la reserva), salvo que ya esté cubierta.
+  let lineaDiaria: ReturnType<typeof lineaAsistenciaDiaria> & { ok: true } | null = null;
+  const valorDia = Number(programa.asistencia_medica_dia) || 0;
+  if (esPvpProveedor && valorDia > 0 && !e.asistenciaCubiertaPor) {
+    const cob = coberturaDiariaAsistencia(liq);
+    const d = lineaAsistenciaDiaria({ programa, pax: cob.pax, dias: cob.dias, proveedorId: programa.proveedor_asistencia_id ?? null });
+    if (!d.ok) return { ok: false, causa: d.error };
+    lineaDiaria = d;
+  }
+  const ventaAsistencia = lineaDiaria?.linea?.pvp ?? 0;
+  const cobDiaria = coberturaDiariaAsistencia(liq);
+
   const itinerario = e.itinerario?.length
     ? (() => {
         const dias = itinerarioConNochesExtra(e.itinerario, sel.nochesAdicionales, sel.fechaEntrada, hotel.nombre, programa.dias);
@@ -170,8 +190,17 @@ export function calcularVistaPrevia(e: EntradaVistaPrevia): VistaPrevia {
     base: { lineas: lineasBase, ninos, pax: liq.totalPax, total: liq.precioBase },
     noches,
     totalNoches: liq.estancia?.precioNoches ?? 0,
-    total: liq.precioVenta,
-    asistencia: { total: liq.costoAsistencia, dias: liq.diasAsistencia, pax: liq.totalPax - nInfantes },
+    total: Math.round((liq.precioVenta + ventaAsistencia) * 100) / 100,
+    asistencia: esPvpProveedor && valorDia > 0
+      ? { total: lineaDiaria?.linea?.costo ?? 0, dias: cobDiaria.dias, pax: cobDiaria.pax, venta: ventaAsistencia, cubiertaPor: e.asistenciaCubiertaPor ?? null }
+      : { total: liq.costoAsistencia, dias: liq.diasAsistencia, pax: liq.totalPax - nInfantes },
+    ...(e.verNetos && esPvpProveedor && liq.tarifaProveedorBase != null && liq.estancia?.tarifaProveedorNoches !== null
+      ? { desglose: desgloseConciliado({
+          moneda: programa.moneda, pctMk: Number(programa.pct_mk) || 0, pctFee: Number(programa.pct_fee_tarjeta) || 0,
+          tarifaProveedor: liq.tarifaProveedorBase + (liq.estancia?.tarifaProveedorNoches ?? 0), precioBase: liq.precioVenta,
+          asistencia: lineaDiaria?.linea ? { costo: lineaDiaria.linea.costo, pvp: lineaDiaria.linea.pvp } : null,
+        }) }
+      : {}),
     itinerario,
     ...(e.verNetos ? { netos: { costoNeto: liq.costoNeto, costoNetoNoches: liq.estancia?.costoNetoNoches ?? 0, costoAsistencia: liq.costoAsistencia } } : {}),
     ...(e.verNetos && esPvpProveedor

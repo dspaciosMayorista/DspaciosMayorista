@@ -722,8 +722,7 @@ function MatrizEditor({
         <>
           <p className="mb-1 text-sm text-gray-500">
             Cada categoría define qué hotel se usa en cada ciudad y el <b>precio de venta (PVP)</b> por acomodación (en {moneda}) que carga el
-            proveedor — se publica tal cual en la ficha pública, el portal y la cotización: <b>no se le suma markup, fee bancario ni asistencia</b>
-            (si el proveedor los cobra, ya deben venir incluidos en ese precio).
+            proveedor — se publica tal cual en la ficha pública, el portal y la cotización: <b>no se le suma markup</b>: al cliente se le cobra con el fee bancario del programa como margen (precio / (1 − fee)) y la asistencia por día de General se suma aparte, con MK y fee.
           </p>
           <div className={regla}>
             <div className={lbl}>Comisión del proveedor (lo que D&apos;spacios se queda de ese PVP)</div>
@@ -802,6 +801,7 @@ function MatrizEditor({
                       )}
                       {modoMatriz === "pvp_proveedor" && !c.precios[acom]?.bs && previa && (
                         <div className="mt-1 text-xs" style={{ color: "var(--brand-primary)" }}>
+                          <div>PVP al cliente (con fee) {formatMoneda(pvpPrograma(Number(c.precios[acom].pvp), { ...pvpOpt, pctMk: 0, asistenciaDia: 0, dias: 0 }), moneda)}</div>
                           <div>Comisión {formatMoneda(previa.comision, moneda)}</div>
                           <div>CxP (neto a pagar) {formatMoneda(previa.neto, moneda)}</div>
                           {!previa.configurado && <div className="text-amber-700">sin % configurado</div>}
@@ -1221,7 +1221,7 @@ function SalidasEditor({
           <option value="neto">Neto del proveedor (como siempre)</option>
           <option value="pvp_proveedor">Precio de venta del proveedor</option>
         </select>
-        {esPvp && <p className="mt-1 text-xs text-gray-500">El precio que ingresas ES el precio al cliente (sin markup, fee ni asistencia). De él salen la base comisionable, la comisión del proveedor, lo que se le paga al proveedor y la comisión B2B. No se combina con «tarifa comisionable».</p>}
+        {esPvp && <p className="mt-1 text-xs text-gray-500">El precio que ingresas es el precio de venta del proveedor (sin markup; al cliente se le suma el fee bancario como margen y la asistencia por día aparte). De ese precio original salen la base comisionable, la comisión del proveedor, lo que se le paga al proveedor y la comisión B2B. No se combina con «tarifa comisionable».</p>}
       </div>
 
       {!esPvp && (

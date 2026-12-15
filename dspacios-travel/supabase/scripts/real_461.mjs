@@ -566,7 +566,7 @@ try {
       await cmd("Emulation.setEmulatedMedia", { media: "" });
     }
   }
-  if (MODO === "estructuras" || MODO === "editores" || MODO === "servicios" || MODO === "asistencia") {
+  if (MODO === "estructuras" || MODO === "editores" || MODO === "servicios" || MODO === "asistencia" || MODO === "pvpasist") {
     // ── RONDA 6: «Precio de venta del proveedor» en SALIDAS y en HOTEL + VIGENCIA (estancia incluida y noches adicionales), con su regresión de NETO. Reserva REAL por el formulario. ──
     const ninosCant = (k) => evalJs(`(() => { ${JS_SET} const d = [...document.querySelectorAll('div')].find((x) => x.querySelector('input[type=number]') && /^Niños/.test((x.firstElementChild?.innerText ?? '').trim())); const el = d && d.querySelector('input[type=number]'); if (!el) return false; setV(el, ${JSON.stringify(String(k))}); return true; })()`);
     const nacUltimo = (v) => evalJs(`(() => { ${JS_SET} const els = [...document.querySelectorAll('input[aria-label="Fecha de nacimiento"]')]; const el = els[els.length - 1]; if (!el) return 0; el.focus(); setV(el, ${JSON.stringify(v)}); el.dispatchEvent(new Event('blur', { bubbles: true })); const tipos = [...document.querySelectorAll('fieldset select')].filter((x) => [...x.options].some((o) => o.value === 'RC')); const t = tipos[tipos.length - 1]; if (t) setV(t, 'RC'); return els.length; })()`); // un menor no puede tener CC: registro civil
@@ -587,6 +587,7 @@ try {
       }
       if (c.habs) { for (const [rot, k] of Object.entries(c.habs)) await habRot(rot, k); } else if (!(await habDoble(1))) await habitacionDoble(1);
       if (!c.sinNino) { await ninosCant(1); await espera(500); }
+      if (c.usd && !c.hotel) { await espera(1800); await porAria("TRM de costos", "4100"); await espera(300); } // salida en USD con asistencia: la TRM de costos aparece al cotizarla el servidor
       for (const nombre of c.servicios ?? []) ok(await marcarServicio(nombre), `se marca el servicio adicional «${nombre}»`);
       if (c.servicios?.length) await espera(2000); // cotización de los servicios (calculada por el servidor)
       await llenarPersonas(sufijo);
@@ -806,7 +807,7 @@ try {
       ok(Math.abs(cxp - 2240000) < 0.005, `obligación = neto exacto 2 × 920.000 + 400.000 = 2.240.000: ${dinero(cxp)}`);
     }
     }
-    if (MODO === "servicios") {
+    if (MODO === "servicios" || MODO === "pvpasist") {
       // ── SERVICIOS ADICIONALES (asistencia de otro proveedor y otros servicios) en las TRES estructuras. Los importes esperados se calcularon A MANO antes de ejecutar
       //    (docs/tecnico/comision-programa-461-servicios-adicionales.md); el arnés solo los compara con lo PERSISTIDO. 1 doble + 1 niño, 3 pax, 3 noches (4 días), margen 20 %:
       //    asistencia 3 × 4 días × 10.000 = 120.000 → venta 150.000 · tour 3 × 80.000 = 240.000 → 300.000 · base del programa 2.500.000 (precio de venta del proveedor, NO se toca).
@@ -848,13 +849,38 @@ try {
         { id: "F3", asis: "Sí", n: "F3 FEE 5 % · HOTEL USD · agencia · NETO · asistencia USD 79 (fee 3,95; ganancia 15,05; aliado 7,525 → 7,53)", prog: 46141, hotel: true, extra: 0, usd: true, servicios: ["[461] Asistencia médica USD"], svc: [["[461] Asistencia médica USD", 79]], aliado: "agencia", nombre: "Agencia Aurora", modo: "NETO", baseProg: 2500, pvpTotal: 2579, venta: 2471.47, com: 107.53, comProg: 100, gServ: 15.05, comServ: 7.53, base: 2000, noCom: 500, costoAsist: 60, costoRecep: 2300, obl: [["programa", 2300], ["asistencia", 60, 46135]], items: 1, fila: [2, 1, null, null, 2471.47], filaTotal: true, inspeccion: true, confirmar: true },
         { id: "F4", asis: "Sí", n: "F4 FEE 5 % · HOTEL USD · freelance · PVP · asistencia 79 + servicio con centavos 24 (ganancia 20,20; aliado 10,10, pendiente)", prog: 46141, hotel: true, extra: 0, usd: true, servicios: ["[461] Asistencia médica USD", "[461] Servicio USD centavos"], svc: [["[461] Asistencia médica USD", 79], ["[461] Servicio USD centavos", 24]], aliado: "freelance", nombre: "Freelance Brisa", modo: "PVP", baseProg: 2500, pvpTotal: 2603, venta: 2603, com: 110.1, comProg: 100, gServ: 20.2, comServ: 10.1, base: 2000, noCom: 500, costoAsist: 60, costoRecep: 2317.65, obl: [["programa", 2300], ["asistencia", 60, 46135], ["otro", 17.65, 46137]], items: 2, fila: [2, 1, null, null, 2603], filaTotal: true },
       ];
+      // ═════ MODO «pvpasist» — FEE sobre el precio del PROVEEDOR + ASISTENCIA POR DÍA (General) con «Precio de venta del proveedor» (programas 46160–46163, real_461_pvp_asistencia.sql) ═════
+      // Importes calculados A MANO antes de ejecutar (nada sale del código bajo prueba). MK 20 %; regla «tarifa − 20 %», comisión del proveedor 10 %, participación B2B 50 %.
+      //  A · SALIDA USD, precio del proveedor 200, fee 5 %, sin asistencia: por persona 200 / 0,95 = 210,526 → 211 · 2 adultos 422 · obligación 2 × (200 − 20 − 16) = 2 × 184 = 368 (de 200, NO de 211) · base comisionable 2 × 160 = 320 ·
+  //     comisión B2B 320 × 10 % × 50 % = 16 · NETO 422 − 16 = 406
+  //  B · SALIDA USD, fee 3 %, asistencia USD 2/día × 3 días (noches de la salida) × 2 personas = 12 → 12 / 0,8 = 15 → / 0,97 = 15,46 → 16 (fee 0,48; ganancia 16 − 12 − 0,48 = 3,52; aliado 1,76) · base 2 × (200 / 0,97 = 206,19 → 207) = 414 · total 430 ·
+  //     obligaciones: programa 368 + ASSISTI 12 · comisión 16 + 1,76 = 17,76 · NETO 430 − 17,76 = 412,24 · con 1 niño (100 → 100 / 0,97 = 103,09 → 104): base 518 + asistencia 3 × 3 × 2 = 18 → 22,5 → 23,2 → 24 = 542; programa 368 + 92 = 460
+  //  C · HOTEL USD, base doble 200 / niño 100, noche por PERSONA 40 (40 / 0,97 = 41,24 → 42), días = 3 + noches adicionales: asistencia 12 / 16 / 20 → ventas 16 / 21 / 26 · total 430 / 519 (414 + 84 + 21) / 608 (414 + 168 + 26) ·
+  //     obligaciones: UNA con el proveedor del programa 368 + 73,6 × k (estancia + noches) + ASSISTI 12 / 16 / 20 · k = 2 NETO: base comisionable 2 × 160 + 2 × 32 × 2 = 448 → 22,4 + 2,61 (ganancia 26 − 20 − 0,78 = 5,22) = 25,01 → 582,99
+  //  D · HOTEL COP, noche por HABITACIÓN 300.000 (/ 0,97 = 309.278 → 310.000), base 1.000.000 → 1.031.000 por persona: 1 noche adicional → 2 × 1.031.000 + 310.000 + asistencia (10.000 × 4 días × 2 personas = 80.000 → 100.000 → 103.093 → 104.000) = 2.476.000 ·
+  //     obligaciones: programa (estancia 2 × 920.000 = 1.840.000 + noche 276.000, UNA obligación con el proveedor del programa) 2.116.000 + ASSISTI 80.000 (la asistencia NO depende de que el hotel cobre por habitación)
+  //  E · SALIDA USD con la asistencia YA INCLUIDA en el precio base (configuración guardada): no se suma la de por día → 414, sin costo ni obligación de asistencia, cobertura «Sí»
+      const CASOS_PA = [
+        { id: "A1", asis: "No", sinServ: true, sinTrm: true, n: "A1 SALIDA USD · precio del proveedor 200 con fee 5 % (211 por persona) · base sola · venta directa", prog: 46160, sinNino: true, usd: true, servicios: [], pvpTotal: 422, venta: 422, com: 0, costoAsist: 0, costoRecep: 368, obl: [["programa", 368]], items: 0, fila: [2, 0, 211, 0, 422] },
+        { id: "A2", asis: "No", sinServ: true, sinTrm: true, n: "A2 SALIDA USD · fee 5 % · agencia · NETO · base 320 → comisión 16 (de la tarifa 200, no de 211)", prog: 46160, sinNino: true, usd: true, servicios: [], aliado: "agencia", nombre: "Agencia Aurora", modo: "NETO", pvpTotal: 422, venta: 406, com: 16, base: 320, noCom: 102, costoAsist: 0, costoRecep: 368, obl: [["programa", 368]], items: 0, fila: [2, 0, null, null, 406], filaTotal: true },
+        { id: "B1", asis: "Sí", n: "B1 SALIDA USD · fee 3 % + asistencia USD 2/día (3 días × 2 personas = 12 → 16) · venta directa", prog: 46162, sinNino: true, usd: true, servicios: [], pvpTotal: 430, venta: 430, com: 0, costoAsist: 12, costoRecep: 368, obl: [["programa", 368], ["asistencia", 12]], items: 1, fila: [2, 0, null, null, 430], filaTotal: true, inspeccion: true },
+        { id: "B2", asis: "Sí", n: "B2 SALIDA USD · agencia · NETO · base 16 + participación 1,76 = 17,76 → 412,24", prog: 46162, sinNino: true, usd: true, servicios: [], aliado: "agencia", nombre: "Agencia Aurora", modo: "NETO", pvpTotal: 430, venta: 412.24, com: 17.76, comProg: 16, gServ: 3.52, comServ: 1.76, base: 320, noCom: 94, costoAsist: 12, costoRecep: 368, obl: [["programa", 368], ["asistencia", 12]], items: 1, fila: [2, 0, null, null, 412.24], filaTotal: true },
+        { id: "B3", asis: "Sí", n: "B3 SALIDA USD · freelance · PVP · se cobra 430 y 17,76 quedan pendientes", prog: 46162, sinNino: true, usd: true, servicios: [], aliado: "freelance", nombre: "Freelance Brisa", modo: "PVP", pvpTotal: 430, venta: 430, com: 17.76, comProg: 16, gServ: 3.52, comServ: 1.76, base: 320, noCom: 94, costoAsist: 12, costoRecep: 368, obl: [["programa", 368], ["asistencia", 12]], items: 1, fila: [2, 0, null, null, 430], filaTotal: true },
+        { id: "B4", asis: "Sí", n: "B4 SALIDA USD · 2 adultos + 1 NIÑO (paga y está cubierto): base 518 + asistencia 3 personas = 18 → 24 · total 542", prog: 46162, usd: true, servicios: [], pvpTotal: 542, venta: 542, com: 0, costoAsist: 18, costoRecep: 460, obl: [["programa", 460], ["asistencia", 18]], items: 1, fila: [2, 1, null, null, 542], filaTotal: true },
+        { id: "C1", asis: "Sí", n: "C1 HOTEL USD (noche por PERSONA) · fee 3 % + asistencia · sin noches adicionales · 430", prog: 46161, hotel: true, extra: 0, sinNino: true, usd: true, servicios: [], pvpTotal: 430, venta: 430, com: 0, costoAsist: 12, costoRecep: 368, obl: [["programa", 368], ["asistencia", 12]], items: 1, fila: [2, 0, null, null, 430], filaTotal: true },
+        { id: "C2", asis: "Sí", n: "C2 HOTEL USD (por PERSONA) · 1 noche adicional: asistencia 4 días = 16 → 21 · total 519 · obligación de la noche 73,6", prog: 46161, hotel: true, extra: 1, sinNino: true, usd: true, servicios: [], pvpTotal: 519, venta: 519, com: 0, costoAsist: 16, costoRecep: 441.6, obl: [["programa", 441.6], ["asistencia", 16]], items: 1, fila: [2, 0, null, null, 519], filaTotal: true },
+        { id: "C3", asis: "Sí", n: "C3 HOTEL USD (por PERSONA) · 2 noches adicionales · agencia · NETO: asistencia 5 días = 20 → 26 · 608 − 25,01 = 582,99", prog: 46161, hotel: true, extra: 2, sinNino: true, usd: true, servicios: [], aliado: "agencia", nombre: "Agencia Aurora", modo: "NETO", pvpTotal: 608, venta: 582.99, com: 25.01, comProg: 22.4, gServ: 5.22, comServ: 2.61, base: 448, noCom: 134, costoAsist: 20, costoRecep: 515.2, obl: [["programa", 515.2], ["asistencia", 20]], items: 1, fila: [2, 0, null, null, 582.99], filaTotal: true },
+        { id: "D1", asis: "Sí", n: "D1 HOTEL COP (noche por HABITACIÓN) · 1 noche adicional: base 2.062.000 + noche 310.000 + asistencia 80.000 → 104.000 = 2.476.000", prog: 46163, hotel: true, extra: 1, sinNino: true, servicios: [], pvpTotal: 2476000, venta: 2476000, com: 0, costoAsist: 80000, costoRecep: 2116000, obl: [["programa", 2116000], ["asistencia", 80000]], items: 1, fila: [2, 0, null, null, 2476000], filaTotal: true },
+        { id: "E1", asis: "Sí", sinServ: true, sinTrm: true, n: "E1 SALIDA USD · asistencia YA INCLUIDA en el precio base (configuración guardada): la de por día NO se suma → 414", pre: "insert into public.programa_servicios (programa_id, servicio_id, origen, modo, orden) values (46162, 46135, 'incluido_en_precio_base', 'persona', 9)", post: "delete from public.programa_servicios where programa_id = 46162 and servicio_id = 46135", prog: 46162, sinNino: true, usd: true, servicios: [], pvpTotal: 414, venta: 414, com: 0, costoAsist: 0, costoRecep: 368, obl: [["programa", 368]], items: 0, fila: [2, 0, 207, 0, 414], noAsistenciaDiaria: true },
+      ];
       const soloFee = !!process.env.R461_FEE;
       const soloFallo = !!process.env.R461_FALLO_CXP_SERVICIO || soloFee; // con la falla inyectada SOLO se prueba el rollback; con el fee SOLO los casos F (las demás reservas ya tienen su evidencia)
-      const LISTA = soloFee ? CASOS_FEE : (soloFallo ? [] : CASOS_S);
+      const LISTA = MODO === "pvpasist" ? CASOS_PA : (soloFee ? CASOS_FEE : (soloFallo ? [] : CASOS_S));
       for (const c of LISTA) {
         console.log(`\n### Envío real · ${c.n}`);
+        if (c.pre) sql(c.pre);
         const ventasAntes = Number(sql("select count(*) from public.ventas")); const t0 = performance.now();
-        await preparar(c, String(c.prog) + String(CASOS_S.indexOf(c)) + "9");
+        await preparar(c, String(c.prog) + String(LISTA.indexOf(c) + 20) + "9");
         const antes = await texto();
         ok(c.usd ? new RegExp("USD\\s*\\$?\\s*" + String(c.pvpTotal).replace(/\B(?=(\d{3})+(?!\d))/g, ",")).test(antes.replace(/\s+/g, " ")) : antes.replace(/\s+/g, " ").includes(dinero(c.pvpTotal, c.usd)), `pantalla: el total incluye los servicios (${dinero(c.pvpTotal, c.usd)})`);
         for (const nombre of c.servicios) ok((await evalJs("[...document.querySelectorAll('[data-testid=servicio-precio]')].map((e) => e.innerText).join(' | ')")).length > 0, `pantalla: «${nombre}» muestra su precio`);
@@ -862,12 +888,13 @@ try {
           const precios = (await evalJs("[...document.querySelectorAll('[data-testid=servicio-precio]')].map((e) => e.innerText)")).map((t) => digitos(t));
           for (const [nombre, pvp] of c.svc) ok(precios.includes(pvp), `VISTA PREVIA: «${nombre}» se vende en ${dinero(pvp, c.usd)} (precio redondeado con MK del programa y fee 5 %; en pantalla: ${precios.join(" · ")})`);
         }
+        if (c.noAsistenciaDiaria) ok(/no se suma: la reserva ya tiene asistencia/.test(antes.replace(/\s+/g, " ")), "pantalla: avisa que la asistencia por día NO se suma (ya está incluida en el precio base)");
         if (c.aliado) {
           ok(digitos(lineaDe(antes, "Base comisionable")) === c.base, `pantalla: base comisionable SOLO del programa base = ${dinero(c.base)} (${lineaDe(antes, "Base comisionable")})`);
           ok(digitos(lineaDe(antes, "Monto no comisionable (todos los pasajeros)")) === c.noCom, `pantalla: monto no comisionable SOLO del programa base = ${dinero(c.noCom, c.usd)}`);
           const fil = (tid) => evalJs(`document.querySelector('[data-testid=${tid}]')?.innerText ?? ''`);
           const num = (t) => (c.usd ? Number(String(t).replace(/[^0-9.]/g, "")) : digitos(t));
-          ok(Math.abs(num(await fil("b2b-participacion-servicios")) - c.comServ) < 0.005 && Math.abs(num(await fil("b2b-ganancia-servicios")) - c.gServ) < 0.005 && Math.abs(num(await fil("b2b-comision-programa")) - c.comProg) < 0.005, `pantalla: comisión del programa ${dinero(c.comProg, c.usd)} (base ${dinero(c.base, c.usd)}) + participación ${dinero(c.comServ, c.usd)} sobre la ganancia de los servicios ${dinero(c.gServ, c.usd)} (otra base)`);
+          if (!c.sinServ) ok(Math.abs(num(await fil("b2b-participacion-servicios")) - c.comServ) < 0.005 && Math.abs(num(await fil("b2b-ganancia-servicios")) - c.gServ) < 0.005 && Math.abs(num(await fil("b2b-comision-programa")) - c.comProg) < 0.005, `pantalla: comisión del programa ${dinero(c.comProg, c.usd)} (base ${dinero(c.base, c.usd)}) + participación ${dinero(c.comServ, c.usd)} sobre la ganancia de los servicios ${dinero(c.gServ, c.usd)} (otra base)`);
           ok(Math.abs(num(await fil("b2b-comision")) - c.com) < 0.005, `pantalla: comisión TOTAL ${dinero(c.com, c.usd)}`);
           ok(Math.abs(num(await fil("b2b-total-exigible")) - (c.modo === "PVP" ? c.pvpTotal : c.venta)) < 0.005, `pantalla: total exigible ${dinero(c.modo === "PVP" ? c.pvpTotal : c.venta, c.usd)}`);
         }
@@ -888,14 +915,14 @@ try {
         if (c.aliado) {
           const a = sql(`select base_comision||'|'||comision_valor||'|'||coalesce(comision_programa,-1)||'|'||coalesce(base_servicios,-1)||'|'||coalesce(pct_participacion_servicios,-1)||'|'||coalesce(comision_servicios,-1)||'|'||estado from public.aliados_b2b where numero_contrato = '${numero}'`).split("|");
           ok(Number(a[0]) === c.base && Number(a[1]) === c.com, `aliados_b2b: base comisionable del PROGRAMA ${dinero(c.base, c.usd)} (sin servicios) · comisión total ${dinero(c.com, c.usd)} (${a.join(" · ")})`);
-          ok(Number(a[2]) === c.comProg && Number(a[3]) === c.gServ && Number(a[4]) === 0.5 && Number(a[5]) === c.comServ && Math.abs(Number(a[2]) + Number(a[5]) - Number(a[1])) < 0.005, `aliados_b2b: componentes con SUS DOS bases — programa ${dinero(c.comProg, c.usd)} (base ${dinero(c.base, c.usd)}) + servicios ${dinero(c.comServ, c.usd)} (50 % de la ganancia ${dinero(c.gServ, c.usd)}) = total`);
+          if (!c.sinServ) ok(Number(a[2]) === c.comProg && Number(a[3]) === c.gServ && Number(a[4]) === 0.5 && Number(a[5]) === c.comServ && Math.abs(Number(a[2]) + Number(a[5]) - Number(a[1])) < 0.005, `aliados_b2b: componentes con SUS DOS bases — programa ${dinero(c.comProg, c.usd)} (base ${dinero(c.base, c.usd)}) + servicios ${dinero(c.comServ, c.usd)} (50 % de la ganancia ${dinero(c.gServ, c.usd)}) = total`);
           ok(c.modo === "PVP" ? a[6] === "pendiente" : a[6] === "pagada", `estado de la comisión: ${a[6]} (${c.modo === "PVP" ? "PVP: queda pendiente" : "NETO: ya descontada del precio"})`);
         }
         const obl = obligaciones(numero);
         const esperadas = c.obl.map(([tipo, valor, sid]) => `${tipo}|${valor}|${sid ?? ""}`).sort().join(" ; ");
         const reales = obl.map((o) => `${o.tipo}|${o.valor}|${o.sid ?? ""}`).sort().join(" ; ");
         ok(esperadas === reales, `obligaciones (cada servicio con SU proveedor y servicio_id): ${reales}  (esperado ${esperadas})`);
-        if (c.usd) ok(obl.every((o) => o.moneda === "USD" && o.cop != null && Math.abs(o.cop - o.valor * 4100) < 0.5), `USD: cada obligación en USD con su equivalente en COP a la TRM de costos 4.100 (${obl.map((o) => o.cop).join(", ")})`);
+        if (c.usd && !c.sinTrm) ok(obl.every((o) => o.moneda === "USD" && o.cop != null && Math.abs(o.cop - o.valor * 4100) < 0.5), `USD: cada obligación en USD con su equivalente en COP a la TRM de costos 4.100 (${obl.map((o) => o.cop).join(", ")})`);
         const it = sql(`select count(*)||'|'||coalesce(sum(tarifa_adulto),0) from public.contrato_items where numero_contrato = '${numero}' and descripcion like 'Servicio · %'`).split("|");
         ok(Number(it[0]) === c.items, `ítems «Servicio · …»: ${it[0]} (venta de los servicios ${it[1]})`);
         const unidos = sql(`select coalesce(sum(case when modo_precio = 'total' then valor_total when descripcion like 'Servicio · %' then tarifa_adulto else adultos * tarifa_adulto + ninos * tarifa_nino end), 0) from public.contrato_items where numero_contrato = '${numero}'`);
@@ -903,6 +930,7 @@ try {
         console.log(`  recursos: ${Math.round(performance.now() - t0)} ms`);
         await captura(`servicios_${c.id}_contrato`, ANCHOS[0]);
         await verDocumento(c, numero, !!c.inspeccion);
+        if (c.post) sql(c.post);
         // Los servicios se DESCRIBEN como incluidos, sin precio propio.
         if (c.baseProg != null) {
           const baseItems = Number(sql(`select coalesce(sum(case when modo_precio = 'total' then valor_total else adultos * tarifa_adulto + ninos * tarifa_nino end), 0) from public.contrato_items where numero_contrato = '${numero}' and descripcion not like 'Servicio · %'`));
@@ -976,11 +1004,11 @@ try {
         const clicT = async (tag, t, nth = 0) => { const t0 = Date.now(); while (Date.now() - t0 < 12_000) { if (await clicUna(tag, t, nth)) return true; await espera(300); } return false; };
         const secuencia = () => sql("select last_value::text || '/' || is_called::text from public.contrato_seq_mayorista");
         const inyecciones = [
-          { n: "la configuración (programa_servicios) no se puede LEER (permiso)", rol: "service_role", tabla: "programa_servicios", poner: "revoke select on public.programa_servicios from service_role", quitar: "grant select on public.programa_servicios to service_role" },
-          { n: "la tabla programa_servicios NO EXISTE para PostgREST (PGRST205: lo que antes se tomaba por «sin servicios»)", poner: "alter table public.programa_servicios rename to programa_servicios_x; notify pgrst, 'reload schema'", quitar: "alter table public.programa_servicios_x rename to programa_servicios; notify pgrst, 'reload schema'", espera: 4000 },
-          { n: "el catálogo de servicios (servicios_adicionales) no se puede leer", tabla: "servicios_adicionales", poner: "revoke select on public.servicios_adicionales from service_role", quitar: "grant select on public.servicios_adicionales to service_role" },
-          { n: "las tarifas por grupo (servicio_tarifa_pax) no se pueden leer", tabla: "servicio_tarifa_pax", poner: "revoke select on public.servicio_tarifa_pax from service_role", quitar: "grant select on public.servicio_tarifa_pax to service_role" },
-          { n: "las vigencias del servicio (servicio_temporadas) no se pueden leer", tabla: "servicio_temporadas", poner: "revoke select on public.servicio_temporadas from service_role", quitar: "grant select on public.servicio_temporadas to service_role" },
+          { n: "la configuración (programa_servicios) no se puede LEER (permiso)", log: ["programa_servicios", "42501"], rol: "service_role", tabla: "programa_servicios", poner: "revoke select on public.programa_servicios from service_role", quitar: "grant select on public.programa_servicios to service_role" },
+          { n: "la tabla programa_servicios NO EXISTE para PostgREST (PGRST205: lo que antes se tomaba por «sin servicios»)", log: ["programa_servicios", "PGRST205"], poner: "alter table public.programa_servicios rename to programa_servicios_x; notify pgrst, 'reload schema'", quitar: "alter table public.programa_servicios_x rename to programa_servicios; notify pgrst, 'reload schema'", espera: 4000 },
+          { n: "el catálogo de servicios (servicios_adicionales) no se puede leer", log: ["servicios_adicionales_proveedores", "42501"], tabla: "servicios_adicionales", poner: "revoke select on public.servicios_adicionales from service_role", quitar: "grant select on public.servicios_adicionales to service_role" },
+          { n: "las tarifas por grupo (servicio_tarifa_pax) no se pueden leer", log: ["servicio_tarifa_pax", "42501"], tabla: "servicio_tarifa_pax", poner: "revoke select on public.servicio_tarifa_pax from service_role", quitar: "grant select on public.servicio_tarifa_pax to service_role" },
+          { n: "las vigencias del servicio (servicio_temporadas) no se pueden leer", log: ["servicio_temporadas", "42501"], tabla: "servicio_temporadas", poner: "revoke select on public.servicio_temporadas from service_role", quitar: "grant select on public.servicio_temporadas to service_role" },
         ];
         // Programa 46128: servicio OBLIGATORIO (tour). La pantalla se carga SANA; la falla se inyecta DESPUÉS y se pulsa «Generar reserva» (la acción lee la configuración al reservar).
         await preparar({ prog: 46128, servicios: [] }, "4680");
@@ -993,6 +1021,7 @@ try {
           const msg = await evalJs("[...document.querySelectorAll('p.text-red-600,p.text-amber-700,[role=alert]')].map((e) => e.innerText).join(' / ')");
           ok(!url.startsWith("/dashboard/contratos/"), `la acción NO llega a un contrato; mensaje: ${msg.slice(0, 140)}`);
           ok(/No se pudo|no se pudo|Por seguridad/.test(msg), "el mensaje explica que no se reserva sin leer los servicios");
+          if (inj.log) ok(new RegExp(`etapa=lectura_servicios detalle=error_lectura_servicios_adicionales_${inj.log[0]} codigo=${inj.log[1]}`).test(logApp), `LOG TÉCNICO: etapa «${inj.log[0]}» y código ${inj.log[1]} (solo SQLSTATE; sin credenciales ni datos de clientes)`);
           sql(inj.quitar); await espera(inj.espera ?? 1000);
           ok(Number(sql("select count(*) from public.ventas")) === ventasAntes, "ninguna venta nueva");
           ok(secuencia() === sec, `la numeración NO se consumió (secuencia ${sec})`);
@@ -1140,6 +1169,59 @@ try {
           }
         }
       }
+    }
+    if (MODO === "pvpasist") {
+      // ═════ EDITOR · el fee de «General» y la calculadora de precio usan los MISMOS valores guardados (antes de guardar, tras guardar sin recargar y tras recargar), con asistencia y desglose conciliado ═════
+      //  Programa 46161 (HOTEL USD, fee guardado 3 %, MK 20 %, asistencia USD 2/día): 1 doble + 1 noche adicional → 414 + 84 + 21 = 519 (desglose: precio del proveedor 480 + fee 14,85 + redondeo 3,15 · asistencia 16 + 4 (MK) + 0,62 (fee) + 0,38 (redondeo) = 21).
+      //  Con fee 5 %: 2 × (200 / 0,95 = 210,53 → 211) = 422 · noche 2 × (40 / 0,95 = 42,11 → 43) = 86 · asistencia 16 / 0,8 = 20 → / 0,95 = 21,05 → 22 · total 530.
+      const clicUna = (tag, t, nth = 0) => evalJs(`(() => { const l = [...document.querySelectorAll(${JSON.stringify(tag)})].filter((x) => x.innerText.trim().startsWith(${JSON.stringify(t)}) && x.getClientRects().length > 0); const e = l[${nth}]; if (!e) return false; e.click(); return true; })()`);
+      const clicT = async (tag, t, nth = 0) => { const t0 = Date.now(); while (Date.now() - t0 < 12_000) { if (await clicUna(tag, t, nth)) return true; await espera(300); } return false; };
+      const setPorId = (id, v) => evalJs(`(() => { ${JS_SET} const el = document.getElementById(${JSON.stringify(id)}); if (!el) return false; setV(el, ${JSON.stringify(String(v))}); return true; })()`);
+      const esperarCond = async (js, ms = 25_000) => { const t = Date.now(); while (Date.now() - t < ms) { if (await evalJs(js)) return true; await espera(300); } return false; };
+      const feeGeneral = () => evalJs("(() => { const l = [...document.querySelectorAll('label')].find((x) => x.textContent.trim() === 'Fee bancario %'); return l?.parentElement?.querySelector('input')?.value ?? null; })()");
+      const ponerFeeGeneral = (v) => evalJs(`(() => { ${JS_SET} const l = [...document.querySelectorAll('label')].find((x) => x.textContent.trim() === 'Fee bancario %'); const el = l?.parentElement?.querySelector('input'); if (!el) return false; setV(el, ${JSON.stringify(String(v))}); return true; })()`);
+      const calcular = async () => {
+        await clicT("button", "Calculadora de precio"); await espera(400);
+        await escribirFechaPorEtiqueta("Fecha de entrada", "10/03/2027"); await setPorId("vp-doble-46161", 1); await setPorId("vp-noches-46161", 1);
+        await clicT("button", "Calcular vista previa"); await esperarCond("!!document.querySelector('[data-testid=vp-desglose]')");
+        return (await evalJs("document.body.innerText")).replace(/\s+/g, " ");
+      };
+      const abrirHoteles = async () => { await abrir("/dashboard/producto/programas/46161"); await clicT("button", "Hoteles y vigencias"); await espera(800); };
+      for (const a of ANCHOS) { await fijarAncho(a); }
+      await fijarAncho(ANCHOS[0]);
+      console.log("\n### Editor · fee GUARDADO 3 %: General y calculadora");
+      await abrir("/dashboard/producto/programas/46161"); await espera(1000);
+      ok((await feeGeneral()) === "3", `General muestra el fee guardado: 3 (${await feeGeneral()})`);
+      await abrirHoteles();
+      let t = await calcular();
+      ok(/Fee bancario:\s*3%/.test(t), "la calculadora muestra el MISMO fee: 3 %");
+      ok(/Total PVP\s*USD\s*519/.test(t.replace(/\$/g, "")) || /Total PVP[^0-9]*519/.test(t), "total de la calculadora = 519 (414 base + 84 noche + 21 asistencia)");
+      ok(/Asistencia médica\s*USD\s*\$?\s*21/.test(t) || /venta[^0-9]*21/.test(t), "la calculadora incluye la VENTA de la asistencia: 21");
+      const des = (await evalJs("document.querySelector('[data-testid=vp-desglose]')?.innerText ?? ''")).replace(/\s+/g, " ");
+      ok(/Total.*519/.test(des) && !/NO concilia/.test(des), `desglose conciliado con el total 519 (${des.slice(0, 260)})`);
+      ok(des.includes("14,85") && des.includes("3,15") && des.includes("0,62") && des.includes("0,38"), "el desglose muestra CENTAVOS y suma exacta: 480 + 14,85 + 3,15 = 498 · asistencia 16 + 4 (MK) + 0,62 (fee) + 0,38 (redondeo) = 21");
+      await captura("editor_pvp_fee3_calculadora", ANCHOS[0]);
+      console.log("\n### Editor · cambiar el fee a 5 % en General, GUARDAR y calcular SIN recargar, y después recargando");
+      await abrir("/dashboard/producto/programas/46161"); await espera(1000);
+      ok(await ponerFeeGeneral(5), "se escribe 5 en «Fee bancario %»"); await espera(300);
+      ok(await clicT("button", "Guardar cabecera"), "se pulsa «Guardar cabecera»"); await espera(2500);
+      ok(Math.abs(Number(sql("select pct_fee_tarjeta from public.programas where id = 46161")) - 0.05) < 1e-9, `guardado en la base: pct_fee_tarjeta = ${sql("select pct_fee_tarjeta from public.programas where id = 46161")}`);
+      await clicT("button", "Hoteles y vigencias"); await espera(800);
+      t = await calcular();
+      ok(/Fee bancario:\s*5%/.test(t), "SIN recargar, la calculadora ya usa el fee guardado: 5 %");
+      ok(/Total PVP[^0-9]*530/.test(t), "total con fee 5 % = 530 (422 + 86 + 22)");
+      await abrirHoteles();
+      t = await calcular();
+      ok(/Fee bancario:\s*5%/.test(t) && /Total PVP[^0-9]*530/.test(t), "tras RECARGAR: mismo fee 5 % y mismo total 530");
+      await abrir("/dashboard/producto/programas/46161"); await espera(1000);
+      ok((await feeGeneral()) === "5", `tras recargar, General muestra 5 (${await feeGeneral()})`);
+      await captura("editor_pvp_fee5_tras_guardar", ANCHOS[0]);
+      // La RESERVA usa el mismo valor guardado: 2 adultos, 1 noche adicional → 530.
+      console.log("\n### Reserva con el fee 5 % guardado: debe cobrar 530");
+      await preparar({ prog: 46161, hotel: true, extra: 1, sinNino: true, usd: true, servicios: [] }, "461615");
+      const pant = (await texto()).replace(/\s+/g, " ");
+      ok(/USD\s*\$?\s*530/.test(pant), "la pantalla de reserva muestra el total 530 con el fee guardado");
+      sql("update public.programas set pct_fee_tarjeta = 0.03 where id = 46161");
     }
     if (MODO === "editores") {
       // ── RONDA 6 · EDITORES EN EL NAVEGADOR: programa NUEVO y EXISTENTE en las TRES estructuras (categoría, salida, hotel + vigencia): elegir «Precio de venta del proveedor»,

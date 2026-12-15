@@ -24,7 +24,7 @@ function programa(over: Partial<ProgramaPrecioCabecera> = {}): ProgramaPrecioCab
   return {
     moneda: "COP",
     pct_mk: 0.25,
-    pct_fee_tarjeta: 0.03,
+    pct_fee_tarjeta: 0,
     asistencia_medica_dia: 5,
     dias: 7,
     modo_precio_matriz: "pvp_proveedor",

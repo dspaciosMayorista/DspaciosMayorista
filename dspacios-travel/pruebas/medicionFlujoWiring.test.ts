@@ -409,10 +409,11 @@ describe("validacion_negocio/validacion_programa registran 'rechazado' en CADA r
   // #461 ronda 8 agrega 5 (servicios adicionales, todos antes de numerar y envueltos igual): falta la clave de servicio con servicios elegidos, lectura de la configuración, cálculo de los servicios
   // (doble cobro, moneda, margen, tarifa…), proveedor del servicio inexistente y TRM de costos en USD: 42 → 47. La ronda 8b convierte los dos fallos TÉCNICOS de lectura (sin clave de servicio, error de lectura de la
   // configuración/catálogo) en errores que NO se cuentan como rechazos comerciales: 47 → 45.
-  test("reservarProgramaInterno: 45 puntos de rechazo pasan por _rechazarValidacionPrograma(); el log de éxito ('ok') aparece UNA sola vez", () => {
+  // #461 ronda 10 agrega 1 (el proveedor de asistencia del programa ya no existe en el catálogo, antes de numerar): 45 → 46.
+  test("reservarProgramaInterno: 46 puntos de rechazo pasan por _rechazarValidacionPrograma(); el log de éxito ('ok') aparece UNA sola vez", () => {
     const cuerpo = cuerpoDeFuncion(leer(RESERVAR_ARCHIVO), "reservarProgramaInterno");
     const usos = [...cuerpo.matchAll(/return _rechazarValidacionPrograma\(/g)];
-    assert.equal(usos.length, 45, `se esperaban 45 puntos de rechazo envueltos, hubo ${usos.length}`);
+    assert.equal(usos.length, 46, `se esperaban 46 puntos de rechazo envueltos, hubo ${usos.length}`);
     const logsOk = [...cuerpo.matchAll(/registrarEtapa\("reservar_programa", flujoId, "validacion_programa", Math\.round\(performance\.now\(\) - _tValidacionProg0\), "ok"\)/g)];
     assert.equal(logsOk.length, 1, "el log de éxito de validacion_programa debe aparecer exactamente una vez (al final de la sección)");
     const logsRechazado = [...cuerpo.matchAll(/registrarEtapa\("reservar_programa", flujoId, "validacion_programa", Math\.round\(performance\.now\(\) - _tValidacionProg0\), "rechazado"\)/g)];

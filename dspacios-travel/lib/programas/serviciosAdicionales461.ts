@@ -10,6 +10,10 @@
 //       opcional → lo elige el comprador · obligatorio → siempre · incluido_en_precio_base → ya va en el precio base: ni se cobra ni genera obligación, y bloquea un duplicado.
 //   · Precio, cobertura y moneda: las del CATÁLOGO de servicios, con las mismas funciones que la reserva de paquetes (`resolverTarifaServicio` + `costoServicioContrato`: vigencia por la fecha del viaje, adultos/niños desde
 //     los 2 años a la tarifa de persona, menores de 2 a su tarifa de infante, rangos por grupo con los pasajeros que ocupan silla, liquidación por noche/día/paquete).
+//   · ASISTENCIA POR DÍA del programa (pestaña General) en «Precio de venta del proveedor»: el precio del proveedor no la lleva, así que es un servicio MÁS (costo = valor por persona y día × días de cobertura × personas
+//     que pagan; los infantes no pagan). Misma fórmula de los demás servicios (MK y fee como margen, una sola vez, con el redondeo de siempre), su propia obligación con el proveedor de asistencia del programa y su propia
+//     ganancia para la participación del aliado. Cobertura = personas y días, nunca la unidad de cobro del hotel (persona o habitación). Si ya hay una asistencia incluida en el precio base o una asistencia adicional activa,
+//     NO se suma (sin doble cobro). En la modalidad de neto de siempre la asistencia ya va dentro del precio: no se toca.
 //   · Moneda: la venta se cobra en la moneda del programa y el servicio debe estar en ESA moneda (la regla de moneda de las obligaciones, H-1 de la migración 236: un costo en otra moneda que la de la oferta se rechaza).
 //     Una conversión entre monedas distintas no tiene regla definida: se informa, nunca se inventa. La TRM de costos (provisional, se ingresa al generar el contrato) la maneja el flujo de siempre en la reserva.
 import { resolverTarifaServicio, costoServicioContrato, MENSAJE_SIN_TARIFA, type TemporadaServicioFila, type GrupoServicioFila } from "../calc/servicioTarifa.ts";
@@ -37,7 +41,8 @@ export type ServicioCatalogo = {
 export type TarifasServicio = { temporadas: TemporadaServicioFila[]; grupos: GrupoServicioFila[] };
 
 export type LineaServicioPrograma = {
-  servicioId: number; nombre: string; categoria: CategoriaServicio; tipoCxp: "asistencia" | "receptivo" | "otro";
+  /** `null` = asistencia por día del programa (no es un servicio del catálogo). */
+  servicioId: number | null; nombre: string; categoria: CategoriaServicio; tipoCxp: "asistencia" | "receptivo" | "otro";
   origen: "opcional" | "obligatorio"; modo: "persona" | "grupo";
   /** Costo NETO que se le debe al proveedor del servicio (moneda del servicio = del programa), a 2 decimales. */
   costo: number;
@@ -51,7 +56,12 @@ export type LineaServicioPrograma = {
   /** Pasajeros cubiertos: los que ocupan silla (a la tarifa de persona) e infantes (a su tarifa). */
   paxConSilla: number; infantes: number;
   vigencia: string;
+  /** Asistencia por día del programa: cuántos días y personas cubre (informativo). */
+  diaria?: { dias: number; pax: number; valorPersonaDia: number };
 };
+
+/** Qué pasó con la asistencia por día del programa en esta liquidación. */
+export type EstadoAsistenciaDiaria = "no_aplica" | "agregada" | "incluida_en_base" | "otra_asistencia";
 
 export type ResultadoServiciosPrograma =
   | {
@@ -67,6 +77,7 @@ export type ResultadoServiciosPrograma =
       participacionAliado: number;
       /** Lo que queda para la agencia: ganancia − participación. */
       gananciaAgencia: number;
+      asistenciaDiaria: EstadoAsistenciaDiaria;
     }
   | { ok: false; error: string; codigo: "no_configurado" | "incluido_en_base" | "duplicado" | "asistencia_duplicada" | "sin_proveedor" | "moneda" | "sin_tarifa" | "solo_carrito" | "invalido" };
 
@@ -93,6 +104,8 @@ export function liquidarServiciosPrograma(e: {
   paxConSilla: number;
   infantes: number;
   hoy?: string;
+  /** Asistencia por día del programa (solo «Precio de venta del proveedor»): personas que pagan, días de cobertura y proveedor de asistencia del programa. */
+  asistenciaDiaria?: { pax: number; dias: number | null; proveedorId: number | null };
 }): ResultadoServiciosPrograma {
   const moneda = String(e.programa.moneda ?? "COP").toUpperCase();
   const mk = Number(e.programa.pct_mk);
@@ -128,10 +141,22 @@ export function liquidarServiciosPrograma(e: {
     const incluidaEnNeto = e.programa.modo_precio_matriz !== "pvp_proveedor" && (Number(e.programa.asistencia_medica_dia) || 0) > 0;
     if (incluidaEnFila || incluidaEnNeto) return { ok: false, codigo: "asistencia_duplicada", error: MENSAJE_ASISTENCIA_YA_INCLUIDA };
   }
-  if (activos.length && !(Number.isFinite(mk) && mk >= 0 && mk < 1)) return { ok: false, codigo: "invalido", error: "El markup (MK) del programa no es válido: sin él no se puede calcular la venta de los servicios." };
+  // Asistencia por día del programa (solo con precio de venta del proveedor): se suma salvo que ya esté cubierta.
+  const valorDia = Number(e.programa.asistencia_medica_dia) || 0;
+  const diariaConfigurada = e.programa.modo_precio_matriz === "pvp_proveedor" && valorDia > 0 && e.asistenciaDiaria != null;
+  const cubiertaPor: EstadoAsistenciaDiaria | null = !diariaConfigurada ? null
+    : e.configs.some((c) => c.origen === "incluido_en_precio_base" && categoriaDe(c.servicioId) === "asistencia") ? "incluida_en_base"
+    : asistenciasActivas.length ? "otra_asistencia" : null;
+  const agregaDiaria = diariaConfigurada && cubiertaPor == null;
+  if ((activos.length || agregaDiaria) && !(Number.isFinite(mk) && mk >= 0 && mk < 1)) return { ok: false, codigo: "invalido", error: "El markup (MK) del programa no es válido: sin él no se puede calcular la venta de los servicios." };
   if (!(fee >= 0 && fee < 1)) return { ok: false, codigo: "invalido", error: "El fee bancario del programa no es válido." };
 
   const lineas: LineaServicioPrograma[] = [];
+  if (agregaDiaria) {
+    const d = lineaAsistenciaDiaria({ programa: e.programa, ...e.asistenciaDiaria! });
+    if (!d.ok) return d;
+    if (d.linea) lineas.push(d.linea);
+  }
   for (const c of activos) {
     const srv = e.catalogo.get(c.servicioId);
     if (!srv) return { ok: false, codigo: "no_configurado", error: `El servicio #${c.servicioId} configurado para este programa ya no existe en el catálogo.` };
@@ -170,7 +195,39 @@ export function liquidarServiciosPrograma(e: {
   const totalCosto = lineas.reduce((s, l) => s + cent(l.costo), 0) / 100;
   const totalGanancia = lineas.reduce((s, l) => s + cent(l.ganancia), 0) / 100;
   const participacionAliado = redondearParticipacion(totalGanancia * PARTICIPACION_ALIADO_SERVICIOS, moneda);
-  return { ok: true, lineas, incluidosEnBase, totalPvp, totalCosto, totalGanancia, participacionAliado, gananciaAgencia: r2(totalGanancia - participacionAliado) };
+  const asistenciaDiaria: EstadoAsistenciaDiaria = !diariaConfigurada ? "no_aplica" : cubiertaPor ?? (lineas.some((l) => l.diaria) ? "agregada" : "no_aplica");
+  return { ok: true, lineas, incluidosEnBase, totalPvp, totalCosto, totalGanancia, participacionAliado, gananciaAgencia: r2(totalGanancia - participacionAliado), asistenciaDiaria };
+}
+
+/**
+ * Línea de la ASISTENCIA POR DÍA del programa (precio de venta del proveedor): costo = valor por persona y día × días de cobertura × personas que pagan; venta = costo / (1 − MK) / (1 − fee) con el redondeo del
+ * programa, UNA sola vez. `linea: null` si el costo es 0 (sin personas). Sin días del programa o sin proveedor de asistencia NO se calcula (falla cerrado).
+ */
+export function lineaAsistenciaDiaria(e: {
+  programa: { moneda: string; pct_mk: number; pct_fee_tarjeta?: number | null; asistencia_medica_dia?: number | null };
+  pax: number; dias: number | null; proveedorId: number | null;
+}): { ok: true; linea: LineaServicioPrograma | null } | { ok: false; error: string; codigo: "invalido" | "sin_proveedor" } {
+  const moneda = String(e.programa.moneda ?? "COP").toUpperCase();
+  const mk = Number(e.programa.pct_mk);
+  const fee = Number(e.programa.pct_fee_tarjeta) || 0;
+  const valorDia = Number(e.programa.asistencia_medica_dia) || 0;
+  if (!(Number.isFinite(mk) && mk >= 0 && mk < 1)) return { ok: false, codigo: "invalido", error: "El markup (MK) del programa no es válido: sin él no se puede calcular la venta de los servicios." };
+  if (!(fee >= 0 && fee < 1)) return { ok: false, codigo: "invalido", error: "El fee bancario del programa no es válido." };
+  if (!(Number(e.dias) > 0)) return { ok: false, codigo: "invalido", error: "El programa no tiene definidos sus días: la asistencia por día no se puede calcular. Corrígelo en la pestaña General." };
+  if (e.proveedorId == null) return { ok: false, codigo: "sin_proveedor", error: "La asistencia médica de este programa tiene costo y no tiene configurado el proveedor de la asistencia: asígnalo en la pestaña General del programa antes de reservar." };
+  const pax = Math.max(0, Math.trunc(Number(e.pax) || 0));
+  const costo = r2(valorDia * Number(e.dias) * pax);
+  if (!(costo > 0)) return { ok: true, linea: null };
+  const pvp = pvpPrograma(costo, { pctMk: mk, pctFee: fee, asistenciaDia: 0, dias: 0, moneda });
+  const feeBancario = r2(pvp * fee);
+  return {
+    ok: true,
+    linea: {
+      servicioId: null, nombre: "Asistencia médica", categoria: "asistencia", tipoCxp: "asistencia", origen: "obligatorio", modo: "persona",
+      costo, pvp, feeBancario, ganancia: r2(pvp - costo - feeBancario), moneda, proveedorId: e.proveedorId, paxConSilla: pax, infantes: 0, vigencia: "General",
+      diaria: { dias: Number(e.dias), pax, valorPersonaDia: valorDia },
+    },
+  };
 }
 
 /**

@@ -250,3 +250,54 @@ Injection (`real_461_inyectar_fallo_asistencia.sql`, disposable DB only): a trig
 #### 7.4.3 Build and fingerprint
 
 No application input changed: the final build stays `NAbe8dl9Q-KBHUV4cMfwm`; the source fingerprint `d5bfe395…f486` (1060 files) is identical before (`63`) and after (`66`) these runs. Only the harness, fixtures and docs changed.
+
+## 8. Round 10 — bank fee on the supplier selling price, per-day assistance, and the `programa_servicios` read failure
+
+Owner-confirmed rules applied in this round (they **supersede** the round-9 sentence "the base Program price is not touched by the fee" for the supplier-selling-price mode; the round-9 fee cases F1–F4 in `real_461.mjs` (`SOLO_FEE=1`) were produced under that earlier rule and are kept only as history — the current evidence is `r10-*`).
+
+### 8.1 Rules and formulas
+
+| Component | Formula (all percentages are MARGINS) | Source of the figures |
+|---|---|---|
+| Base (stay, per-person or per-room nights) | `customer price = supplier price / (1 − fee)`, rounded up per unit (USD to the dollar, COP to the thousand). **Program MK is NOT applied.** | `unidadPvpProveedor`, `nocheTarifaConPvpProveedor` |
+| Supplier commissionable base, supplier commission, supplier net obligation | from the **original supplier price**, never from the fee-inclusive price | unchanged `calcularNetoPrograma` |
+| Daily assistance (General tab) in supplier-selling-price mode | cost = value per person-day × coverage days × paying people; sale = `cost / (1 − MK) / (1 − fee)` rounded up **once**; own obligation with the Program's assistance supplier (`proveedor_asistencia_id`, e.g. ASSISTI); own profit = sale − cost − fee; ally earns 50 % of that profit on top of the base commission | `lineaAsistenciaDiaria` (same engine as additional services) |
+| Coverage days | the departure's nights (or the Program's days) **+ 1 per additional night** | `coberturaDiariaAsistencia` |
+| Covered people | adults (by room) and children; **infants do not pay and are not covered**; never the hotel's billing unit (a per-room night does not multiply assistance by rooms) | `LiquidacionPrograma.paxCubiertos` |
+| No double assistance | not added when the saved configuration already has an assistance «incluido en el precio base», or an active (obligatory/selected) assistance service | `liquidarServiciosPrograma` → `asistenciaDiaria` state |
+| Historical NET modality | unchanged: assistance per day stays inside the price (and the existing "no extra assistance service" guard) | `modo_precio_matriz !== "pvp_proveedor"` |
+
+Reconciled breakdown (editor calculator, authorised staff only; `desgloseConciliado461.ts` verifies Σ rows = total): supplier price → bank fee → rounding → assistance cost → MK → assistance fee → assistance rounding → total.
+
+### 8.2 Hand-calculated expectations (before any run)
+
+| Case | Calculation | Result |
+|---|---|---|
+| A · departure, USD 200, fee 5 %, no assistance | 200 / 0,95 = 210,526… → 211 per person; 2 adults | **422**; supplier obligation 2 × (200 − 16 − 20) = **368**; commissionable base 2 × 160 = **320**; ally commission 320 × 10 % × 50 % = **16**; NETO **406** |
+| B · departure, fee 3 %, assistance USD 2 × 3 days × 2 people = 12 | base 200 / 0,97 = 206,19 → 207 → 414; assistance 12 / 0,8 / 0,97 = 15,46 → 16 (fee 0,48; profit 3,52; ally 1,76) | **430**; obligations 368 + ASSISTI 12; commission 16 + 1,76 = **17,76**; NETO **412,24** |
+| B4 · same + 1 child | child 100 / 0,97 → 104; assistance 3 × 3 × 2 = 18 → 24; programme obligation 368 + 92 | **542** |
+| C · hotel USD per person, assistance 12 / 16 / 20 (0 / 1 / 2 extra nights) | night 40 / 0,97 → 42 per person-night; sales 16 / 21 / 26 | **430 / 519 / 608**; with 2 nights NETO: 22,4 + 2,61 → **582,99** |
+| D · hotel COP per room, 1 extra night | base 2 × 1.031.000; room-night 300.000 / 0,97 → 310.000; assistance 10.000 × 4 × 2 = 80.000 → 104.000 | **2.476.000**; obligations 1.840.000 + 276.000 + ASSISTI 80.000 |
+| E · assistance already included in the base | daily line not added | **414**, no assistance cost/obligation, coverage «Sí» |
+
+### 8.3 The `programa_servicios` read failure (operaciones.461, «Por salida» + assistance)
+
+* **What the user sees:** «No se pudo leer la configuración de servicios adicionales del programa…» — returned by `cargarServiciosPrograma` (admin client) in **both** `terminosB2BPrograma` (preview) and the reservation; the editor/ficha use the *user* client (RLS) and are not affected.
+* **Why it was undiagnosable:** every failing branch returned the same text and the reservation logged `dsv.error` (a string) as the "error", so `registrarErrorTecnico` printed `tipo=exception` with no code. Now each branch returns a `diagnostico {etapa, causa.code}` and both the reservation and `cotizarServiciosPrograma` log `error_lectura_servicios_adicionales:<etapa> codigo=<SQLSTATE>` (stage label + SQLSTATE only: no credentials, no values, no customer data).
+* **Root cause found by inspection and reproduced:** migration **367** created `programa_servicios` with `revoke all … from anon, public` and `grant … to authenticated` but **no grant to `service_role`**, while every other recent table-creating migration (300, 301, 304, 316, 318, 319, 322, 324, 325) grants `service_role` explicitly. The admin client therefore depends on the schema's default privileges; where `service_role` does not receive them, the read returns **42501** and the flow fails closed. Reproduced with real GoTrue + PostgREST + supabase-js and the real `operaciones.461` session: `r10-01` (without the fix: 42501, loader fails closed with stage `programa_servicios`) and `r10-02` (with migration **370**: reads OK; the user client already read fine in both).
+* **Fix:** migration **370** `grant select on public.programa_servicios to service_role` (read-only; writes remain exclusively through `programa_guardar_servicios`). Rollback and postcheck scripts included. Fail-closed behaviour is unchanged (an error is never turned into "no services").
+* **What is NOT proven:** the owner's Preview database is not reachable from here (no remote SQL), so it is **not proven** that 42501 is the exact code it returns. The new log line will show the stage and SQLSTATE on the next attempt; if the code is different, the stage label identifies which of the five reads failed. The failure cannot depend on whether assistance was added (the first read happens before any service exists); a catalogue assistance with no own validity periods also loads correctly (checked in `r10-02`).
+
+### 8.4 Observed results (final build `qOKsflzP64vI6FWdAwfCY`)
+
+| Evidence | Result |
+|---|---|
+| `r10-03-pvp-asistencia` (real GoTrue + PostgREST + compiled app + Edge, `service_role` WITHOUT default privileges, migration 370 applied) | **404 checks, 0 failures**: A1/A2 (422 / 406, obligation 368, base 320, commission 16), B1–B4 (430 / 412,24 / 430 PVP pending / 542 with a child; obligations 368 + ASSISTI 12 / 18; commission 16 + 1,76), C1–C3 (hotel USD per person: 430 / 519 / 582,99 NETO; assistance 12 / 16 / 20), D1 (hotel COP per room: 2.476.000; assistance 80.000 independent of the room unit), E1 (assistance already included: 414, no assistance line, coverage «Sí»), editor scenario (General 3 % = calculator 3 % before and after saving, with and without reload, 5 % → 530; reservation form 530; reconciled breakdown with cents) and the read-failure negative cases, each now asserting the technical log line (stage + SQLSTATE) |
+| `r10-04-regresion-servicios` (existing additional-service flows, default environment) | 621 checks, 0 failures |
+| `r10-05-regresion-neto-historico` (historical NET Program with per-day assistance, unchanged) | 117 checks, 0 failures |
+| `r10-01` / `r10-02` (permissions with the real clients and the real `operaciones.461` session) | without 370: `service_role` gets 42501 and the loader fails closed with stage `programa_servicios`; with 370: reads OK. `operaciones.461` (RLS) reads the configuration in both; `anon` does not; 368/369 functions: `programa_guardar_servicios` authenticated only, the 13-/11-parameter B2B functions `service_role` only |
+| Unit suite | 11.0xx tests; the same 28 pre-existing failing names; 0 new (three wiring tests were updated: error-log shape, 46 rejection points, source window). `feeProgramaPvpProveedor461` (12) and `asistenciaDiariaPvpCableado461` (5) are new; the tests that required the fee to be ignored in supplier-selling-price mode were replaced. React: 2.186 tests, the same 39 pre-existing failing names, 0 new; `test:react:461` 28/28 (expectations moved to the fee-inclusive PVP) |
+
+Defects found by the real flows and fixed in this round: (1) with only the per-day assistance (no configured services) the USD departure form had **no field for the cost exchange rate and no place for the quote error**, so the reservation could never be submitted (`registro_r10_primera_corrida_defecto_TRM_sin_servicios.log`, 10 failures before the fix); (2) the breakdown rows hid cents (fixed, asserted with cents).
+
+**Not reproduced / limits:** the owner's «General 3 % vs preview 0 %» was **not reproduced after saving** (the calculator and General agree before/after save and reload, and the reservation uses the same saved value). What was demonstrably wrong before this round is that, in supplier-selling-price mode, the editor's hotel dialog, category matrix and the reservation ignored the fee entirely (effective 0 %); all three now apply it. The owner's Preview database cannot be inspected from here, so the exact SQLSTATE of the failing read is not proven (see §8.3). Decisions still open for the owner: the participation is rounded once on the total service profit; no conversion rule for services in another currency; per-day assistance in the historical NET modality outside hotel mode is still not booked as its own payable (unchanged historical design).

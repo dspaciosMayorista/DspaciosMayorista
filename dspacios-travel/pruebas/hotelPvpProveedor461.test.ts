@@ -11,7 +11,7 @@ import { vacioPorAcom, type BaseHotelFila, type HotelEstancia, type NocheTarifaF
 
 const porAcom = (o: Partial<PorAcom>): PorAcom => ({ ...vacioPorAcom(), ...o });
 const prog = (over: Partial<ProgramaPrecioCabecera> = {}): ProgramaPrecioCabecera => ({
-  moneda: "COP", pct_mk: 0.25, pct_fee_tarjeta: 0.03, asistencia_medica_dia: 5, dias: 4, proveedor_id: 9,
+  moneda: "COP", pct_mk: 0.25, pct_fee_tarjeta: 0, asistencia_medica_dia: 5, dias: 4, proveedor_id: 9,
   modo_precio_matriz: "pvp_proveedor", regla_comisionable: false, regla_comisionable_modo: "pct", regla_comisionable_valor: 20, regla_comisionable_pct_comision: 10, ...over,
 });
 const hotel = (over: Partial<HotelEstancia> = {}): HotelEstancia => ({ id: 1, nombre: "Hotel Sintético", zona: null, tipoHabitacion: null, maxPaxHabitacion: 4, maxMenoresHabitacion: 2, proveedorId: null, ...over });
@@ -58,12 +58,12 @@ test("noches adicionales POR HABITACIÓN: el niño va incluido (sin precio ni ba
   assert.equal(r.liq.costoNeto - 2_300_000, 600_000 - 0.1 * 480_000);
 });
 
-test("el precio de venta NO lleva markup, fee ni asistencia (en la estancia ni en las noches)", () => {
+test("el precio de venta NO lleva markup ni asistencia dentro del precio del proveedor (sí el fee, como margen; ver feeProgramaPvpProveedor461.test.ts)", () => {
   const a = ok(reservar({ extra: 2 }));
-  const b = ok(reservar({ extra: 2, p: prog({ pct_mk: 0.6, pct_fee_tarjeta: 0.1, asistencia_medica_dia: 80 }) }));
-  assert.equal(b.liq.precioVenta, a.liq.precioVenta);
+  const b = ok(reservar({ extra: 2, p: prog({ pct_mk: 0.6, asistencia_medica_dia: 80 }) }));
+  assert.equal(b.liq.precioVenta, a.liq.precioVenta, "el MK y la asistencia por día NO entran al precio base ni a las noches (la asistencia es una línea de servicio aparte)");
   assert.equal(b.liq.costoNeto, a.liq.costoNeto);
-  assert.equal(b.liq.estancia!.costoAsistenciaNoches, 0, "sin costo de asistencia aparte");
+  assert.equal(b.liq.estancia!.costoAsistenciaNoches, 0, "sin costo de asistencia dentro del precio de las noches");
 });
 
 test("BORDES DE VIGENCIA: la entrada en el primer y el último día de la vigencia sirve; un día fuera se bloquea; cada noche usa la tarifa de SU fecha", () => {

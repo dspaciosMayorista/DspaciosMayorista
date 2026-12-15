@@ -37,7 +37,7 @@
 //     total es Σ(noches × unidades × PVP de noche). Así la tabla de la ficha, el
 //     desglose por fechas, el contrato y el total cuadran al centavo.
 // ─────────────────────────────────────────────────────────────────────────
-import { calcularNetoPrograma, pvpProgramaDesglose, type DesglosePvp, type ModoBaseComisionable, type PvpOpciones } from "../calc/programaPrecio.ts";
+import { calcularNetoPrograma, pvpPrograma, pvpProgramaDesglose, type DesglosePvp, type ModoBaseComisionable, type PvpOpciones } from "../calc/programaPrecio.ts";
 import { paxDeAcomodacion } from "../acomodaciones.ts";
 
 /** `programas.modo_precio` de un programa terrestre vendido por hotel y vigencia. */
@@ -173,6 +173,8 @@ export type NocheTarifaPvp = {
   neto?: PorAcom;
   /** #461 (365): base comisionable por unidad y noche (solo servidor, en «Precio de venta del proveedor»); null por acomodación = sin base verificable (nunca se inventa). */
   base?: PorAcom;
+  /** #461: precio de venta del PROVEEDOR por unidad y noche (antes del fee bancario del programa; solo servidor). El neto y la base salen de ESTE precio, nunca del PVP con fee. */
+  tarifa?: PorAcom;
 };
 
 /**
@@ -225,16 +227,20 @@ export function nocheTarifaConPvpProveedor(
   fila: NocheTarifaFila,
   regla: { modo: ModoBaseComisionable; valor: number; pctComision: number },
   aplicaComision: boolean,
+  fee?: { pctFee: number; moneda: string },
 ): NocheTarifaPvp {
   const pvp = vacioPorAcom();
   const neto = vacioPorAcom();
   const base = vacioPorAcom();
+  const tarifa = vacioPorAcom();
+  const conFee = (t: number) => (fee && Number(fee.pctFee) > 0 ? pvpPrograma(t, { pctMk: 0, asistenciaDia: 0, dias: 0, pctFee: fee.pctFee, moneda: fee.moneda }) : t);
   const definida = aplicaComision && regla.modo !== "impuesto";
   for (const k of CLAVES_TARIFA) {
     const t = fila.pvp ? fila.pvp[k] : null;
-    if (fila.unidad === "habitacion" && k === "nino") { pvp.nino = 0; neto.nino = 0; base.nino = 0; continue; }
+    if (fila.unidad === "habitacion" && k === "nino") { pvp.nino = 0; neto.nino = 0; base.nino = 0; tarifa.nino = 0; continue; }
     if (t == null) continue;
-    pvp[k] = t;
+    pvp[k] = t > 0 ? conFee(t) : t;
+    tarifa[k] = t;
     if (!(t > 0)) { neto[k] = 0; base[k] = definida ? 0 : null; continue; }
     if (definida) {
       const c = calcularNetoPrograma({ tarifa: t, modo: regla.modo, valor: regla.valor, pctComision: regla.pctComision });
@@ -245,7 +251,7 @@ export function nocheTarifaConPvpProveedor(
       base[k] = null;
     }
   }
-  return { id: fila.id, hotelId: fila.hotelId, desde: fila.desde, hasta: fila.hasta, unidad: fila.unidad, pvp, neto, base };
+  return { id: fila.id, hotelId: fila.hotelId, desde: fila.desde, hasta: fila.hasta, unidad: fila.unidad, pvp, neto, base, tarifa };
 }
 
 /** Quita el neto (lo que viaja al navegador). */
@@ -351,6 +357,8 @@ export type LineaNoche88 = {
   netoUnit: number | null;
   /** #461: base comisionable por unidad (solo «Precio de venta del proveedor»); null = sin base verificable. */
   baseUnit?: number | null;
+  /** #461: precio del proveedor por unidad (antes del fee del programa; solo «Precio de venta del proveedor»). */
+  tarifaUnit?: number | null;
   /** Menor ocupante de una tarifa POR HABITACIÓN: sin suplemento hotelero; el PVP es solo su asistencia. */
   incluidoEnHabitacion?: boolean;
 };
@@ -366,6 +374,8 @@ export type Noche88 = {
   netoCentavos: number | null;
   /** #461: base comisionable de la noche (centavos); null = alguna unidad sin base verificable. */
   baseCentavos?: number | null;
+  /** #461: precio del proveedor de la noche (centavos, antes del fee); null = alguna unidad sin él. */
+  tarifaCentavos?: number | null;
 };
 
 export type ResultadoNoches88 =
@@ -377,6 +387,8 @@ export type ResultadoNoches88 =
       netoCentavos: number | null;
       /** #461: base comisionable de TODAS las noches (centavos); null = alguna sin base verificable (neto histórico o noche de otro proveedor). */
       baseCentavos: number | null;
+      /** #461: precio del PROVEEDOR de todas las noches (centavos, antes del fee); null = alguna sin él (modalidad de neto). */
+      tarifaCentavos: number | null;
       /** Asistencia de las noches extra de quienes pagan (adultos y menores; no infantes), en centavos. */
       asistenciaCentavos: number;
     }
@@ -393,7 +405,7 @@ export function liquidarNochesAdicionales(e: EntradaNoches88): ResultadoNoches88
   if (!Number.isInteger(k) || k < 0 || k > MAX_NOCHES_ADICIONALES) {
     return { ok: false, codigo: "noches_invalidas", error: `Las noches adicionales deben ser un número entero entre 0 y ${MAX_NOCHES_ADICIONALES}.` };
   }
-  if (k === 0) return { ok: true, noches: [], pvpCentavos: 0, netoCentavos: 0, baseCentavos: 0, asistenciaCentavos: 0 };
+  if (k === 0) return { ok: true, noches: [], pvpCentavos: 0, netoCentavos: 0, baseCentavos: 0, tarifaCentavos: 0, asistenciaCentavos: 0 };
 
   const habs = Object.entries(e.habitaciones).filter(([, n]) => (Number(n) || 0) > 0);
   const nNinos = Math.max(0, Math.trunc(Number(e.ninos) || 0));
@@ -403,6 +415,7 @@ export function liquidarNochesAdicionales(e: EntradaNoches88): ResultadoNoches88
   let pvpTotal = 0;
   let netoTotal: number | null = 0;
   let baseTotal: number | null = 0;
+  let tarifaTotal: number | null = 0;
   for (const fecha of fechas) {
     const r = resolverVigencia(e.tarifas, fecha, `tarifa de noche adicional en ${e.hotelNombre}`);
     if (!r.ok) return { ok: false, codigo: r.codigo, error: r.error };
@@ -411,6 +424,7 @@ export function liquidarNochesAdicionales(e: EntradaNoches88): ResultadoNoches88
     let pvpNoche = 0;
     let netoNoche: number | null = 0;
     let baseNoche: number | null = 0;
+    let tarifaNoche: number | null = 0;
 
     for (const [acom, nHabRaw] of habs) {
       const nHab = Number(nHabRaw) || 0;
@@ -426,7 +440,9 @@ export function liquidarNochesAdicionales(e: EntradaNoches88): ResultadoNoches88
       const cantidad = t.unidad === "habitacion" ? nHab : nHab * paxDeAcomodacion(acom);
       const netoUnit = t.neto ? t.neto[clave] : null;
       const baseUnit = t.base ? t.base[clave] : null;
-      lineas.push({ acomodacion: acom, unidad: t.unidad, cantidad, pvpUnit, netoUnit, baseUnit });
+      const tarifaUnit = t.tarifa ? t.tarifa[clave] : null;
+      lineas.push({ acomodacion: acom, unidad: t.unidad, cantidad, pvpUnit, netoUnit, baseUnit, tarifaUnit });
+      tarifaNoche = tarifaNoche == null || tarifaUnit == null ? null : tarifaNoche + centavos(tarifaUnit) * cantidad;
       pvpNoche += centavos(pvpUnit) * cantidad;
       netoNoche = netoNoche == null || netoUnit == null ? null : netoNoche + centavos(netoUnit) * cantidad;
       baseNoche = baseNoche == null || baseUnit == null ? null : baseNoche + centavos(baseUnit) * cantidad;
@@ -443,21 +459,24 @@ export function liquidarNochesAdicionales(e: EntradaNoches88): ResultadoNoches88
       }
       const netoUnit = t.neto ? t.neto.nino : null;
       const baseUnit = t.base ? t.base.nino : null;
-      lineas.push({ acomodacion: "nino", unidad: "persona", cantidad: nNinos, pvpUnit, netoUnit, baseUnit, ...(t.unidad === "habitacion" ? { incluidoEnHabitacion: true } : {}) });
+      const tarifaUnit = t.tarifa ? t.tarifa.nino : null;
+      tarifaNoche = tarifaNoche == null || tarifaUnit == null ? null : tarifaNoche + centavos(tarifaUnit) * nNinos;
+      lineas.push({ acomodacion: "nino", unidad: "persona", cantidad: nNinos, pvpUnit, netoUnit, baseUnit, tarifaUnit, ...(t.unidad === "habitacion" ? { incluidoEnHabitacion: true } : {}) });
       pvpNoche += centavos(pvpUnit) * nNinos;
       netoNoche = netoNoche == null || netoUnit == null ? null : netoNoche + centavos(netoUnit) * nNinos;
       baseNoche = baseNoche == null || baseUnit == null ? null : baseNoche + centavos(baseUnit) * nNinos;
     }
 
-    noches.push({ fecha, tarifaId: t.id, vigenciaDesde: t.desde, vigenciaHasta: t.hasta, unidad: t.unidad, lineas, pvpCentavos: pvpNoche, netoCentavos: netoNoche, baseCentavos: baseNoche });
+    noches.push({ fecha, tarifaId: t.id, vigenciaDesde: t.desde, vigenciaHasta: t.hasta, unidad: t.unidad, lineas, pvpCentavos: pvpNoche, netoCentavos: netoNoche, baseCentavos: baseNoche, tarifaCentavos: tarifaNoche });
     pvpTotal += pvpNoche;
+    tarifaTotal = tarifaTotal == null || tarifaNoche == null ? null : tarifaTotal + tarifaNoche;
     netoTotal = netoTotal == null || netoNoche == null ? null : netoTotal + netoNoche;
     baseTotal = baseTotal == null || baseNoche == null ? null : baseTotal + baseNoche;
   }
 
   const { adultos } = ocupantesDe(e.habitaciones);
   const asistenciaCentavos = centavos(Number(e.asistenciaDia) || 0) * k * (adultos + nNinos);
-  return { ok: true, noches, pvpCentavos: pvpTotal, netoCentavos: netoTotal, baseCentavos: baseTotal, asistenciaCentavos };
+  return { ok: true, noches, pvpCentavos: pvpTotal, netoCentavos: netoTotal, baseCentavos: baseTotal, tarifaCentavos: tarifaTotal, asistenciaCentavos };
 }
 
 // ── Itinerario desplazado ──────────────────────────────────────────────────

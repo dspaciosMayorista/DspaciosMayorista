@@ -86,7 +86,7 @@ test("la reserva falla cerrado ANTES de numerar: sin clave de servicio o con un 
   const bloque = src.slice(ini, fin);
   assert.match(bloque, /if \(!process\.env\.SUPABASE_SERVICE_ROLE_KEY\) \{\s*\n\s*return _errorValidacionPrograma\(/, "sin clave de servicio: error técnico");
   assert.doesNotMatch(bloque, /if \(serviciosSeleccion\.length\) return/, "ya no se omite la lectura cuando no hay servicios elegidos");
-  assert.match(bloque, /if \(!dsv\.ok\) \{[\s\S]*?registrarErrorTecnico\([\s\S]*?elevarEstadoFlujo\(estado, "error"\);[\s\S]*?return \{ ok: false, error: dsv\.error \};/, "el error de lectura se registra como técnico y se devuelve");
+  assert.match(bloque, /if \(!dsv\.ok\) \{[\s\S]*?registrarFalloLecturaServicios\([\s\S]*?elevarEstadoFlujo\(estado, "error"\);[\s\S]*?return \{ ok: false, error: dsv\.error \};/, "el error de lectura se registra como técnico y se devuelve");
   // y todo esto ocurre antes de numerar: «siguienteNumeroContrato» / la RPC atómica B2B vienen DESPUÉS del bloque
   const numerar = src.indexOf("siguienteNumeroContrato(tenant)", ini);
   assert.ok(numerar > fin, "la numeración sucede después de leer los servicios");

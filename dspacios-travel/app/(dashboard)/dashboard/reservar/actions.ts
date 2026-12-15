@@ -16,6 +16,8 @@ import {
   impuestoParaVenta,
   avisoResidualBaseB2B,
   baseComisionableProveedor,
+  coberturaDiariaAsistencia,
+  diasAsistencia,
   montoNoComisionablePrograma,
   evaluarPrecioConfirmado,
   resolverBaseHotel,
@@ -26,7 +28,7 @@ import {
   type EstanciaEntrada,
 } from "@/lib/programas/precioReserva57";
 import { liquidarServiciosPrograma, coberturaAsistencia, type LineaServicioPrograma } from "@/lib/programas/serviciosAdicionales461";
-import { cargarServiciosPrograma, type ProveedorServicio } from "@/lib/programas/serviciosAdicionalesDatos461";
+import { cargarServiciosPrograma, registrarFalloLecturaServicios, type ProveedorServicio } from "@/lib/programas/serviciosAdicionalesDatos461";
 import { cxpDeServicios, costosDeServicios, itemsDeServicios } from "@/lib/programas/obligacionesServicios461";
 import {
   ETIQUETA_MODALIDAD,
@@ -4106,28 +4108,42 @@ export async function terminosB2BPrograma(input: ReservaProgramaInput): Promise<
 
 /** #461 — Venta de los servicios adicionales de un programa para la selección actual (SOLO lectura; nunca devuelve costos ni márgenes). El servidor vuelve a calcularlo todo al reservar. */
 export type CotizacionServiciosPrograma =
-  | { ok: true; lineas: { servicioId: number; nombre: string; categoria: string; origen: "opcional" | "obligatorio"; pvp: number }[]; incluidosEnBase: { servicioId: number; nombre: string }[]; totalPvp: number }
+  | { ok: true; lineas: { servicioId: number | null; nombre: string; categoria: string; origen: "opcional" | "obligatorio"; pvp: number; diaria?: { dias: number; pax: number } }[]; incluidosEnBase: { servicioId: number; nombre: string }[]; totalPvp: number; asistenciaDiaria: "no_aplica" | "agregada" | "incluida_en_base" | "otra_asistencia" }
   | { ok: false; error: string };
 // identidad:n/a — solo lectura: no escribe tablas del contrato
-export async function cotizarServiciosPrograma(input: { programaId: number; fechaIda: string; nochesViaje: number; paxConSilla: number; infantes: number; seleccion: number[] }): Promise<CotizacionServiciosPrograma> {
+export async function cotizarServiciosPrograma(input: { programaId: number; fechaIda: string; nochesViaje: number; paxConSilla: number; infantes: number; seleccion: number[]; salidaId?: number; nochesAdicionales?: number }): Promise<CotizacionServiciosPrograma> {
   const sb = await createClient(); // identidad:n/a — solo lectura
   const { data: { user } } = await sb.auth.getUser();
   if (!user) return { ok: false, error: "Inicia sesión para cotizar los servicios adicionales." };
-  if (!input.fechaIda || !(Number(input.paxConSilla) > 0)) return { ok: true, lineas: [], incluidosEnBase: [], totalPvp: 0 };
+  if (!input.fechaIda || !(Number(input.paxConSilla) > 0)) return { ok: true, lineas: [], incluidosEnBase: [], totalPvp: 0, asistenciaDiaria: "no_aplica" };
   if (!process.env.SUPABASE_SERVICE_ROLE_KEY) return { ok: false, error: "No se pueden cotizar los servicios adicionales: falta la clave de servicio del servidor." };
-  const { data: prog, error: pe } = await sb.from("programas").select("moneda, pct_mk, pct_fee_tarjeta, modo_precio_matriz, asistencia_medica_dia").eq("id", input.programaId).maybeSingle();
+  const { data: prog, error: pe } = await sb.from("programas").select("moneda, pct_mk, pct_fee_tarjeta, modo_precio_matriz, asistencia_medica_dia, dias, proveedor_asistencia_id").eq("id", input.programaId).maybeSingle();
   if (pe || !prog) return { ok: false, error: "Programa no encontrado." };
+  // Asistencia por día (precio de venta del proveedor): MISMOS días que la reserva — las noches de la salida elegida (si trae) o los días del programa, más una por noche adicional.
+  let nochesSalida: number | null = null;
+  if (input.salidaId != null) {
+    const { data: sal, error: se } = await sb.from("programa_salidas").select("noches").eq("id", input.salidaId).eq("programa_id", input.programaId).maybeSingle();
+    if (se || !sal) return { ok: false, error: "Salida no encontrada." };
+    nochesSalida = sal.noches ?? null;
+  }
+  const diasBase = diasAsistencia(prog, nochesSalida);
+  const diasCobertura = diasBase == null ? null : diasBase + Math.max(0, Math.trunc(Number(input.nochesAdicionales) || 0));
+  const diariaPvp = prog.modo_precio_matriz === "pvp_proveedor" && (Number(prog.asistencia_medica_dia) || 0) > 0;
   const admin = createAdminClient(); // identidad:n/a — lectura de configuración/catálogo
   const d = await cargarServiciosPrograma(admin, input.programaId);
-  if (!d.ok) return { ok: false, error: d.error };
+  if (!d.ok) {
+    registrarFalloLecturaServicios("cotizar_servicios_programa", generarFlujoId(), d.diagnostico);
+    return { ok: false, error: d.error };
+  }
   const r = liquidarServiciosPrograma({
     programa: { moneda: prog.moneda, pct_mk: prog.pct_mk, pct_fee_tarjeta: prog.pct_fee_tarjeta, modo_precio_matriz: prog.modo_precio_matriz, asistencia_medica_dia: prog.asistencia_medica_dia },
     configs: d.datos.configs, seleccion: (input.seleccion ?? []).map((x) => Number(x)), catalogo: d.datos.catalogo, tarifas: d.datos.tarifas,
     fechaViaje: new Date(`${input.fechaIda}T00:00:00`), nochesViaje: Math.max(0, Math.trunc(Number(input.nochesViaje) || 0)),
     paxConSilla: Math.max(0, Math.trunc(Number(input.paxConSilla) || 0)), infantes: Math.max(0, Math.trunc(Number(input.infantes) || 0)),
+    ...(diariaPvp ? { asistenciaDiaria: { pax: Math.max(0, Math.trunc(Number(input.paxConSilla) || 0)), dias: diasCobertura, proveedorId: prog.proveedor_asistencia_id ?? null } } : {}),
   });
   if (!r.ok) return { ok: false, error: r.error };
-  return { ok: true, lineas: r.lineas.map((l) => ({ servicioId: l.servicioId, nombre: l.nombre, categoria: l.categoria, origen: l.origen, pvp: l.pvp })), incluidosEnBase: r.incluidosEnBase, totalPvp: r.totalPvp };
+  return { ok: true, lineas: r.lineas.map((l) => ({ servicioId: l.servicioId, nombre: l.nombre, categoria: l.categoria, origen: l.origen, pvp: l.pvp, ...(l.diaria ? { diaria: { dias: l.diaria.dias, pax: l.diaria.pax } } : {}) })), incluidosEnBase: r.incluidosEnBase, totalPvp: r.totalPvp, asistenciaDiaria: r.asistenciaDiaria };
 }
 
 async function reservarProgramaInterno(
@@ -4550,20 +4566,32 @@ async function reservarProgramaInterno(
     if (!dsv.ok) {
       // Fallo TÉCNICO de lectura (no un rechazo comercial): se registra como error, se eleva el total y NO se numera ni se escribe nada.
       registrarEtapa("reservar_programa", flujoId, "validacion_programa", Math.round(performance.now() - _tValidacionProg0), "error");
-      registrarErrorTecnico("reservar_programa", flujoId, "validacion_programa", "error_lectura_servicios_adicionales", dsv.error);
+      registrarFalloLecturaServicios("reservar_programa", flujoId, dsv.diagnostico); // etapa + SQLSTATE de la lectura que falló (sin mensaje crudo ni datos)
       elevarEstadoFlujo(estado, "error");
       return { ok: false, error: dsv.error };
     }
-    if (dsv.datos.configs.length || serviciosSeleccion.length) {
+    // #461 — ASISTENCIA POR DÍA del programa con «Precio de venta del proveedor»: el precio del proveedor no la lleva, así que se suma como un servicio más (MK y fee una sola vez, su obligación con el
+    //        proveedor de asistencia y su ganancia para el aliado). Cobertura = personas que pagan × días del programa + una por noche adicional; la unidad de cobro del hotel no interviene.
+    const coberturaDiaria = coberturaDiariaAsistencia(liq);
+    const diariaPvp = prog.modo_precio_matriz === "pvp_proveedor" && (Number(prog.asistencia_medica_dia) || 0) > 0;
+    if (dsv.datos.configs.length || serviciosSeleccion.length || diariaPvp) {
       const sv = liquidarServiciosPrograma({
         programa: { moneda: prog.moneda, pct_mk: prog.pct_mk, pct_fee_tarjeta: prog.pct_fee_tarjeta, modo_precio_matriz: prog.modo_precio_matriz, asistencia_medica_dia: prog.asistencia_medica_dia },
         configs: dsv.datos.configs, seleccion: serviciosSeleccion, catalogo: dsv.datos.catalogo, tarifas: dsv.datos.tarifas,
         fechaViaje: new Date(`${input.fechaIda}T00:00:00`), nochesViaje: nochesViaje ?? 0, paxConSilla: totalPax - numInfantes, infantes: numInfantes,
+        ...(diariaPvp ? { asistenciaDiaria: { pax: coberturaDiaria.pax, dias: coberturaDiaria.dias, proveedorId: prog.proveedor_asistencia_id ?? null } } : {}),
       });
       if (!sv.ok) return _rechazarValidacionPrograma({ ok: false, error: sv.error });
       lineasServicios = sv.lineas;
-      proveedoresServicios = dsv.datos.proveedores;
+      proveedoresServicios = new Map(dsv.datos.proveedores);
       incluidosEnBaseServicios = sv.incluidosEnBase;
+      if (sv.lineas.some((l) => l.diaria)) {
+        const { data: pa, error: paError } = await clienteCatalogoHoteles(sb).from("proveedores").select("id, nombre, aplica_retencion, pct_retencion").eq("id", prog.proveedor_asistencia_id as number).maybeSingle(); // el motor ya rechazó un proveedor ausente
+        if (paError) return _errorValidacionPrograma("error_consulta_proveedor_asistencia", paError);
+        if (!pa) return _rechazarValidacionPrograma({ ok: false, error: "El proveedor de la asistencia configurado en el programa ya no existe en el catálogo: corrígelo en la pestaña General antes de reservar." });
+        proveedorAsistencia = { id: pa.id, nombre: pa.nombre, aplicaRetencion: pa.aplica_retencion ?? false, pctRetencion: Number(pa.pct_retencion) || 0 };
+        proveedoresServicios.set(pa.id, { id: pa.id, nombre: pa.nombre, aplicaRetencion: pa.aplica_retencion ?? false, pctRetencion: Number(pa.pct_retencion) || 0 });
+      }
       for (const l of lineasServicios) {
         if (l.costo > 0 && !proveedoresServicios.has(l.proveedorId)) return _rechazarValidacionPrograma({ ok: false, error: `El proveedor del servicio «${l.nombre}» ya no existe en el catálogo: corrígelo antes de reservar.` });
       }
@@ -4573,6 +4601,9 @@ async function reservarProgramaInterno(
     }
   }
   const totalPvpServicios = Math.round((precioVenta - liq.precioVenta) * 100) / 100;
+  const lineaDiaria = lineasServicios.find((l) => l.diaria);
+  const costoDiariaTotal = lineaDiaria?.costo ?? 0;
+  const costoDiariaNoches = lineaDiaria?.diaria ? Math.round((lineaDiaria.diaria.valorPersonaDia * (liq.estancia?.nochesAdicionales ?? 0) * lineaDiaria.diaria.pax) * 100) / 100 : 0;
   // USD fuera del modo hotel: cada obligación en USD lleva la TRM de costos (una por contrato, ingresada por el personal interno), como en el modo hotel. La vista previa B2B no la pide.
   if (lineasServicios.length && !estanciaEntrada && !vistaPrevia && String(prog.moneda).toUpperCase() === "USD") {
     const dTrmSrv = decidirTrmCosto({ requiere: costoNeto > 0 || lineasServicios.some((l) => l.costo > 0), recibida: input.trmCosto, esInterno: true, congelada: null });
@@ -5072,8 +5103,9 @@ async function reservarProgramaInterno(
       moneda: prog.moneda,
       neto_base: liq.costoNetoBase,
       neto_noches: liq.estancia.costoNetoNoches,
-      asistencia_noches: liq.estancia.costoAsistenciaNoches,
-      asistencia_total: liq.costoAsistencia,
+      // #461: con «Precio de venta del proveedor» la asistencia por día es una línea de servicio (su obligación sale con los servicios); aquí queda reflejada para que el registro de costo la muestre completa.
+      asistencia_noches: liq.estancia.costoAsistenciaNoches + costoDiariaNoches,
+      asistencia_total: liq.costoAsistencia + costoDiariaTotal,
       detalle_noches: nochesParaCosto(liq.estancia.noches) as unknown as Json,
       proveedor_noches_id: estanciaEntrada.hotel.proveedorId,
       proveedor_asistencia_id: proveedorAsistencia?.id ?? null,

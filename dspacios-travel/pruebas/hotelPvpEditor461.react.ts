@@ -108,13 +108,13 @@ describe("HotelesVigenciaEditor · precio de venta del proveedor (#461, 365)", (
     const base = () => d.querySelector('[aria-label="Vigencia base 1 de Hotel Playa"]') as HTMLElement;
     const dobleBase = [...base().querySelectorAll('input[inputmode="decimal"]')][1] as HTMLInputElement;
     assert.equal(dobleBase.value, "1000000", "se carga el precio de venta guardado, no el neto");
-    // PVP = lo ingresado (sin markup) y a pagar = precio − comisión del proveedor (10 % de (1.000.000 − 20 %)).
-    assert.match(txt(base()), /PVP \$ ?1\.000\.000 · A pagar \$ ?920\.000/);
+    // PVP = lo ingresado con el fee del programa como margen (1.000.000 / 0,97 = 1.030.928 → 1.031.000; sin markup) y a pagar = precio − comisión del proveedor (10 % de (1.000.000 − 20 %)).
+    assert.match(txt(base()), /PVP \$ ?1\.031\.000 · A pagar \$ ?920\.000/);
     const noche = () => d.querySelector('[aria-label="Vigencia de noche adicional 1 de Hotel Playa"]') as HTMLElement;
-    assert.match(txt(noche()), /PVP \$ ?120\.000 por persona · A pagar \$ ?110\.400/);
+    assert.match(txt(noche()), /PVP \$ ?124\.000 por persona · A pagar \$ ?110\.400/);
 
     await escribir(dobleBase, "1100000");
-    assert.match(txt(base()), /PVP \$ ?1\.100\.000 · A pagar \$ ?1\.012\.000/);
+    assert.match(txt(base()), /PVP \$ ?1\.135\.000 · A pagar \$ ?1\.012\.000/);
     await clic(boton(d, /^Guardar$/), "Guardar");
     await esperar(() => clasica.length + envoltura.length > 0 && !dialogo());
     assert.equal(clasica.length, 0, "con precio de venta guarda por la envoltura atómica");
@@ -149,7 +149,7 @@ describe("HotelesVigenciaEditor · precio de venta del proveedor (#461, 365)", (
 
     await elegir(raiz.querySelector('select[aria-label="Base comisionable"]') as HTMLSelectElement, "ninguno");
     const base = d.querySelector('[aria-label="Vigencia base 1 de Hotel Playa"]') as HTMLElement;
-    assert.match(txt(base), /PVP \$ ?1\.000\.000 · A pagar \$ ?900\.000/, "tarifa completa: comisión 10 % de 1.000.000");
+    assert.match(txt(base), /PVP \$ ?1\.031\.000 · A pagar \$ ?900\.000/, "tarifa completa: comisión 10 % de 1.000.000");
     await elegir(raiz.querySelector('select[aria-label="Base comisionable"]') as HTMLSelectElement, "impuesto");
     await escribir(raiz.querySelector('input[aria-label="Valor de la regla"]') as HTMLInputElement, "200000");
     assert.match(txt(base), /A pagar \$ ?920\.000/, "tarifa − monto fijo 200.000: base 800.000, comisión 80.000");

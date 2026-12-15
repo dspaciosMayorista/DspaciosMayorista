@@ -109,6 +109,7 @@ export default async function ReservarProgramaPage({ params }: { params: Promise
           errorPrograma={modoHotel && !incluidas.ok ? incluidas.error : null}
           itinerario={det.dias}
           serviciosPrograma={serviciosPrograma}
+          asistenciaDiariaPvp={det.programa.modo_precio_matriz === "pvp_proveedor" && (Number(det.programa.asistencia_medica_dia) || 0) > 0}
           aliados={aliados}
           blackouts={det.blackouts}
           errorItinerarioPrograma={estadoItinerario(det.dias, det.programa.dias ?? null).mensaje}

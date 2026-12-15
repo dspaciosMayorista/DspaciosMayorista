@@ -10,7 +10,7 @@ import {
 import { calcularComisionProgramaVigente } from "../lib/programas/comisionB2BPrograma.ts";
 
 const prog = (over: Partial<ProgramaPrecioCabecera> = {}): ProgramaPrecioCabecera => ({
-  moneda: "COP", pct_mk: 0.25, pct_fee_tarjeta: 0.03, asistencia_medica_dia: 5, dias: 4,
+  moneda: "COP", pct_mk: 0.25, pct_fee_tarjeta: 0, asistencia_medica_dia: 5, dias: 4,
   modo_precio_matriz: "pvp_proveedor", regla_comisionable: false, regla_comisionable_modo: "pct", regla_comisionable_valor: 20, regla_comisionable_pct_comision: 10, ...over,
 });
 const salida = (over: Partial<SalidaPrecio> = {}): SalidaPrecio => ({ noches: 3, bajo_solicitud: false, pvp_proveedor_doble: 1_000_000, pvp_proveedor_nino: 500_000, ...over });
@@ -34,11 +34,11 @@ test("CASO DEL DUEÑO en SALIDAS: PVP 2.500.000 · no comisionable 500.000 · ba
   assert.equal(com.bloqueado, false);
 });
 
-test("el precio de venta NO lleva markup, fee ni asistencia (aunque el programa los tenga configurados)", () => {
-  const u = precioUnitarioSalida(prog({ pct_mk: 0.5, pct_fee_tarjeta: 0.1, asistencia_medica_dia: 50 }), salida(), "doble");
+test("el precio de venta NO lleva markup ni asistencia dentro del precio del proveedor (aunque el programa los tenga configurados); el fee se prueba en feeProgramaPvpProveedor461.test.ts", () => {
+  const u = precioUnitarioSalida(prog({ pct_mk: 0.5, asistencia_medica_dia: 50 }), salida(), "doble");
   assert.equal(u!.pvp, 1_000_000);
-  const { liq } = reservar(prog({ pct_mk: 0.5, pct_fee_tarjeta: 0.1, asistencia_medica_dia: 50 }), salida(), { doble: 1 }, 1);
-  assert.equal(liq.precioVenta, 2_500_000, "la asistencia tampoco se cobra ni se exige como costo aparte");
+  const { liq } = reservar(prog({ pct_mk: 0.5, asistencia_medica_dia: 50 }), salida(), { doble: 1 }, 1);
+  assert.equal(liq.precioVenta, 2_500_000, "la asistencia por día NO entra al precio base: es una línea de servicio aparte");
 });
 
 test("tres reglas de base comisionable: tarifa completa, tarifa − %, tarifa − monto fijo (el niño incluido)", () => {

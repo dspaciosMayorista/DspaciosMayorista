@@ -10,7 +10,7 @@ import { Plus, Trash2 } from "lucide-react";
 import { DateInput } from "@/components/ui/DateInput";
 import { Input } from "@/components/ui/input";
 import { formatMoneda } from "@/lib/utils";
-import { parseNumOrNull } from "@/lib/calc/programaPrecio";
+import { parseNumOrNull, pvpPrograma } from "@/lib/calc/programaPrecio";
 import {
   CLAVES_TARIFA,
   ETIQUETA_ACOM,
@@ -76,8 +76,8 @@ export function HotelFormulario({
   const pvpNoche = (t: NocheState, k: ClaveTarifa) => {
     const n = parseNumOrNull(t[campo][k]);
     if (n == null || !(UNIDADES_COBRO as readonly string[]).includes(t.unidad)) return null;
-    // Con precio de venta del proveedor el precio ingresado ES el PVP de esa unidad (sin markup, fee ni asistencia).
-    return modoPvp ? n : pvpNocheUnidad(n, t.unidad as UnidadCobro, k, opt);
+    // Con precio de venta del proveedor el precio ingresado es el del proveedor: sin markup ni asistencia; al cliente se le cobra con el fee del programa como margen (la misma función que la reserva).
+    return modoPvp ? (n > 0 ? pvpPrograma(n, { pctMk: 0, asistenciaDia: 0, dias: 0, pctFee: opt.pctFee, moneda }) : n) : pvpNocheUnidad(n, t.unidad as UnidadCobro, k, opt);
   };
 
   const agregarNoche = () => {

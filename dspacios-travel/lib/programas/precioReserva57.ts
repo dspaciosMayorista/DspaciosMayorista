@@ -77,6 +77,8 @@ export type ProgramaPrecioCabecera = {
   regla_comisionable_impuesto_por_acomodacion?: boolean | null;
   /** #461 (migración 360/364/365): 'neto' (default) | 'pvp_proveedor'. Vale para las TRES estructuras (categoría, salidas, hotel + vigencia). */
   modo_precio_matriz?: string | null;
+  /** Proveedor al que se le paga la asistencia médica del programa (General). */
+  proveedor_asistencia_id?: number | null;
   /** Proveedor del programa: las noches de un hotel con OTRO proveedor no tienen un % de comisión guardado (ver `nocheTarifaConPvpProveedor`). */
   proveedor_id?: number | null;
 };
@@ -144,6 +146,8 @@ export type UnidadPrecio = {
   acomodacion: string;
   /** PVP por persona, redondeado como lo hace `pvpPrograma` (COP al millar, USD al dólar). */
   pvp: number;
+  /** #461: precio de venta del PROVEEDOR por persona (antes del fee del programa). Solo en «Precio de venta del proveedor»; `null` en neto. */
+  tarifaProveedor?: number | null;
   /** Neto del proveedor por persona (persistido): base de la CxP, como siempre. */
   neto: number;
   /** Camino de la regla 161 que decidió el PVP. */
@@ -215,8 +219,9 @@ export type UnidadPrecio = {
  *     EXPLÍCITO (el proveedor ya da neto) cae en el mismo cálculo, sin aviso.
  */
 /**
- * #461 — MODALIDAD «Precio de venta del proveedor»: UNA sola fórmula para las tres estructuras (categoría, salidas, hotel + vigencia). El precio ingresado ES el precio al
- * cliente (`pvp` = tarifa: SIN markup, fee ni asistencia) y, con la regla comisionable GUARDADA del programa (tarifa completa, tarifa − %, o tarifa − monto fijo), sale:
+ * #461 — MODALIDAD «Precio de venta del proveedor»: UNA sola fórmula para las tres estructuras (categoría, salidas, hotel + vigencia). El precio ingresado es el precio de venta del PROVEEDOR
+ * (`tarifaProveedor`: SIN markup ni asistencia). Al cliente se le cobra ese precio con el fee bancario del programa como MARGEN: `pvp` = tarifa / (1 − fee), con el redondeo del programa (USD al dólar
+ * hacia arriba, COP al millar hacia arriba). Con la regla comisionable GUARDADA del programa (tarifa completa, tarifa − %, o tarifa − monto fijo), y SIEMPRE sobre la tarifa ORIGINAL (nunca sobre el precio con fee), sale:
  *   base comisionable → comisión del proveedor (base × %) → neto a pagar al proveedor (`neto` = tarifa − comisión, la base de la CxP).
  * Sin % de comisión configurado (null) se usa 0 solo para el cálculo del neto; quien decide si eso bloquea una venta B2B es `calcularComisionProgramaVigente`.
  * Tarifa ausente o ≤ 0 → null (no se publica ni se inventa).
@@ -228,7 +233,8 @@ export function unidadPvpProveedor(programa: ProgramaPrecioCabecera, tarifa: N, 
   const pctConfigurado = programa.regla_comisionable_pct_comision;
   const pctComision = pctConfigurado != null ? Number(pctConfigurado) || 0 : 0;
   const calc = calcularNetoPrograma({ tarifa: t, modo: r.modo, valor: r.valor, pctComision });
-  return { acomodacion, pvp: t, neto: calc.neto, via: "historica", netoRecalculado: null, netoVigente: null, impuestoFiscal: null, baseComisionable: calc.baseComisionable };
+  const pvp = pvpPrograma(t, { pctMk: 0, asistenciaDia: 0, dias: 0, pctFee: programa.pct_fee_tarjeta, moneda: programa.moneda });
+  return { acomodacion, pvp, tarifaProveedor: t, neto: calc.neto, via: "historica", netoRecalculado: null, netoVigente: null, impuestoFiscal: null, baseComisionable: calc.baseComisionable };
 }
 
 export function precioUnitarioCategoria(programa: ProgramaPrecioCabecera, fila: NetoCategoria): UnidadPrecio | null {
@@ -345,6 +351,8 @@ export type EntradaLiquidacion = {
 
 /** Desglose de la estancia (#88) que acompaña a una liquidación exitosa. */
 export type DesgloseEstancia = {
+  /** #461: Σ precio del PROVEEDOR de las noches adicionales (antes del fee); null = modalidad de neto. */
+  tarifaProveedorNoches: number | null;
   noches: Noche88[];
   /** PVP de las noches adicionales (ya incluido en `precioVenta`). */
   precioNoches: number;
@@ -368,13 +376,15 @@ export type LineaLiquidada = {
   impuestoUnit: number | null;
   /** Base comisionable del proveedor de esta línea (ver `UnidadPrecio.baseComisionable`). */
   baseComisionableUnit: number | null;
+  /** #461: precio del proveedor por persona (antes del fee). `null` en la modalidad de neto. */
+  tarifaProveedorUnit?: number | null;
 };
 
 export type LiquidacionPrograma =
   | {
       ok: true;
       lineas: LineaLiquidada[];
-      nino: { cantidad: number; pvpUnit: number; netoUnit: number; baseComisionableUnit: number | null } | null;
+      nino: { cantidad: number; pvpUnit: number; netoUnit: number; baseComisionableUnit: number | null; tarifaProveedorUnit?: number | null } | null;
       /** Adultos por habitación + niños + infantes. */
       totalPax: number;
       /** Total a cobrar en la moneda del programa (suma exacta en centavos). */
@@ -385,6 +395,10 @@ export type LiquidacionPrograma =
       costoNetoBase: number;
       /** PVP de la estancia incluida (sin noches adicionales). */
       precioBase: number;
+      /** #461: Σ precio del PROVEEDOR de la estancia incluida (antes del fee). `null` en la modalidad de neto. */
+      tarifaProveedorBase: number | null;
+      /** #461: personas a quienes se les cobra (adultos por habitación y niños; los infantes no pagan) — las que cubre la asistencia por día. */
+      paxCubiertos: number;
       /** #88: null en las modalidades de siempre. */
       estancia: DesgloseEstancia | null;
       /**
@@ -463,6 +477,7 @@ export function liquidarSeleccion(e: EntradaLiquidacion): LiquidacionPrograma {
 
   const lineas: LineaLiquidada[] = [];
   let centavos = 0;
+  let tarifaCentavos: number | null = 0;
   let costoNeto = 0;
   let totalPax = 0;
   let impuestoCentavos = 0;
@@ -486,6 +501,7 @@ export function liquidarSeleccion(e: EntradaLiquidacion): LiquidacionPrograma {
     const paxHab = paxDeAcomodacion(acom);
     const nPax = nHab * paxHab;
     centavos += Math.round(u.pvp * 100) * nPax;
+    tarifaCentavos = tarifaCentavos == null || u.tarifaProveedor == null ? null : tarifaCentavos + Math.round(u.tarifaProveedor * 100) * nPax;
     costoNeto += u.neto * nPax;
     totalPax += nPax;
     if (u.impuestoFiscal != null) {
@@ -494,18 +510,19 @@ export function liquidarSeleccion(e: EntradaLiquidacion): LiquidacionPrograma {
     } else {
       paxSinFuente += nPax;
     }
-    lineas.push({ acomodacion: acom, habitaciones: nHab, paxPorHabitacion: paxHab, pax: nPax, pvpUnit: u.pvp, netoUnit: u.neto, via: u.via, impuestoUnit: u.impuestoFiscal, baseComisionableUnit: u.baseComisionable });
+    lineas.push({ acomodacion: acom, habitaciones: nHab, paxPorHabitacion: paxHab, pax: nPax, pvpUnit: u.pvp, netoUnit: u.neto, via: u.via, impuestoUnit: u.impuestoFiscal, baseComisionableUnit: u.baseComisionable, tarifaProveedorUnit: u.tarifaProveedor ?? null });
   }
 
-  let nino: { cantidad: number; pvpUnit: number; netoUnit: number; baseComisionableUnit: number | null } | null = null;
+  let nino: { cantidad: number; pvpUnit: number; netoUnit: number; baseComisionableUnit: number | null; tarifaProveedorUnit?: number | null } | null = null;
   if (nNinos > 0) {
     const u = unidad(e.programa, e.fuente, "nino");
     if (!u) return { ok: false, error: `Esta categoría no tiene precio de niño (o es "a solicitud").` };
     centavos += Math.round(u.pvp * 100) * nNinos;
+    tarifaCentavos = tarifaCentavos == null || u.tarifaProveedor == null ? null : tarifaCentavos + Math.round(u.tarifaProveedor * 100) * nNinos;
     costoNeto += u.neto * nNinos;
     totalPax += nNinos;
     paxSinFuente += nNinos; // el niño no tiene tarifa de proveedor: sin fuente fiscal
-    nino = { cantidad: nNinos, pvpUnit: u.pvp, netoUnit: u.neto, baseComisionableUnit: u.baseComisionable };
+    nino = { cantidad: nNinos, pvpUnit: u.pvp, netoUnit: u.neto, baseComisionableUnit: u.baseComisionable, tarifaProveedorUnit: u.tarifaProveedor ?? null };
   }
 
   // Los infantes son pasajeros adicionales (sin silla ni precio).
@@ -550,6 +567,7 @@ export function liquidarSeleccion(e: EntradaLiquidacion): LiquidacionPrograma {
       costoAsistenciaNoches: n.asistenciaCentavos / 100,
       nochesAdicionales: e.estancia.nochesAdicionales,
       baseNoches: n.baseCentavos == null ? null : n.baseCentavos / 100,
+      tarifaProveedorNoches: n.tarifaCentavos == null ? null : n.tarifaCentavos / 100,
     };
   }
 
@@ -574,6 +592,8 @@ export function liquidarSeleccion(e: EntradaLiquidacion): LiquidacionPrograma {
     totalPax,
     precioVenta: centavos / 100,
     precioBase: precioBaseCentavos / 100,
+    tarifaProveedorBase: tarifaCentavos == null ? null : tarifaCentavos / 100,
+    paxCubiertos: lineas.reduce((s, l) => s + l.pax, 0) + (nino?.cantidad ?? 0),
     costoNetoBase,
     estancia,
     costoNeto,
@@ -588,6 +608,15 @@ export function liquidarSeleccion(e: EntradaLiquidacion): LiquidacionPrograma {
       modo: r.activa ? r.modo : null,
     },
   };
+}
+
+/**
+ * #461 — Cobertura de la asistencia por día del programa: personas a quienes se les cobra (adultos por habitación y niños; los infantes no pagan) y días de cobertura (los de la salida o del programa,
+ * más UNO por cada noche adicional). Depende de PERSONAS y DÍAS, nunca de la unidad de cobro del hotel (persona o habitación).
+ */
+export function coberturaDiariaAsistencia(liq: Extract<LiquidacionPrograma, { ok: true }>): { pax: number; dias: number | null } {
+  const base = liq.diasAsistencia;
+  return { pax: liq.paxCubiertos, dias: base == null ? null : base + (liq.estancia?.nochesAdicionales ?? 0) };
 }
 
 /**
@@ -764,7 +793,7 @@ export function tarifasNocheConPvp(programa: ProgramaPrecioCabecera, filas: read
     const pct = programa.regla_comisionable_pct_comision != null ? Number(programa.regla_comisionable_pct_comision) || 0 : 0;
     // Solo hay un % de comisión guardado: el del proveedor del PROGRAMA. Una noche de un hotel con OTRO proveedor no se comisiona (ni se inventa su base).
     const mismoProveedor = proveedorHotelId == null || programa.proveedor_id == null || proveedorHotelId === programa.proveedor_id;
-    return filas.map((f) => nocheTarifaConPvpProveedor(f, { modo: r.modo, valor: r.valor, pctComision: pct }, mismoProveedor));
+    return filas.map((f) => nocheTarifaConPvpProveedor(f, { modo: r.modo, valor: r.valor, pctComision: pct }, mismoProveedor, { pctFee: Number(programa.pct_fee_tarjeta) || 0, moneda: programa.moneda }));
   }
   const opt = opcionesPvp(programa, null);
   return filas.map((f) => nocheTarifaConPvp(f, opt));

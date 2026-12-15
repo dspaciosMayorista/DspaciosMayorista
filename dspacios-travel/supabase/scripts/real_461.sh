@@ -48,8 +48,11 @@ done
 echo "GoTrue real listo (migraciones propias aplicadas sobre auth)"
 
 # Migraciones del PR sobre la copia y semilla sintética: DESPUÉS de GoTrue, para que auth.users tenga las columnas reales y la semilla cree contraseña e identidad.
-M363="$MIG/20260601000363_revertir_contrato_incompleto_guardas.sql"; [ -n "${OMITIR_363:-}" ] && M363=""   # OMITIR_363=1 → baseline: reproduce el fallo de la reversión
-for f in "$MIG/20260601000361_programa_comision_b2b_actor_base.sql" "$MIG/20260601000362_avisos_tipo_check_union.sql" ${M363:+"$M363"} "$MIG/20260601000364_programa_salidas_pvp_proveedor.sql" "$MIG/20260601000365_programa_hotel_vigencia_pvp_proveedor.sql" "$MIG/20260601000366_programa_pvp_proveedor_conserva_tarifas.sql" "$MIG/20260601000367_programa_servicios_adicionales.sql" "$MIG/20260601000368_programa_guardar_servicios_atomico.sql" "$MIG/20260601000369_programa_servicios_participacion_aliado.sql" "$AQUI/seed_461_comision_programa.sql" "$AQUI/real_461_nino.sql" "$AQUI/real_461_estructuras.sql" "$AQUI/real_461_servicios.sql" "$AQUI/real_461_fee.sql" "$AQUI/real_461_asistencia.sql"; do
+# SIN_DEFAULTS_SERVICE_ROLE=1: modela una base donde service_role NO recibe privilegios por defecto sobre las tablas NUEVAS (las migraciones deben concederlos de forma explícita).
+[ -n "${SIN_DEFAULTS_SERVICE_ROLE:-}" ] && $PS -d "$DB" -c "alter default privileges for role supabase_admin in schema public revoke all on tables from service_role; alter default privileges for role postgres in schema public revoke all on tables from service_role" >/dev/null
+M370="$MIG/20260601000370_programa_servicios_service_role.sql"; [ -n "${OMITIR_370:-}" ] && M370=""
+M363="$MIG/20260601000363_revertir_contrato_incompleto_guardas.sql"; [ -n "${OMITIR_363:-}" ] && M363=""   # OMITIR_363=1 → baseline   # OMITIR_363=1 → baseline: reproduce el fallo de la reversión
+for f in "$MIG/20260601000361_programa_comision_b2b_actor_base.sql" "$MIG/20260601000362_avisos_tipo_check_union.sql" ${M363:+"$M363"} "$MIG/20260601000364_programa_salidas_pvp_proveedor.sql" "$MIG/20260601000365_programa_hotel_vigencia_pvp_proveedor.sql" "$MIG/20260601000366_programa_pvp_proveedor_conserva_tarifas.sql" "$MIG/20260601000367_programa_servicios_adicionales.sql" "$MIG/20260601000368_programa_guardar_servicios_atomico.sql" "$MIG/20260601000369_programa_servicios_participacion_aliado.sql" ${M370:+"$M370"} "$AQUI/seed_461_comision_programa.sql" "$AQUI/real_461_nino.sql" "$AQUI/real_461_estructuras.sql" "$AQUI/real_461_servicios.sql" "$AQUI/real_461_fee.sql" "$AQUI/real_461_asistencia.sql" "$AQUI/real_461_pvp_asistencia.sql"; do
   ERR="$($PS -d "$DB" < "$f" 2>&1)" || { echo "No se pudo cargar $f"; echo "$ERR" | tail -6; exit 2; }
 done
 $PS -d "$DB" -c "create or replace function auth.uid() returns uuid language sql stable as \$f\$ select coalesce(nullif(current_setting('request.jwt.claim.sub', true), ''), (nullif(current_setting('request.jwt.claims', true), '')::jsonb ->> 'sub'))::uuid \$f\$" >/dev/null
@@ -65,4 +68,8 @@ done
 [ "$OK" = 1 ] || { echo "PostgREST no arrancó"; docker logs "$REST" 2>&1 | tail -10; exit 2; }
 echo "PostgREST real listo contra $DB"
 mkdir -p "$EVID"
+if [ -n "${SOLO_PERMISOS:-}" ]; then
+  R461_ESPERA_LECTURA_OK="$([ -n "${OMITIR_370:-}" ] && echo 0 || echo 1)" R461_PS="$PS -d $DB" node --experimental-strip-types --experimental-loader ./pruebas/support/aliasLoader.mjs supabase/scripts/verificar_permisos_servicios_461.mjs 2>&1 | grep -v ExperimentalWarning | grep -v "^(node:" | grep -v "Use .node"
+  exit "${PIPESTATUS:-0}"
+fi
 R461_FALLO_PASAJEROS="${INYECTAR_FALLO_PASAJEROS:-}" R461_FALLO_CXP_SERVICIO="${INYECTAR_FALLO_CXP_SERVICIO:-}" R461_SIN_363="${OMITIR_363:-}" R461_FEE="${SOLO_FEE:-}" R461_FALLO_ASISTENCIA="${INYECTAR_FALLO_ASISTENCIA:-}" R461_PS="$PS -d $DB" R461_EVID="$EVID" R461_PG="$CT" R461_DB="$DB" node --experimental-strip-types supabase/scripts/real_461.mjs "${MODO:-recorrer}" 2>&1 | grep -v ExperimentalWarning | grep -v "^(node:" | grep -v "Use .node"

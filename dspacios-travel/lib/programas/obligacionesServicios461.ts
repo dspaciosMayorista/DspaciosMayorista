@@ -6,7 +6,7 @@ import type { LineaServicioPrograma } from "./serviciosAdicionales461.ts";
 export type ProveedorObligacion = { nombre: string | null; aplicaRetencion: boolean; pctRetencion: number };
 export type FilaCxpServicio = {
   proveedor: string | null; tipo_proveedor: string; servicio: string; valor_total: number; fecha_obligacion: string;
-  aplica_retencion: boolean; pct_retencion: number; observaciones: string; servicio_id: number; moneda: string;
+  aplica_retencion: boolean; pct_retencion: number; observaciones: string; servicio_id: number | null; moneda: string;
   valor_cop_costo?: number; trm_costo?: number;
 };
 
@@ -24,7 +24,7 @@ export function cxpDeServicios(
     if (usd && o.trmCosto == null) return { ok: false, error: `El servicio «${l.nombre}» está en USD: falta la TRM de costos para registrar su obligación.` };
     filas.push({
       proveedor: p.nombre, tipo_proveedor: l.tipoCxp, servicio: `${l.nombre} · ${o.programaNombre}`, valor_total: l.costo, fecha_obligacion: o.fecha,
-      aplica_retencion: p.aplicaRetencion, pct_retencion: p.pctRetencion, observaciones: "Generado automáticamente desde el tarifario (programa · servicio adicional)",
+      aplica_retencion: p.aplicaRetencion, pct_retencion: p.pctRetencion, observaciones: l.diaria ? "Generado automáticamente desde el tarifario (programa · asistencia por día)" : "Generado automáticamente desde el tarifario (programa · servicio adicional)",
       servicio_id: l.servicioId, moneda: l.moneda,
       ...(usd ? { valor_cop_costo: o.equivalenteCop(l.costo, o.trmCosto as number), trm_costo: o.trmCosto as number } : {}),
     });

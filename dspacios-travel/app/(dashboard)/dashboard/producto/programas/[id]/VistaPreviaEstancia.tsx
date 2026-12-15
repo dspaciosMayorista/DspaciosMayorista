@@ -162,6 +162,9 @@ export function VistaPreviaEstancia({
   );
 }
 
+/** El desglose conciliado muestra CENTAVOS (el fee y el redondeo son fracciones de dólar; sin decimales las filas no se verían sumar el total). */
+const importeConCentavos = (n: number, moneda: string) => (String(moneda).toUpperCase() === "USD" ? `USD $${n.toLocaleString("es-CO", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}` : formatMoneda(n, moneda));
+
 /** Resultado de una vista previa exitosa (separado para poder revisarlo con datos fijos). */
 export function ResultadoVistaPrevia({ res }: { res: Extract<VistaPrevia, { ok: true }> }) {
   return (
@@ -169,7 +172,11 @@ export function ResultadoVistaPrevia({ res }: { res: Extract<VistaPrevia, { ok: 
       <div className="grid grid-cols-1 gap-2 rounded-lg bg-gray-50 p-3 text-xs text-gray-600 sm:grid-cols-2">
         <p><strong>Vigencia aplicada (precio base):</strong> {fechaLegible(res.vigenciaBase.desde)}–{fechaLegible(res.vigenciaBase.hasta)} · {ETIQUETA_MODALIDAD[res.vigenciaBase.modalidad]}</p>
         <p><strong>Markup (MK):</strong> {res.parametros.mk}% · <strong>Fee bancario:</strong> {res.parametros.fee}%</p>
-        <p><strong>Asistencia:</strong> {formatMoneda(res.parametros.asistenciaDia, res.moneda)} por persona y día × {res.asistencia.dias ?? "?"} día(s) × {res.asistencia.pax} persona(s) que pagan (los infantes no pagan)</p>
+        <p data-testid="vp-asistencia"><strong>Asistencia:</strong> {formatMoneda(res.parametros.asistenciaDia, res.moneda)} por persona y día × {res.asistencia.dias ?? "?"} día(s) × {res.asistencia.pax} persona(s) que pagan (los infantes no pagan)
+          {res.asistencia.venta != null && (res.asistencia.cubiertaPor
+            ? <> · no se suma: {res.asistencia.cubiertaPor === "incluida_en_base" ? "ya está incluida en el precio base" : "ya hay una asistencia obligatoria configurada"}</>
+            : <> · costo {formatMoneda(res.asistencia.total, res.moneda)} · venta {formatMoneda(res.asistencia.venta, res.moneda)} (con MK y fee del programa)</>)}
+        </p>
         <p><strong>Redondeo:</strong> {res.parametros.redondeo}; en noches adicionales se redondea cada noche y luego se suma.</p>
       </div>
 
@@ -225,11 +232,26 @@ export function ResultadoVistaPrevia({ res }: { res: Extract<VistaPrevia, { ok: 
         </section>
       )}
 
-      <dl className="grid grid-cols-3 gap-2 text-sm">
+      <dl className={`grid gap-2 text-sm ${res.asistencia.venta ? "grid-cols-2 sm:grid-cols-4" : "grid-cols-3"}`}>
         <div className="rounded-lg bg-gray-50 p-3"><dt className="text-xs text-gray-500">Estancia incluida</dt><dd className="tabular-nums">{formatMoneda(res.base.total, res.moneda)}</dd></div>
         <div className="rounded-lg bg-gray-50 p-3"><dt className="text-xs text-gray-500">Noches adicionales</dt><dd className="tabular-nums">{formatMoneda(res.totalNoches, res.moneda)}</dd></div>
+        {!!res.asistencia.venta && <div className="rounded-lg bg-gray-50 p-3" data-testid="vp-asistencia-venta"><dt className="text-xs text-gray-500">Asistencia médica</dt><dd className="tabular-nums">{formatMoneda(res.asistencia.venta, res.moneda)}</dd></div>}
         <div className="rounded-lg p-3 text-white" style={{ backgroundColor: "var(--brand-primary)" }}><dt className="text-xs opacity-80">Total PVP</dt><dd className="font-semibold tabular-nums">{formatMoneda(res.total, res.moneda)}</dd></div>
       </dl>
+
+      {res.desglose && (
+        <div className="rounded-lg border border-dashed border-gray-300 p-3 text-xs text-gray-600" aria-label="Desglose conciliado" data-testid="vp-desglose">
+          <p className="mb-1 font-medium text-gray-700">Desglose conciliado del total (solo personal autorizado)</p>
+          <table className="w-full">
+            <tbody>
+              {res.desglose.filas.map((f) => (
+                <tr key={f.clave} className="border-b border-gray-100"><td className="py-0.5 pr-2 break-words">{f.etiqueta}</td><td className="py-0.5 text-right tabular-nums whitespace-nowrap">{importeConCentavos(f.importe, res.moneda)}</td></tr>
+              ))}
+              <tr className="font-semibold text-gray-800"><td className="pt-1">Total{res.desglose.conciliado ? "" : " (NO concilia: avisa a soporte)"}</td><td className="pt-1 text-right tabular-nums whitespace-nowrap" data-testid="vp-desglose-total">{formatMoneda(res.desglose.total, res.moneda)}</td></tr>
+            </tbody>
+          </table>
+        </div>
+      )}
 
       {res.proveedor && (
         <div className="rounded-lg border border-dashed border-gray-300 p-3 text-xs text-gray-600" aria-label="Comisión del proveedor" data-testid="vp-proveedor">

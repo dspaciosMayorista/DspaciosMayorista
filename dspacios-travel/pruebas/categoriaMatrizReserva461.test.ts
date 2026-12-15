@@ -28,7 +28,7 @@ afterEach(() => soltarReloj());
 
 // ── Semillas (mismo patrón que programaReservaPrecio57.test.ts) ────────────
 const programa = (id: number, over: Fila = {}): Fila => ({
-  id, nombre: `Programa ${id}`, subtitulo: null, moneda: "COP", pct_mk: 0.25, pct_fee_tarjeta: 0.03,
+  id, nombre: `Programa ${id}`, subtitulo: null, moneda: "COP", pct_mk: 0.25, pct_fee_tarjeta: 0,
   asistencia_medica_dia: 0, modo_precio: "categoria", modo_precio_matriz: "pvp_proveedor", dias: 4, noches: 3, proveedor_id: 9,
   vigencia_desde: null, vigencia_hasta: null, edad_nino_min: 2, edad_nino_max: 11, edad_infante_max: 1,
   condicion_pago_tipo: "anticipo_saldo", condicion_pago_pct_inicial: 0.3, condicion_pago_dias_saldo: 30,

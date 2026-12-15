@@ -8,6 +8,7 @@ import { limpiarAlojamientoPrevisto } from "@/lib/programas";
 import { salidaTieneContenido, tieneImpuestoAcomodacionNegativo, tieneTarifaNegativa } from "@/lib/programas/salidasGuardado";
 import { validarHotelesParaGuardar, errorModoHotelConAereo, nochesIncluidasPrograma, esFechaIso, sumarDiasIso, MODALIDADES_SERVICIOS, CLAVES_TARIFA, type PorAcom, type ClaveTarifa, type ModalidadServicios, type BaseHotelFila, type NocheTarifaFila, type DiaItinerario, type HotelEstancia } from "@/lib/programas/estanciaHotel88";
 import { calcularVistaPrevia, type VistaPrevia } from "@/lib/programas/vistaPrevia409";
+import { normalizarCategoriaServicio } from "@/lib/reservar/serviciosPaquete";
 import { validarBlackoutsParaGuardar, filaBlackoutVacia, blackoutQueAplica, mensajeBlackout, rangoViaje, type BlackoutPrograma } from "@/lib/programas/blackouts409";
 import { estadoItinerario } from "@/lib/programas/estanciaHotel88";
 import { miRol, puedeEscribir } from "@/lib/roles";
@@ -860,10 +861,23 @@ export async function calcularVistaPreviaPrograma(
   const sb = await createClient();
   const { data: prog } = await sb
     .from("programas")
-    .select("moneda, pct_mk, pct_fee_tarjeta, asistencia_medica_dia, dias, noches, regla_comisionable, regla_comisionable_modalidad_mk, regla_comisionable_modo, regla_comisionable_valor, regla_comisionable_pct_comision, regla_comisionable_impuesto_por_acomodacion, proveedor_id")
+    .select("moneda, pct_mk, pct_fee_tarjeta, asistencia_medica_dia, dias, noches, regla_comisionable, regla_comisionable_modalidad_mk, regla_comisionable_modo, regla_comisionable_valor, regla_comisionable_pct_comision, regla_comisionable_impuesto_por_acomodacion, proveedor_id, proveedor_asistencia_id")
     .eq("id", programaId)
     .maybeSingle();
   if (!prog) return { ok: false, causa: "Programa no encontrado." };
+  // #461: con «Precio de venta del proveedor» la asistencia por día es una línea de servicio; la configuración GUARDADA decide si ya está cubierta (incluida en el precio base o una asistencia obligatoria).
+  // Si esa configuración no se puede leer NO se calcula (nunca se asume «sin servicios»).
+  let asistenciaCubiertaPor: "incluida_en_base" | "otra_asistencia" | null = null;
+  if (esPvp && (Number(prog.asistencia_medica_dia) || 0) > 0) {
+    const { data: cfgSrv, error: eCfg } = await sb.from("programa_servicios").select("servicio_id, origen").eq("programa_id", programaId);
+    if (eCfg) return { ok: false, causa: "No se pudo leer la configuración de servicios adicionales del programa. Por seguridad no se calcula sin ella: inténtalo de nuevo; si el problema continúa, avisa a soporte." };
+    const idsSrv = (cfgSrv ?? []).map((c) => c.servicio_id);
+    const { data: catSrv, error: eCat } = idsSrv.length ? await sb.from("servicios_adicionales").select("id, categoria").in("id", idsSrv) : { data: [] as { id: number; categoria: string | null }[], error: null };
+    if (eCat || (catSrv ?? []).length !== new Set(idsSrv).size) return { ok: false, causa: "No se pudo leer el catálogo de los servicios adicionales del programa. Por seguridad no se calcula sin él: inténtalo de nuevo; si el problema continúa, avisa a soporte." };
+    const esAsistencia = (id: number) => normalizarCategoriaServicio((catSrv ?? []).find((s) => s.id === id)?.categoria) === "asistencia";
+    if ((cfgSrv ?? []).some((c) => c.origen === "incluido_en_precio_base" && esAsistencia(c.servicio_id))) asistenciaCubiertaPor = "incluida_en_base";
+    else if ((cfgSrv ?? []).some((c) => c.origen === "obligatorio" && esAsistencia(c.servicio_id))) asistenciaCubiertaPor = "otra_asistencia";
+  }
   const incluidas = nochesIncluidasPrograma(prog);
   if (!incluidas.ok) return { ok: false, causa: incluidas.error };
 
@@ -923,6 +937,7 @@ export async function calcularVistaPreviaPrograma(
     },
     itinerario: dias,
     verNetos: true,
+    asistenciaCubiertaPor,
   });
 }
 

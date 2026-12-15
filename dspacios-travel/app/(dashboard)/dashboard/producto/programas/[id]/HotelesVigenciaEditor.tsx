@@ -164,7 +164,7 @@ export function HotelesVigenciaEditor({
               <option value="pvp_proveedor">Precio de venta del proveedor</option>
             </select>
             {esPvp
-              ? <p className="mt-1 text-xs text-gray-500">El precio que ingresas (estancia incluida y noches adicionales) ES el precio al cliente: sin markup, fee ni asistencia. De él salen la base comisionable, la comisión del proveedor y lo que se le paga. Se guarda al guardar un hotel. Los netos y los precios de venta se conservan por separado: cambiar de modalidad no borra ninguno, y solo se usa el de la modalidad elegida.</p>
+              ? <p className="mt-1 text-xs text-gray-500">El precio que ingresas (estancia incluida y noches adicionales) es el precio de venta del PROVEEDOR: no lleva markup. Al cliente se le cobra con el fee bancario del programa como margen (precio / (1 − fee)); la asistencia por día de General se suma aparte (con MK y fee). De tu precio original salen la base comisionable, la comisión del proveedor y lo que se le paga. Se guarda al guardar un hotel. Los netos y los precios de venta se conservan por separado: cambiar de modalidad no borra ninguno, y solo se usa el de la modalidad elegida.</p>
               : <p className="mt-1 text-xs text-gray-500">Neto del proveedor: el PVP se arma con markup, fee y asistencia, como siempre.</p>}
           </div>
           {esPvp && (

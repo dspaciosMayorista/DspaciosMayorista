@@ -82,6 +82,7 @@ export function ProgramaReservaForm({
   blackouts = [],
   errorItinerarioPrograma = null,
   serviciosPrograma = [],
+  asistenciaDiariaPvp = false,
 }: {
   programaId: number;
   moneda: string;
@@ -110,6 +111,8 @@ export function ProgramaReservaForm({
   errorItinerarioPrograma?: string | null;
   /** #461 — servicios adicionales configurados para este programa (qué son y su origen; los importes los calcula el servidor). */
   serviciosPrograma?: { servicioId: number; nombre: string; categoria: string; origen: string }[];
+  /** #461: el programa vende con «Precio de venta del proveedor» y trae asistencia por día en General: se suma como un servicio más (la calcula el servidor). */
+  asistenciaDiariaPvp?: boolean;
 }) {
   const router = useRouter();
   const modoHotel = hoteles !== undefined;
@@ -132,8 +135,8 @@ export function ProgramaReservaForm({
   // #461 — servicios adicionales: elegidos por el comprador (opcionales) y su venta calculada por el servidor. Los obligatorios se agregan solos; los «incluidos en el precio base» solo se informan.
   const [serviciosSel, setServiciosSel] = useState<number[]>([]);
   const [cotServ, setCotServ] = useState<{ clave: string; r: CotizacionServiciosPrograma } | null>(null);
-  const hayServicios = serviciosPrograma.some((s) => s.origen !== "incluido_en_precio_base");
-  const pideTrmCosto = moneda.toUpperCase() === "USD" && (modoHotel || (hayServicios && (serviciosSel.length > 0 || serviciosPrograma.some((s) => s.origen === "obligatorio"))));
+  const hayServicios = asistenciaDiariaPvp || serviciosPrograma.some((s) => s.origen !== "incluido_en_precio_base");
+  const pideTrmCosto = moneda.toUpperCase() === "USD" && (modoHotel || (hayServicios && (asistenciaDiariaPvp || serviciosSel.length > 0 || serviciosPrograma.some((s) => s.origen === "obligatorio"))));
   const [trmCosto, setTrmCosto] = useState("");
   const tablaHotel = modoHotel ? (hoteles ?? []).find((t) => t.hotel.id === hotelId) ?? null : null;
   const baseHotel = tablaHotel && fechaIda ? resolverBaseHotel(tablaHotel.base, modalidad, fechaIda, tablaHotel.hotel.nombre) : null;
@@ -322,7 +325,7 @@ export function ProgramaReservaForm({
     if (!hayServicios || !fechaIda || paxConSilla <= 0) return;
     let vigente = true;
     const t = setTimeout(async () => {
-      const r = await cotizarServiciosPrograma({ programaId, fechaIda, nochesViaje: nochesDelViaje, paxConSilla, infantes: Number(infantes) || 0, seleccion: serviciosSel });
+      const r = await cotizarServiciosPrograma({ programaId, fechaIda, nochesViaje: nochesDelViaje, paxConSilla, infantes: Number(infantes) || 0, seleccion: serviciosSel, salidaId: modoSalida ? categoriaId : undefined, nochesAdicionales: modoHotel ? adicionales : 0 });
       if (vigente) setCotServ({ clave: claveServicios, r });
     }, 250);
     return () => { vigente = false; clearTimeout(t); };
@@ -595,6 +598,28 @@ export function ProgramaReservaForm({
         )}
       </div>
 
+      {asistenciaDiariaPvp && (() => {
+        const diaria = cotServVigente?.ok ? cotServVigente.lineas.find((l) => l.diaria) : undefined;
+        const omitida = cotServVigente?.ok ? cotServVigente.asistenciaDiaria : undefined;
+        return (
+          <div>
+          <p className="text-sm text-gray-700" data-testid="asistencia-diaria">
+            Asistencia médica por día
+            {diaria ? <span className="text-xs text-gray-500"> · {diaria.diaria?.pax} persona(s) × {diaria.diaria?.dias} día(s) · {formatMoneda(diaria.pvp, moneda)}</span>
+              : omitida === "incluida_en_base" || omitida === "otra_asistencia" ? <span className="text-xs text-gray-400"> · no se suma: la reserva ya tiene asistencia ({omitida === "incluida_en_base" ? "incluida en el precio base" : "servicio adicional"})</span> : null}
+          </p>
+          {/* Sin servicios configurados no hay recuadro de servicios: el error de la cotización y la TRM de costos (USD fuera del modo hotel) se muestran aquí. */}
+          {serviciosPrograma.length === 0 && errorServicios && <p role="alert" className="mt-2 text-sm text-amber-700" data-testid="error-servicios">{errorServicios}</p>}
+          {serviciosPrograma.length === 0 && pideTrmCosto && !modoHotel && (
+            <div className="mt-3">
+              <label className={lbl}>TRM de costos (pesos por dólar)</label>
+              <Input aria-label="TRM de costos" inputMode="decimal" value={trmCosto} onChange={(e) => setTrmCosto(e.target.value)} placeholder="Ej. 4100" className="w-48" />
+              <p className="mt-1 text-xs text-gray-400">Se congela en el contrato y en cada cuenta por pagar en dólares. No es la TRM de cobro.</p>
+            </div>
+          )}
+          </div>
+        );
+      })()}
       {serviciosPrograma.length > 0 && (
         <fieldset className="rounded-xl border border-gray-200 p-4" data-testid="servicios-adicionales-reserva">
           <legend className="px-1 text-sm font-semibold text-gray-700">Servicios adicionales</legend>
