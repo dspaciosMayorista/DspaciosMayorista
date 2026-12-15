@@ -1107,6 +1107,11 @@ export type Database = {
           programa_id: number | null;
           programa_pct_proveedor: number | null;
           programa_pct_participacion: number | null;
+          /** Migración 369 (#461): componentes de la comisión (programa y participación en los servicios adicionales, con bases distintas); `comision_valor` es el TOTAL. */
+          comision_programa: number | null;
+          base_servicios: number | null;
+          pct_participacion_servicios: number | null;
+          comision_servicios: number | null;
         };
         Insert: {
           id?: number;
@@ -1133,6 +1138,10 @@ export type Database = {
           programa_id?: number | null;
           programa_pct_proveedor?: number | null;
           programa_pct_participacion?: number | null;
+          comision_programa?: number | null;
+          base_servicios?: number | null;
+          pct_participacion_servicios?: number | null;
+          comision_servicios?: number | null;
         };
         Update: Partial<Database["public"]["Tables"]["aliados_b2b"]["Insert"]>;
         Relationships: [];
@@ -3551,6 +3560,13 @@ export type Database = {
         Update: Partial<Database["public"]["Tables"]["programa_tours"]["Insert"]>;
         Relationships: [];
       };
+      /** Migración 367 (#461): servicios adicionales del catálogo configurados por programa (origen explícito de la inclusión, margen propio). */
+      programa_servicios: {
+        Row: { id: number; programa_id: number; servicio_id: number; origen: string; modo: string; pct_mk: number | null; orden: number };
+        Insert: { id?: number; programa_id: number; servicio_id: number; origen?: string; modo?: string; pct_mk?: number | null; orden?: number };
+        Update: Partial<Database["public"]["Tables"]["programa_servicios"]["Insert"]>;
+        Relationships: [];
+      };
       programa_blackouts: {
         Row: {
           id: number;
@@ -5548,6 +5564,9 @@ export type Database = {
           p_modo_compra: string;
           p_precio_venta_pvp: number;
           p_venta: Record<string, unknown>;
+          /** Migración 369: ganancia de los servicios adicionales antes de la participación y participación del aliado en ella (sobrecarga de 13 parámetros). */
+          p_ganancia_servicios?: number;
+          p_pct_participacion_servicios?: number;
         };
         Returns: Record<string, unknown>;
       };
@@ -5570,6 +5589,11 @@ export type Database = {
       // Migración 360 (#461): guarda modalidad + regla comisionable + TODA la
       // matriz (categorías/hoteles/precios) de un programa en una sola
       // transacción. authenticated (mi_rol() interno) únicamente.
+      // Migración 368 (#461): guardado ATÓMICO, autorizado y serializado de la configuración de servicios adicionales de un programa (valida la configuración resultante).
+      programa_guardar_servicios: {
+        Args: { p_programa_id: number; p_filas: Json };
+        Returns: undefined;
+      };
       programa_guardar_matriz_atomica: {
         Args: {
           p_programa_id: number;

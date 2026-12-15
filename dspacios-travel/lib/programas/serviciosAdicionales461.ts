@@ -1,0 +1,223 @@
+// #461 — SERVICIOS ADICIONALES de un PROGRAMA (asistencia médica de otro proveedor y demás servicios del catálogo). Lógica PURA, sin I/O.
+//
+// Reglas CONFIRMADAS por el dueño:
+//   · El «Precio de venta del proveedor» es el precio del PROGRAMA BASE: este módulo SOLO calcula los servicios agregados y su resultado se SUMA al total (nunca toca el precio base).
+//   · Todo porcentaje de venta es MARGEN, también el fee bancario: venta = costo / (1 − MK del programa) / (1 − fee del programa), con el proceso de precio de siempre (`pvpPrograma`: redondeo hacia arriba, COP al
+//     millar y USD al dólar). NO hay un margen por servicio.
+//   · El aliado gana el 50 % de la GANANCIA del servicio, además de la comisión base del programa. Ejemplo del dueño: costo 100.000, margen 20 % → venta 125.000, ganancia 25.000, aliado 12.500, agencia 12.500.
+//     La obligación con el proveedor del servicio sigue siendo su costo (100.000). El % de comisión del proveedor del programa NO se aplica al servicio.
+//   · Qué servicios aplican y de dónde sale su inclusión: la configuración guardada (`programa_servicios.origen`), jamás la modalidad de precio.
+//       opcional → lo elige el comprador · obligatorio → siempre · incluido_en_precio_base → ya va en el precio base: ni se cobra ni genera obligación, y bloquea un duplicado.
+//   · Precio, cobertura y moneda: las del CATÁLOGO de servicios, con las mismas funciones que la reserva de paquetes (`resolverTarifaServicio` + `costoServicioContrato`: vigencia por la fecha del viaje, adultos/niños desde
+//     los 2 años a la tarifa de persona, menores de 2 a su tarifa de infante, rangos por grupo con los pasajeros que ocupan silla, liquidación por noche/día/paquete).
+//   · Moneda: la venta se cobra en la moneda del programa y el servicio debe estar en ESA moneda (la regla de moneda de las obligaciones, H-1 de la migración 236: un costo en otra moneda que la de la oferta se rechaza).
+//     Una conversión entre monedas distintas no tiene regla definida: se informa, nunca se inventa. La TRM de costos (provisional, se ingresa al generar el contrato) la maneja el flujo de siempre en la reserva.
+import { resolverTarifaServicio, costoServicioContrato, MENSAJE_SIN_TARIFA, type TemporadaServicioFila, type GrupoServicioFila } from "../calc/servicioTarifa.ts";
+import { pvpPrograma } from "../calc/programaPrecio.ts";
+import { redondearDecimalExacto } from "../calc/redondeoDecimalExacto.ts";
+import { redondearComisionOrdinaria } from "../reservar/comisionReserva.ts";
+import { normalizarCategoriaServicio, tipoProveedorCxpServicio, type CategoriaServicio } from "../reservar/serviciosPaquete.ts";
+
+export type OrigenServicioPrograma = "opcional" | "obligatorio" | "incluido_en_precio_base";
+export const ORIGENES_SERVICIO_PROGRAMA: readonly OrigenServicioPrograma[] = ["opcional", "obligatorio", "incluido_en_precio_base"];
+
+/** Participación del aliado en la ganancia de los servicios adicionales (confirmada por el dueño: 50 %). */
+export const PARTICIPACION_ALIADO_SERVICIOS = 0.5;
+
+/** Fila de `programa_servicios` (configuración guardada). El margen provisional anterior (`pct_mk`) NO se usa. */
+export type ConfigServicioPrograma = { servicioId: number; origen: OrigenServicioPrograma; modo: "persona" | "grupo" };
+
+/** Columnas del catálogo `servicios_adicionales` que intervienen. */
+export type ServicioCatalogo = {
+  id: number; nombre: string; categoria: string | null; moneda: string | null; liquidacion: string | null; proveedorId: number | null;
+  /** El servicio se vende por alcance de traslado o con suplementos por horario: solo desde el carrito. */
+  soloCarrito?: boolean;
+};
+
+export type TarifasServicio = { temporadas: TemporadaServicioFila[]; grupos: GrupoServicioFila[] };
+
+export type LineaServicioPrograma = {
+  servicioId: number; nombre: string; categoria: CategoriaServicio; tipoCxp: "asistencia" | "receptivo" | "otro";
+  origen: "opcional" | "obligatorio"; modo: "persona" | "grupo";
+  /** Costo NETO que se le debe al proveedor del servicio (moneda del servicio = del programa), a 2 decimales. */
+  costo: number;
+  /** Venta al cliente: costo / (1 − MK) / (1 − fee) del programa, redondeada hacia arriba como el resto del sistema. */
+  pvp: number;
+  /** Fee bancario incluido en la venta (venta × fee del programa), a 2 decimales: no es ganancia. */
+  feeBancario: number;
+  /** Ganancia ANTES de la participación del aliado: venta − costo − fee bancario. */
+  ganancia: number;
+  moneda: string; proveedorId: number;
+  /** Pasajeros cubiertos: los que ocupan silla (a la tarifa de persona) e infantes (a su tarifa). */
+  paxConSilla: number; infantes: number;
+  vigencia: string;
+};
+
+export type ResultadoServiciosPrograma =
+  | {
+      ok: true;
+      lineas: LineaServicioPrograma[];
+      /** Servicios cuya inclusión viene del PRECIO BASE guardado: informativos, sin cobro ni obligación. */
+      incluidosEnBase: { servicioId: number; nombre: string; categoria: CategoriaServicio }[];
+      totalPvp: number;
+      totalCosto: number;
+      /** Σ ganancia de los servicios antes de la participación. */
+      totalGanancia: number;
+      /** Participación del aliado: 50 % de la ganancia total, redondeada como cualquier comisión ordinaria (COP al peso, USD al centavo). */
+      participacionAliado: number;
+      /** Lo que queda para la agencia: ganancia − participación. */
+      gananciaAgencia: number;
+    }
+  | { ok: false; error: string; codigo: "no_configurado" | "incluido_en_base" | "duplicado" | "asistencia_duplicada" | "sin_proveedor" | "moneda" | "sin_tarifa" | "solo_carrito" | "invalido" };
+
+export const MENSAJE_ASISTENCIA_YA_INCLUIDA = "La asistencia médica ya está incluida en el precio base de este programa: no se cobra una segunda vez.";
+
+// Decimal EXACTO (mitades hacia arriba, igual que `round(numeric, s)` de PostgreSQL): con `Math.round(n * 100) / 100` un USD 2,175 daba 2,17 en JS y 2,18 en la base, y la RPC rechazaba la reserva.
+const r2 = (n: number) => redondearDecimalExacto(n, 2);
+/** Comisión ordinaria: COP al peso entero, USD al centavo (la regla de `redondearComisionOrdinaria`). */
+export function redondearParticipacion(monto: number, moneda: string): number {
+  return redondearComisionOrdinaria(monto, String(moneda).toUpperCase() === "USD" ? "USD" : "COP");
+}
+
+export function liquidarServiciosPrograma(e: {
+  programa: { moneda: string; pct_mk: number; pct_fee_tarjeta?: number | null; modo_precio_matriz?: string | null; asistencia_medica_dia?: number | null };
+  configs: readonly ConfigServicioPrograma[];
+  /** Ids elegidos por el comprador (solo `opcional`). */
+  seleccion: readonly number[];
+  catalogo: ReadonlyMap<number, ServicioCatalogo>;
+  tarifas: ReadonlyMap<number, TarifasServicio>;
+  /** Fecha de entrada/salida del viaje (decide la vigencia) y noches del viaje (liquidación por noche/día). */
+  fechaViaje: Date;
+  nochesViaje: number;
+  /** Adultos + niños que ocupan silla, e infantes declarados. */
+  paxConSilla: number;
+  infantes: number;
+  hoy?: string;
+}): ResultadoServiciosPrograma {
+  const moneda = String(e.programa.moneda ?? "COP").toUpperCase();
+  const mk = Number(e.programa.pct_mk);
+  const fee = Number(e.programa.pct_fee_tarjeta) || 0;
+  const cfgPorId = new Map<number, ConfigServicioPrograma>();
+  for (const c of e.configs) {
+    if (cfgPorId.has(c.servicioId)) return { ok: false, codigo: "invalido", error: "La configuración de servicios del programa repite un servicio." };
+    cfgPorId.set(c.servicioId, c);
+  }
+  const nombreDe = (id: number) => e.catalogo.get(id)?.nombre ?? `#${id}`;
+  const categoriaDe = (id: number) => normalizarCategoriaServicio(e.catalogo.get(id)?.categoria);
+
+  const vistos = new Set<number>();
+  for (const id of e.seleccion) {
+    if (!Number.isInteger(id) || id <= 0) return { ok: false, codigo: "invalido", error: "La selección de servicios adicionales no es válida." };
+    if (vistos.has(id)) return { ok: false, codigo: "duplicado", error: `El servicio «${nombreDe(id)}» está repetido en la selección: no se cobra dos veces.` };
+    vistos.add(id);
+    const c = cfgPorId.get(id);
+    if (!c) return { ok: false, codigo: "no_configurado", error: `El servicio «${nombreDe(id)}» no está configurado para este programa.` };
+    if (c.origen === "incluido_en_precio_base") return { ok: false, codigo: "incluido_en_base", error: `«${nombreDe(id)}» ya está incluido en el precio base de este programa: no se cobra aparte.` };
+    if (c.origen === "obligatorio") return { ok: false, codigo: "duplicado", error: `«${nombreDe(id)}» es obligatorio en este programa y ya se agrega solo: no se elige.` };
+  }
+
+  const activos = e.configs.filter((c) => c.origen === "obligatorio" || vistos.has(c.servicioId));
+  const incluidosEnBase = e.configs.filter((c) => c.origen === "incluido_en_precio_base").map((c) => ({ servicioId: c.servicioId, nombre: nombreDe(c.servicioId), categoria: categoriaDe(c.servicioId) }));
+
+  // Sin doble cobro de asistencia: la fuente de la inclusión es la configuración guardada (una fila «incluido en el precio base» de asistencia, o —en la modalidad de neto de siempre— la
+  // asistencia por día del propio programa, que ya va dentro de su precio). NO se deduce de la modalidad de precio elegida.
+  const asistenciasActivas = activos.filter((c) => categoriaDe(c.servicioId) === "asistencia");
+  if (asistenciasActivas.length > 1) return { ok: false, codigo: "asistencia_duplicada", error: "Hay más de una asistencia médica adicional: solo se puede agregar una." };
+  if (asistenciasActivas.length === 1) {
+    const incluidaEnFila = e.configs.some((c) => c.origen === "incluido_en_precio_base" && categoriaDe(c.servicioId) === "asistencia");
+    const incluidaEnNeto = e.programa.modo_precio_matriz !== "pvp_proveedor" && (Number(e.programa.asistencia_medica_dia) || 0) > 0;
+    if (incluidaEnFila || incluidaEnNeto) return { ok: false, codigo: "asistencia_duplicada", error: MENSAJE_ASISTENCIA_YA_INCLUIDA };
+  }
+  if (activos.length && !(Number.isFinite(mk) && mk >= 0 && mk < 1)) return { ok: false, codigo: "invalido", error: "El markup (MK) del programa no es válido: sin él no se puede calcular la venta de los servicios." };
+  if (!(fee >= 0 && fee < 1)) return { ok: false, codigo: "invalido", error: "El fee bancario del programa no es válido." };
+
+  const lineas: LineaServicioPrograma[] = [];
+  for (const c of activos) {
+    const srv = e.catalogo.get(c.servicioId);
+    if (!srv) return { ok: false, codigo: "no_configurado", error: `El servicio #${c.servicioId} configurado para este programa ya no existe en el catálogo.` };
+    if (srv.soloCarrito) return { ok: false, codigo: "solo_carrito", error: `«${srv.nombre}» se vende por alcance de traslado o con suplemento por horario: solo se puede cotizar desde el carrito.` };
+    if (srv.proveedorId == null) return { ok: false, codigo: "sin_proveedor", error: `«${srv.nombre}» no tiene proveedor en el catálogo de servicios: sin él no se puede registrar la obligación de pago.` };
+    const monedaServicio = String(srv.moneda ?? "COP").toUpperCase();
+    if (monedaServicio !== moneda) return { ok: false, codigo: "moneda", error: `«${srv.nombre}» está en ${monedaServicio} y el programa en ${moneda}: no hay una regla de conversión definida para venderlo en este programa.` };
+
+    const t = e.tarifas.get(c.servicioId) ?? { temporadas: [], grupos: [] };
+    const modo = c.modo === "grupo" ? "grupo" : "persona";
+    const res = resolverTarifaServicio({ temporadas: t.temporadas, grupos: t.grupos, modo, pax: Math.max(0, e.paxConSilla), fecha: e.fechaViaje, hoy: e.hoy });
+    if (!res.ok) return { ok: false, codigo: "sin_tarifa", error: `«${srv.nombre}»: ${MENSAJE_SIN_TARIFA[res.motivo]}` };
+    const vig = t.temporadas.find((x) => x.nombre === res.temporada);
+    const costoCrudo = costoServicioContrato({
+      modo, netoPersona: res.netoPersona,
+      netoInfanteVigencia: vig?.precio_infante ?? undefined,
+      grupos: modo === "grupo" ? t.grupos.filter((g) => g.temporada === res.temporada).map((g) => ({ pax_desde: g.pax_desde, pax_hasta: g.pax_hasta, precio: g.precio })) : [],
+      paxConSilla: Math.max(0, e.paxConSilla), numMenoresDeDos: Math.max(0, e.infantes), liquidacion: srv.liquidacion, nochesStay: Math.max(0, e.nochesViaje),
+      totalPax: Math.max(0, e.paxConSilla) + Math.max(0, e.infantes), recargoIndividual: res.recargoIndividual,
+    });
+    const costo = r2(costoCrudo);
+    if (!Number.isFinite(costo) || costo < 0) return { ok: false, codigo: "sin_tarifa", error: `«${srv.nombre}»: el costo calculado no es válido.` };
+    // Proceso de precio ESTABLECIDO del programa: costo / (1 − MK) / (1 − fee), redondeado hacia arriba (sin asistencia por día: el servicio YA es la asistencia/otro).
+    const pvp = pvpPrograma(costo, { pctMk: mk, pctFee: fee, asistenciaDia: 0, dias: 0, moneda });
+    if (costo > 0 && !(pvp > 0)) return { ok: false, codigo: "sin_tarifa", error: `«${srv.nombre}»: la venta calculada no es válida.` };
+    const feeBancario = r2(pvp * fee);
+    const categoria = categoriaDe(c.servicioId);
+    lineas.push({
+      servicioId: c.servicioId, nombre: srv.nombre, categoria, tipoCxp: tipoProveedorCxpServicio(categoria),
+      origen: c.origen === "obligatorio" ? "obligatorio" : "opcional", modo, costo, pvp, feeBancario, ganancia: r2(pvp - costo - feeBancario),
+      moneda, proveedorId: srv.proveedorId, paxConSilla: Math.max(0, e.paxConSilla), infantes: Math.max(0, e.infantes), vigencia: res.temporada,
+    });
+  }
+  const cent = (n: number) => redondearDecimalExacto(n * 100, 0);
+  const totalPvp = lineas.reduce((s, l) => s + cent(l.pvp), 0) / 100;
+  const totalCosto = lineas.reduce((s, l) => s + cent(l.costo), 0) / 100;
+  const totalGanancia = lineas.reduce((s, l) => s + cent(l.ganancia), 0) / 100;
+  const participacionAliado = redondearParticipacion(totalGanancia * PARTICIPACION_ALIADO_SERVICIOS, moneda);
+  return { ok: true, lineas, incluidosEnBase, totalPvp, totalCosto, totalGanancia, participacionAliado, gananciaAgencia: r2(totalGanancia - participacionAliado) };
+}
+
+/**
+ * Validación al GUARDAR la configuración de servicios de un programa (el mismo criterio que usa la reserva y que la función de la base, para avisar antes): sin repetidos, origen válido, proveedor y moneda
+ * del programa, sin traslados por alcance y sin doble cobro de asistencia. `null` = válida. NO hay margen por servicio: el precio usa el MK del programa.
+ */
+export function validarConfigServicios(e: {
+  programa: { moneda: string; modo_precio_matriz?: string | null; asistencia_medica_dia?: number | null };
+  filas: readonly ConfigServicioPrograma[];
+  catalogo: ReadonlyMap<number, ServicioCatalogo>;
+}): string | null {
+  const moneda = String(e.programa.moneda ?? "COP").toUpperCase();
+  const vistos = new Set<number>();
+  for (const f of e.filas) {
+    const s = e.catalogo.get(f.servicioId);
+    if (!s) return `El servicio #${f.servicioId} no existe en el catálogo.`;
+    if (vistos.has(f.servicioId)) return `El servicio «${s.nombre}» está repetido.`;
+    vistos.add(f.servicioId);
+    if (!ORIGENES_SERVICIO_PROGRAMA.includes(f.origen)) return `El origen de «${s.nombre}» no es válido.`;
+    if (f.modo !== "persona" && f.modo !== "grupo") return `El modo de cobro de «${s.nombre}» no es válido.`;
+    if (f.origen === "incluido_en_precio_base") continue;
+    if (s.proveedorId == null) return `«${s.nombre}» no tiene proveedor en el catálogo de servicios.`;
+    if (String(s.moneda ?? "COP").toUpperCase() !== moneda) return `«${s.nombre}» está en ${String(s.moneda ?? "COP").toUpperCase()} y el programa en ${moneda}: no hay una regla de conversión definida para venderlo.`;
+    if (s.soloCarrito) return `«${s.nombre}» se vende por alcance de traslado o con suplemento por horario: solo se puede cotizar desde el carrito.`;
+  }
+  const categoria = (id: number) => normalizarCategoriaServicio(e.catalogo.get(id)?.categoria);
+  const activas = e.filas.filter((f) => f.origen !== "incluido_en_precio_base" && categoria(f.servicioId) === "asistencia");
+  if (activas.length > 1) return "Solo puede haber una asistencia médica adicional por programa.";
+  if (activas.length === 1) {
+    if (e.filas.some((f) => f.origen === "incluido_en_precio_base" && categoria(f.servicioId) === "asistencia")) return MENSAJE_ASISTENCIA_YA_INCLUIDA;
+    if (e.programa.modo_precio_matriz !== "pvp_proveedor" && (Number(e.programa.asistencia_medica_dia) || 0) > 0) return "La asistencia por día de este programa ya va dentro de su precio (modalidad de neto): no se puede agregar otra asistencia adicional.";
+  }
+  return null;
+}
+
+/**
+ * Cobertura de asistencia médica de UNA reserva de programa, para persistirla en `ventas.asistencia_medica` al reservar (el documento del cliente lee SOLO ese dato guardado: nunca la deduce del catálogo de hoy).
+ *  · agregada: hay una asistencia adicional cobrada aparte (línea de servicio de categoría asistencia);
+ *  · incluidaEnBase: la configuración guardada la marca «incluida en el precio base», o —modalidad de neto de siempre— el programa trae asistencia por día dentro de su precio (la misma regla que evita el doble cobro);
+ *  · sin ninguna de las dos: no hay asistencia (`cubierta = false`).
+ */
+export function coberturaAsistencia(e: {
+  programa: { modo_precio_matriz?: string | null; asistencia_medica_dia?: number | null };
+  lineas: readonly { categoria: string }[];
+  incluidosEnBase: readonly { categoria: string }[];
+}): { agregada: boolean; incluidaEnBase: boolean; cubierta: boolean } {
+  const agregada = e.lineas.some((l) => l.categoria === "asistencia");
+  const incluidaEnBase = e.incluidosEnBase.some((i) => i.categoria === "asistencia") || (e.programa.modo_precio_matriz !== "pvp_proveedor" && (Number(e.programa.asistencia_medica_dia) || 0) > 0);
+  return { agregada, incluidaEnBase, cubierta: agregada || incluidaEnBase };
+}

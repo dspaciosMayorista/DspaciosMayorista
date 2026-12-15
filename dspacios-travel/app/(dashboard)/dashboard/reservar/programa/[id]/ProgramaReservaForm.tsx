@@ -14,7 +14,7 @@ import { aplicarCopiaTitular, copiaVigente, deshacerCopiaTitular, type CopiaTitu
 import { BotonCopiarTitular } from "@/components/pasajeros/BotonCopiarTitular";
 import { BuscarTitular } from "@/components/personas/BuscarTitular";
 import { BuscarPasajeroDocumento } from "@/components/pasajeros/BuscarPasajeroDocumento";
-import { reservarPrograma, terminosB2BPrograma } from "../../actions";
+import { reservarPrograma, terminosB2BPrograma, cotizarServiciosPrograma, type CotizacionServiciosPrograma } from "../../actions";
 import { TerminosB2BAsistido, type TerminosVisibles } from "@/components/cotizacion/TerminosB2BAsistido";
 import type { ComisionProgramaB2B, ComisionProgramaConfirmada, CambioComisionPrograma } from "@/lib/programas/comisionB2BPrograma";
 import { BannerCambioComisionPrograma } from "@/components/programas/BannerCambioComisionPrograma";
@@ -81,6 +81,7 @@ export function ProgramaReservaForm({
   aliados = [],
   blackouts = [],
   errorItinerarioPrograma = null,
+  serviciosPrograma = [],
 }: {
   programaId: number;
   moneda: string;
@@ -107,6 +108,8 @@ export function ProgramaReservaForm({
   blackouts?: BlackoutPrograma[];
   /** PR #409 — por qué el itinerario del programa no permite calcular ni reservar (días 1..N incompletos), en cualquier modo. */
   errorItinerarioPrograma?: string | null;
+  /** #461 — servicios adicionales configurados para este programa (qué son y su origen; los importes los calcula el servidor). */
+  serviciosPrograma?: { servicioId: number; nombre: string; categoria: string; origen: string }[];
 }) {
   const router = useRouter();
   const modoHotel = hoteles !== undefined;
@@ -126,7 +129,11 @@ export function ProgramaReservaForm({
   const [modalidad, setModalidad] = useState<ModalidadServicios>("privado");
   const [adicionales, setAdicionales] = useState(0);
   // TRM de costos (pesos por dólar): solo programas por hotel en USD. La ingresa quien reserva; el servidor la exige y la congela en cada CxP.
-  const pideTrmCosto = modoHotel && moneda.toUpperCase() === "USD";
+  // #461 — servicios adicionales: elegidos por el comprador (opcionales) y su venta calculada por el servidor. Los obligatorios se agregan solos; los «incluidos en el precio base» solo se informan.
+  const [serviciosSel, setServiciosSel] = useState<number[]>([]);
+  const [cotServ, setCotServ] = useState<{ clave: string; r: CotizacionServiciosPrograma } | null>(null);
+  const hayServicios = serviciosPrograma.some((s) => s.origen !== "incluido_en_precio_base");
+  const pideTrmCosto = moneda.toUpperCase() === "USD" && (modoHotel || (hayServicios && (serviciosSel.length > 0 || serviciosPrograma.some((s) => s.origen === "obligatorio"))));
   const [trmCosto, setTrmCosto] = useState("");
   const tablaHotel = modoHotel ? (hoteles ?? []).find((t) => t.hotel.id === hotelId) ?? null : null;
   const baseHotel = tablaHotel && fechaIda ? resolverBaseHotel(tablaHotel.base, modalidad, fechaIda, tablaHotel.hotel.nombre) : null;
@@ -191,7 +198,14 @@ export function ProgramaReservaForm({
           modalidad, fechaEntrada: fechaIda, nochesAdicionales: adicionales, habitaciones: habs, ninos: Number(ninos) || 0, infantes: Number(infantes) || 0,
         })
       : null;
-  const total = modoHotel ? (cotizacionHotel?.ok ? cotizacionHotel.total : 0) : totalMatriz;
+  const totalBase = modoHotel ? (cotizacionHotel?.ok ? cotizacionHotel.total : 0) : totalMatriz;
+  // #461: el precio base NO cambia; los servicios adicionales (calculados por el servidor para esta misma selección) se suman.
+  const claveServicios = JSON.stringify([fechaIda, paxConSilla, Number(infantes) || 0, hotelId, modalidad, adicionales, categoriaId, serviciosSel]);
+  const cotServVigente = cotServ && cotServ.clave === claveServicios ? cotServ.r : null;
+  const totalServicios = cotServVigente?.ok ? cotServVigente.totalPvp : 0;
+  const errorServicios = !hayServicios ? null : cotServVigente && !cotServVigente.ok ? cotServVigente.error : null;
+  const esperandoServicios = hayServicios && !!fechaIda && paxConSilla > 0 && !cotServVigente;
+  const total = Math.round((totalBase + totalServicios) * 100) / 100;
   // Con noches adicionales se desplaza el último día: un itinerario al que le falta un día pondría la recogida en el día equivocado.
   // PR #409: el itinerario debe traer los días 1..N en TODOS los modos (antes solo con noches adicionales en modo hotel).
   const errorItinerario = errorItinerarioPrograma ?? (modoHotel ? validarItinerarioCompleto(itinerario, dias) : null);
@@ -210,7 +224,7 @@ export function ProgramaReservaForm({
   // devuelve el nuevo importe; solo un clic EXPRESO del usuario lo acepta. La
   // aceptación y el aviso valen únicamente para la selección en la que se
   // produjeron (cambiar categoría, fecha, habitaciones o niños los descarta).
-  const claveSeleccion = JSON.stringify([categoriaId, fechaIda, habs, Number(ninos) || 0, Number(infantes) || 0, hotelId, modalidad, adicionales]);
+  const claveSeleccion = JSON.stringify([categoriaId, fechaIda, habs, Number(ninos) || 0, Number(infantes) || 0, hotelId, modalidad, adicionales, serviciosSel]);
   const [cambio, setCambio] = useState<{ clave: string; datos: CambioPrecioPrograma } | null>(null);
   const cambioVigente = cambio && cambio.clave === claveSeleccion ? cambio.datos : null;
   const cambioComisionVigente = cambioComision && cambioComision.clave === claveSeleccion ? cambioComision.datos : null;
@@ -283,6 +297,7 @@ export function ProgramaReservaForm({
     categoriaId: modoHotel ? 0 : categoriaId,
     salidaId: modoSalida ? categoriaId : undefined,
     estancia: modoHotel ? { hotelId, modalidad, nochesAdicionales: adicionales } : undefined,
+    serviciosAdicionales: serviciosSel,
     trmCosto: pideTrmCosto ? trmCosto : undefined,
     fechaIda,
     paxPorAcom: habs, // ahora son HABITACIONES por acomodación (el server expande a pax)
@@ -302,6 +317,17 @@ export function ProgramaReservaForm({
     // se le mostró al aliado. Sin él, el servidor no numera (pide confirmación).
     comisionProgramaConfirmada: comisionConfirmada,
   });
+
+  useEffect(() => {
+    if (!hayServicios || !fechaIda || paxConSilla <= 0) return;
+    let vigente = true;
+    const t = setTimeout(async () => {
+      const r = await cotizarServiciosPrograma({ programaId, fechaIda, nochesViaje: nochesDelViaje, paxConSilla, infantes: Number(infantes) || 0, seleccion: serviciosSel });
+      if (vigente) setCotServ({ clave: claveServicios, r });
+    }, 250);
+    return () => { vigente = false; clearTimeout(t); };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [claveServicios, hayServicios]);
 
   // Vista previa de los términos B2B: la calcula el servidor con las reglas de siempre y NO crea nada.
   useEffect(() => {
@@ -342,6 +368,8 @@ export function ProgramaReservaForm({
     if (esB2B && !modoCompra) return setError("Elige si el contrato se genera a PVP o a NETO.");
     if (!fechaIda) return setError(modoHotel ? "Elige la fecha de entrada al hotel." : "Elige la fecha de salida.");
     if (modoHotel && errorEstancia) return setError(errorEstancia);
+    if (errorServicios) return setError(errorServicios);
+    if (esperandoServicios) return setError("Espera: se están calculando los servicios adicionales.");
     if (pideTrmCosto) {
       const v = validarTrmCosto(trmCosto);
       if (!v.ok) return setError(v.error);
@@ -566,6 +594,42 @@ export function ProgramaReservaForm({
           <p className="mt-2 text-sm text-amber-700">Esta categoría no tiene precios publicados (revisa “a solicitud”).</p>
         )}
       </div>
+
+      {serviciosPrograma.length > 0 && (
+        <fieldset className="rounded-xl border border-gray-200 p-4" data-testid="servicios-adicionales-reserva">
+          <legend className="px-1 text-sm font-semibold text-gray-700">Servicios adicionales</legend>
+          <p className="mb-2 text-xs text-gray-500">El precio del programa no cambia: cada servicio se suma aparte, con su propio proveedor.</p>
+          <ul className="space-y-1.5 text-sm">
+            {serviciosPrograma.map((s) => {
+              const linea = cotServVigente?.ok ? cotServVigente.lineas.find((l) => l.servicioId === s.servicioId) : undefined;
+              if (s.origen === "incluido_en_precio_base") {
+                return <li key={s.servicioId} className="text-gray-600" data-testid="servicio-incluido-base">{s.nombre} <span className="text-xs text-gray-400">· ya incluido en el precio base (no se cobra aparte)</span></li>;
+              }
+              if (s.origen === "obligatorio") {
+                return <li key={s.servicioId} className="text-gray-700" data-testid="servicio-obligatorio">{s.nombre} <span className="text-xs text-gray-400">· obligatorio{linea ? ` · ${formatMoneda(linea.pvp, moneda)}` : ""}</span></li>;
+              }
+              const marcado = serviciosSel.includes(s.servicioId);
+              return (
+                <li key={s.servicioId}>
+                  <label className="flex items-center gap-2">
+                    <input type="checkbox" aria-label={`Agregar ${s.nombre}`} checked={marcado} onChange={(e) => setServiciosSel((p) => (e.target.checked ? [...p, s.servicioId] : p.filter((x) => x !== s.servicioId)))} />
+                    <span>{s.nombre}</span>
+                    {marcado && linea && <span className="text-xs text-gray-500" data-testid="servicio-precio">· {formatMoneda(linea.pvp, moneda)}</span>}
+                  </label>
+                </li>
+              );
+            })}
+          </ul>
+          {errorServicios && <p role="alert" className="mt-2 text-sm text-amber-700" data-testid="error-servicios">{errorServicios}</p>}
+          {pideTrmCosto && !modoHotel && (
+            <div className="mt-3">
+              <label className={lbl}>TRM de costos (pesos por dólar)</label>
+              <Input aria-label="TRM de costos" inputMode="decimal" value={trmCosto} onChange={(e) => setTrmCosto(e.target.value)} placeholder="Ej. 4100" className="w-48" />
+              <p className="mt-1 text-xs text-gray-400">Se congela en el contrato y en cada cuenta por pagar en dólares. No es la TRM de cobro.</p>
+            </div>
+          )}
+        </fieldset>
+      )}
 
       {/* Total */}
       <div className="flex items-center justify-between rounded-xl border border-gray-200 bg-gray-50 px-4 py-3">

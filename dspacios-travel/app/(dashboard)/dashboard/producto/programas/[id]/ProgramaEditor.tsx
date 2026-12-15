@@ -22,6 +22,7 @@ import {
   guardarMatriz,
   guardarInclusiones,
   guardarTours,
+  guardarServiciosPrograma,
   guardarBlackouts,
   setPublicado,
   eliminarPrograma,
@@ -85,6 +86,7 @@ const TABS = [
   { key: "matriz", label: "Hoteles y precios" },
   { key: "inclusiones", label: "Incluye / No incluye" },
   { key: "tours", label: "Tours opcionales" },
+  { key: "servicios", label: "Servicios adicionales" },
   { key: "blackouts", label: "Blackouts" },
 ] as const;
 
@@ -100,6 +102,11 @@ export function ProgramaEditor(props: {
   inclusiones: Inclusion[];
   tours: Tour[];
   blackouts: Blackout[];
+  /** #461: catálogo de servicios y configuración guardada del programa (servicios adicionales de otro proveedor). */
+  serviciosCatalogo?: ServicioCatalogoEditor[];
+  serviciosConfig?: ServicioConfigEditor[];
+  /** #461: la lectura de la configuración/catálogo de servicios falló: la pestaña lo dice y NO permite guardar (nunca se guarda una lista vacía por un error de lectura). */
+  serviciosError?: boolean;
   destinos?: DestinoOpt[];
   /** Lista fija "destino de programas" (migración 213). */
   destinosFijos?: { id: number; nombre: string; es_provisional?: boolean | null }[];
@@ -385,6 +392,7 @@ export function ProgramaEditor(props: {
         ))}
       {tab === "inclusiones" && <InclusionesEditor programaId={programa.id} ciudades={props.ciudades} inclusiones={props.inclusiones} />}
       {tab === "tours" && <ToursEditor programaId={programa.id} ciudades={props.ciudades} tours={props.tours} />}
+      {tab === "servicios" && <ServiciosAdicionalesEditor programaId={programa.id} moneda={programa.moneda} catalogo={props.serviciosCatalogo ?? []} config={props.serviciosConfig ?? []} errorLectura={props.serviciosError === true} />}
       {tab === "blackouts" && <BlackoutsEditor programaId={programa.id} blackouts={props.blackouts} />}
 
       {/* Eliminar */}
@@ -1488,6 +1496,70 @@ function ToursEditor({ programaId, ciudades, tours }: { programaId: number; ciud
         <AddBtn onClick={() => setRows((p) => [...p, { ciudad: "", nombre: "", precio: null, minPax: 2, diasOperacion: "", descripcion: "" }])}>+ Agregar tour</AddBtn>
       </div>
       <SaveBar onSave={() => guardarTours(programaId, rows)} />
+    </div>
+  );
+}
+
+// ── Servicios adicionales (#461): asistencia médica de otro proveedor y demás servicios del catálogo ─────────────────────────────
+export type ServicioCatalogoEditor = { id: number; nombre: string; categoria: string | null; moneda: string | null; proveedor: string | null };
+export type ServicioConfigEditor = { servicio_id: number; origen: string; modo: string; pct_mk: number | null };
+const ORIGEN_ETIQUETA: Record<string, string> = { opcional: "Opcional (lo elige el comprador)", obligatorio: "Obligatorio (se agrega siempre)", incluido_en_precio_base: "Ya incluido en el precio base (no se cobra aparte)" };
+function ServiciosAdicionalesEditor({ programaId, moneda, catalogo, config, errorLectura = false }: { programaId: number; moneda: string; catalogo: ServicioCatalogoEditor[]; config: ServicioConfigEditor[]; errorLectura?: boolean }) {
+  if (errorLectura) {
+    return (
+      <div data-testid="servicios-adicionales" role="alert" className="rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">
+        No se pudo leer la configuración de servicios adicionales de este programa. Por seguridad no se muestra ni se puede guardar desde aquí (se podría borrar la configuración real). Recarga la página; si el problema continúa, avisa a soporte.
+      </div>
+    );
+  }
+  const [rows, setRows] = useState(config.map((c) => ({ servicioId: c.servicio_id as number | null, origen: c.origen, modo: c.modo, anterior: c.pct_mk })));
+  const hayAnterior = config.some((c) => c.pct_mk != null);
+  const upd = (i: number, k: string, v: unknown) => setRows((p) => p.map((r, j) => (j === i ? { ...r, [k]: v } : r)));
+  const porId = new Map(catalogo.map((c) => [c.id, c]));
+  return (
+    <div data-testid="servicios-adicionales">
+      {hayAnterior && (
+        <p className="mb-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800" data-testid="margen-provisional-anterior">
+          Esta configuración trae un <b>margen provisional por servicio</b> de una versión anterior. Se conserva guardado (no se borra) pero <b>ya no se usa</b>: el precio de los servicios sale del MK del programa.
+        </p>
+      )}
+      <p className="mb-2 text-sm text-gray-600">
+        El «Precio de venta del proveedor» es el precio del <b>programa base</b>: no impide agregar asistencia médica u otros servicios de otro proveedor. Aquí elige cuáles pueden o deben acompañar a este programa.
+      </p>
+      <ul className="mb-3 list-disc space-y-1 pl-5 text-xs text-gray-500">
+        <li>Precio, cobertura por pasajero (adultos y niños desde 2 años a la tarifa de persona; menores de 2 a su tarifa de infante), vigencias, moneda y proveedor salen del catálogo de servicios; no se vuelven a escribir aquí.</li>
+        <li>La <b>venta</b> de cada servicio usa el <b>MK del programa</b> y su fee bancario (todo porcentaje es margen: venta = costo / (1 − MK) / (1 − fee)); no hay un margen por servicio. El precio base del programa no cambia: la venta del servicio se suma al PVP del paquete.</li>
+        <li>El <b>aliado gana el 50 % de la ganancia</b> del servicio (venta − costo), además de la comisión base del programa. La obligación con el proveedor del servicio es su costo.</li>
+        <li>La comisión del proveedor del programa <b>no</b> se aplica a estos servicios.</li>
+        <li>«Ya incluido en el precio base» sirve para que no se cobre dos veces (p. ej. la asistencia que el proveedor del programa ya incluye): no se cobra ni genera obligación, y bloquea otra asistencia.</li>
+        <li>Los servicios deben estar en {moneda} (la moneda del programa). Los traslados por alcance o con suplemento por horario solo se venden desde el carrito.</li>
+      </ul>
+      <div className="space-y-3">
+        {rows.map((r, i) => {
+          const s = r.servicioId != null ? porId.get(r.servicioId) : undefined;
+          return (
+            <div key={i} className="rounded-lg border border-gray-200 bg-white p-3" data-testid="fila-servicio-programa">
+              <div className="mb-2 flex flex-wrap items-center gap-2">
+                <select aria-label="Servicio" value={r.servicioId ?? ""} onChange={(e) => upd(i, "servicioId", e.target.value ? Number(e.target.value) : null)} className="min-w-[16rem] flex-1 rounded-lg border border-gray-300 bg-white px-2 py-2 text-sm">
+                  <option value="">— Servicio del catálogo —</option>
+                  {catalogo.map((c) => <option key={c.id} value={c.id}>{c.nombre} · {c.categoria ?? "otro"} · {c.moneda ?? "COP"}</option>)}
+                </select>
+                <select aria-label="Origen de la inclusión" value={r.origen} onChange={(e) => upd(i, "origen", e.target.value)} className="w-72 rounded-lg border border-gray-300 bg-white px-2 py-2 text-sm">
+                  {Object.entries(ORIGEN_ETIQUETA).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
+                </select>
+                <select aria-label="Cobro del servicio" value={r.modo} onChange={(e) => upd(i, "modo", e.target.value)} disabled={r.origen === "incluido_en_precio_base"} className="w-36 rounded-lg border border-gray-300 bg-white px-2 py-2 text-sm">
+                  <option value="persona">Por persona</option>
+                  <option value="grupo">Por grupo</option>
+                </select>
+                <DelBtn onClick={() => setRows((p) => p.filter((_, j) => j !== i))} />
+              </div>
+              {s && <p className="text-xs text-gray-500">Proveedor del servicio: {s.proveedor ?? "— (sin proveedor: no se podrá vender)"} · Moneda: {s.moneda ?? "COP"}</p>}
+            </div>
+          );
+        })}
+      </div>
+      <div className="mt-3"><AddBtn onClick={() => setRows((p) => [...p, { servicioId: null, origen: "opcional", modo: "persona", anterior: null as number | null }])}>+ Agregar servicio</AddBtn></div>
+      <SaveBar onSave={() => guardarServiciosPrograma(programaId, rows.filter((r) => r.servicioId != null).map((r) => ({ servicioId: r.servicioId as number, origen: r.origen, modo: r.modo })))} />
     </div>
   );
 }

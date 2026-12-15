@@ -1055,7 +1055,8 @@ export function ContratoDocumento({
               Condiciones de pago
             </h2>
             <div className="overflow-x-auto">
-              <table className="w-full min-w-[520px] border-collapse text-xs">
+              {/* Sin ancho mínimo: en 390 px las columnas se ajustan al contenedor (el «Pago mínimo» NO queda fuera de la vista ni exige deslizar); el contenedor con desplazamiento queda solo como red de seguridad. */}
+              <table className="w-full border-collapse text-xs">
                 <thead className="break-inside-avoid break-after-avoid">
                   <tr className="bg-gray-50 text-left text-gray-500">
                     <th className="border border-gray-200 px-2 py-1">Componente</th>
@@ -1066,7 +1067,7 @@ export function ContratoDocumento({
                 <tbody>
                   {condiciones.filas.map((l) => (
                     <tr key={l.key} className="break-inside-avoid last:break-before-avoid">
-                      <td className="border border-gray-200 px-2 py-1">
+                      <td className="break-words border border-gray-200 px-2 py-1">
                         {l.referencia ?? l.nombreComponente}
                         <div className="text-[10px] text-gray-400">{l.nombreComponente}</div>
                       </td>
@@ -1078,7 +1079,7 @@ export function ContratoDocumento({
                         )}
                       </td>
                       {!confirmado && (
-                        <td className="border border-gray-200 px-2 py-1 font-medium">
+                        <td className="whitespace-nowrap border border-gray-200 px-2 py-1 font-medium">
                           {formatMoneda(l.exigido, l.moneda)}
                         </td>
                       )}

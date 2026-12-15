@@ -27,6 +27,8 @@ export default async function ProgramaDetallePage({ params }: { params: Promise<
     { data: blackouts },
     { data: destinos },
     { data: destinosFijos },
+    { data: serviciosConfig, error: errServiciosConfig },
+    { data: serviciosCatalogo, error: errServiciosCatalogo },
   ] = await Promise.all([
     sb.from("programas").select("*").eq("id", id).maybeSingle(),
     sb.from("proveedores").select("id, nombre").order("nombre"),
@@ -41,6 +43,9 @@ export default async function ProgramaDetallePage({ params }: { params: Promise<
     sb.from("programa_blackouts").select("*").eq("programa_id", id).order("fecha_inicio"),
     sb.from("destinos").select("id, nombre, codigo_iata").order("nombre"),
     sb.from("programa_destinos_fijos").select("id, nombre, es_provisional").order("nombre"),
+    // #461 (migraciones 367/368): cualquier error de lectura (incluida una tabla inexistente) se MUESTRA y bloquea el guardado de la pestaña: una lista vacía por un error se guardaría encima de la configuración real.
+    sb.from("programa_servicios").select("servicio_id, origen, modo, pct_mk").eq("programa_id", id).order("orden"),
+    sb.from("servicios_adicionales").select("id, nombre, categoria, moneda, proveedores(nombre)").eq("activo", true).order("nombre"),
   ]);
 
   if (!programa) notFound();
@@ -70,6 +75,9 @@ export default async function ProgramaDetallePage({ params }: { params: Promise<
         inclusiones={inclusiones ?? []}
         tours={tours ?? []}
         blackouts={blackouts ?? []}
+        serviciosConfig={serviciosConfig ?? []}
+        serviciosError={!!(errServiciosConfig || errServiciosCatalogo)}
+        serviciosCatalogo={(serviciosCatalogo ?? []).map((c) => ({ id: c.id, nombre: c.nombre, categoria: c.categoria, moneda: c.moneda, proveedor: (c.proveedores as unknown as { nombre: string } | null)?.nombre ?? null }))}
         destinos={destinos ?? []}
         destinosFijos={destinosFijos ?? []}
         catalogoHoteles={catalogoHoteles}

@@ -1,0 +1,6 @@
+ROUND 8 — React suites (observed, final tree)
+test:calendar: 43/43
+test:react (main): 2186 tests · 2147 pass · 39 fail  (after fixing guardarHoteles payload test; before it: 40+1 wrapper)
+test:react:o1o4: 45/45 · test:react:resto: 66/66 · test:react:461: 23/23 (includes the 2 new additional-service document tests)
+The 39 failures are the SAME NAMES as the pre-round-8 full run (scratchpad react_full_mia.log), which round 6 had shown identical to pristine HEAD; round 8 introduced none.
+One failure introduced by round 7 and missed there (programaEstancia88.catalogo.react.ts, exact RPC payload) was found by this full run and fixed in round 8: the payload now carries both tariff sets (migrations 365/366).

@@ -406,10 +406,13 @@ describe("validacion_negocio/validacion_programa registran 'rechazado' en CADA r
   // #461 (tarea 19) agrega 1: `categoriaId` de OTRO programa (modo categoría/matriz) se rechaza ANTES de leer `programa_precios` y de numerar — antes
   // solo se filtraba `programa_id` en la rama `modoSalida`, nunca en la de categoría: 40 → 41.
   // #461 ronda 4 agrega 1: datos de pasajero que la base rechazaría al guardar (menor con CC, documento vacío/mal formado/repetido…) se rechazan ANTES de numerar: 41 → 42.
-  test("reservarProgramaInterno: 42 puntos de rechazo pasan por _rechazarValidacionPrograma(); el log de éxito ('ok') aparece UNA sola vez", () => {
+  // #461 ronda 8 agrega 5 (servicios adicionales, todos antes de numerar y envueltos igual): falta la clave de servicio con servicios elegidos, lectura de la configuración, cálculo de los servicios
+  // (doble cobro, moneda, margen, tarifa…), proveedor del servicio inexistente y TRM de costos en USD: 42 → 47. La ronda 8b convierte los dos fallos TÉCNICOS de lectura (sin clave de servicio, error de lectura de la
+  // configuración/catálogo) en errores que NO se cuentan como rechazos comerciales: 47 → 45.
+  test("reservarProgramaInterno: 45 puntos de rechazo pasan por _rechazarValidacionPrograma(); el log de éxito ('ok') aparece UNA sola vez", () => {
     const cuerpo = cuerpoDeFuncion(leer(RESERVAR_ARCHIVO), "reservarProgramaInterno");
     const usos = [...cuerpo.matchAll(/return _rechazarValidacionPrograma\(/g)];
-    assert.equal(usos.length, 42, `se esperaban 42 puntos de rechazo envueltos, hubo ${usos.length}`);
+    assert.equal(usos.length, 45, `se esperaban 45 puntos de rechazo envueltos, hubo ${usos.length}`);
     const logsOk = [...cuerpo.matchAll(/registrarEtapa\("reservar_programa", flujoId, "validacion_programa", Math\.round\(performance\.now\(\) - _tValidacionProg0\), "ok"\)/g)];
     assert.equal(logsOk.length, 1, "el log de éxito de validacion_programa debe aparecer exactamente una vez (al final de la sección)");
     const logsRechazado = [...cuerpo.matchAll(/registrarEtapa\("reservar_programa", flujoId, "validacion_programa", Math\.round\(performance\.now\(\) - _tValidacionProg0\), "rechazado"\)/g)];

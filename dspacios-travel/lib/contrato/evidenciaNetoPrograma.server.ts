@@ -14,7 +14,7 @@ export async function cargarEvidenciaNetoPrograma(numero: string): Promise<Evide
   if (ev || !venta || venta.tipo_paquete !== "programa" || !esVentaNetoDescontada(venta)) return null;
   const { data: filas, error } = await sb
     .from("aliados_b2b")
-    .select("base_comision, pct_comision, comision_valor, programa_id")
+    .select("base_comision, pct_comision, comision_valor, comision_programa, programa_id")
     .eq("numero_contrato", numero)
     .not("programa_id", "is", null);
   // Una sola comisión de programa por contrato; cualquier otra cosa (ninguna, varias, error de lectura) = sin evidencia.
@@ -23,11 +23,13 @@ export async function cargarEvidenciaNetoPrograma(numero: string): Promise<Evide
   const { data: prog, error: ep } = await sb.from("programas").select("modo_precio_matriz, regla_comisionable_modo, regla_comisionable_valor").eq("id", f.programa_id as number).maybeSingle();
   if (ep || !prog) return null;
   const base = Math.round(Number(f.base_comision) * 100);
-  const comision = Math.round(Number(f.comision_valor) * 100);
+  const comisionTotal = Math.round(Number(f.comision_valor) * 100);
+  // Migración 369: con servicios adicionales `comision_valor` es el TOTAL (programa + participación en la ganancia de los servicios, OTRA base). El reparto por clase del documento solo usa la comisión del PROGRAMA.
+  const comision = f.comision_programa == null ? comisionTotal : Math.round(Number(f.comision_programa) * 100);
   const pct = Number(f.pct_comision);
-  if (!Number.isSafeInteger(base) || !Number.isSafeInteger(comision) || !Number.isFinite(pct)) return null;
+  if (!Number.isSafeInteger(base) || !Number.isSafeInteger(comision) || !Number.isSafeInteger(comisionTotal) || !Number.isFinite(pct)) return null;
   // La comisión descontada del precio debe ser la guardada en la venta (dos fuentes que se confirman).
-  if (Math.round(Number(venta.comision_b2b) * 100) !== comision) return null;
+  if (Math.round(Number(venta.comision_b2b) * 100) !== comisionTotal) return null;
   const modo = MODOS.find((m) => m === prog.regla_comisionable_modo);
   // Solo con «Precio de venta del proveedor» la tarifa guardada de cada línea ES la tarifa del proveedor sobre la que opera la regla; en las modalidades históricas no se reconstruye.
   const regla = prog.modo_precio_matriz === "pvp_proveedor" && modo ? { modo, valor: Number(prog.regla_comisionable_valor) || 0 } : null;

@@ -33,6 +33,13 @@ export function calcularComisionB2BPrograma(
   return redondearComisionOrdinaria(b * pp * part, moneda);
 }
 
+/** Suma a la comisión del programa la participación del aliado en la ganancia de los servicios adicionales (otra base, otro cálculo): `importe` pasa a ser el TOTAL. */
+export function conParticipacionServicios<T extends ComisionProgramaB2B>(c: T, servicios: { ganancia: number; participacion: number; pct: number }, moneda: string | null | undefined): T {
+  const factor = String(moneda ?? "").toUpperCase() === "USD" ? 100 : 1;
+  const total = Math.round((c.importe + servicios.participacion) * factor) / factor;
+  return { ...c, importePrograma: c.importe, importeServicios: servicios.participacion, gananciaServicios: servicios.ganancia, pctParticipacionServicios: servicios.pct, importe: total };
+}
+
 /** Igualdad en la unidad menor de la moneda (centavos) — mismo criterio que `precioCoincide` (lib/programas/precioReserva57.ts). */
 export function comisionProgramaCoincide(confirmado: unknown, calculado: number): boolean {
   const c = Number(confirmado);
@@ -43,7 +50,13 @@ export function comisionProgramaCoincide(confirmado: unknown, calculado: number)
 export type ComisionProgramaB2B = {
   pctProveedor: number;
   pctParticipacion: number;
+  /** TOTAL que se le debe al aliado: comisión del programa + participación en la ganancia de los servicios adicionales (lo que confirma, descuenta en NETO y deja pendiente en PVP). */
   importe: number;
+  /** Componentes con SUS DOS bases distintas (solo cuando hay servicios): base comisionable del proveedor × % × participación, y ganancia de los servicios × participación del aliado. */
+  importePrograma?: number;
+  importeServicios?: number;
+  gananciaServicios?: number;
+  pctParticipacionServicios?: number;
   /**
    * No null cuando `pctProveedorPrograma` llegó sin configurar: distingue del
    * 0% EXPLÍCITO (el proveedor ya dio tarifa neta — comisión $0, sin aviso) de

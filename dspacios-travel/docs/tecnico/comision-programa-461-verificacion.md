@@ -364,3 +364,78 @@ Customer documents, observed at 1440 / 820 / 390 and PDF, `/contrato/[numero]` a
 Resources: `evidencia-461/44_recursos_serie_ronda7.txt`; run log `42_estado_serie_ronda7.txt`; each mode's log is `registro.log` inside its `r7-*` directory.
 
 Limits unchanged from §12.9 (fixed amount per night, other-supplier nights, ally portal not covering hotel + validity, the template agency's missing RNT replaced by a synthetic identity on the disposable copy). Round 7 adds none. Existing tests that cannot run here (`programaHoteles252.pg.ts`, `programaHotel245.pg.ts`) still need the 001–243 template.
+
+## 14. Round 8 — additional services on Program reservations (owner clarification)
+
+Owner clarification: the supplier selling price is the selling price of the **base program**; it does not prevent adding medical assistance or another additional service from a different supplier. Full detail (inspection of existing flows, design, missing business definitions, the acceptance matrix calculated by hand **before** running anything, observed results, review accounts and observed portal scope) is in **`docs/tecnico/comision-programa-461-servicios-adicionales.md`**. Summary:
+
+* **Migration 367** (`programa_servicios`, additive; 354–367 used, next free 368): per-program configuration of catalog services with an **explicit source of inclusion** (`opcional` | `obligatorio` | `incluido_en_precio_base`) and a per-service margin; internal-read RLS (margins are not public). Lifecycle verified on a fresh DB (`evidencia-461/46`): preflight → apply → postcheck → SQL test → re-apply → rollback (refused when a configuration exists).
+* **Engine** `lib/programas/serviciosAdicionales461.ts` (pure; reuses the package service tariff/cost/markup functions): base price never touched; services added to the total; cost, supplier and obligation per service; services not commissionable; same-currency selling only; no double charge of assistance; fail closed with explicit messages.
+* **Reservation** (all three structures): services computed before numbering; atomic financial write with one payable per service (own supplier, `servicio_id`, USD with cost TRM); expected obligations while pending, real after confirmation; full rollback on failure. **Editor tab** «Servicios adicionales» and **reservation-form block**.
+* **Customer document**: no code change needed — one «Paquete Turístico…» item, services described as included without price, exact total; regressions added (React 18/18).
+* **Defect found by the browser runs and fixed**: direct sales (no ally) of Departure/Category programs with services were created without their cost/obligations (the contract was not flagged pending for the atomic financial write).
+* **Review accounts**: `supabase/scripts/cuentas_portal_revision_461.sql` (idempotent, non-destructive): `agencia.461@t461.test` → ally 46101, `freelance.461@t461.test` → ally 46102, password `Prueba461!` for NEW accounts only. Real GoTrue login verified; the portal cannot reserve Programs nor choose services (observed scope documented).
+
+### 14.1 Verification (observed; final build `vUUSr0PpHtz0UXnLAeJyX`, fingerprint `e3319d1ca07680f1c6a8a54b99bc759504da1e238513788d0a37d3e1814f7751`, 1060 files, identical before and after the series — `evidencia-461/45`, `47`)
+
+| Check | Result |
+|---|---|
+| `tsc --noEmit` / `npm run build` | exit 0 / exit 0 |
+| Browser `servicios` / injected service-obligation failure / portal accounts | **285/285** · **13/13** · **46/46** |
+| Round-6/7 series repeated on the final build | editors 115 · structures 259 · document 99 · child 94 · walkthrough 80 · injected passenger failure 57 · without 363: 61 — 0 failures each |
+| Full unit suite | 10.970 tests, 28 failures, **0 new by name** vs the HEAD baseline (`evidencia-461/49`) |
+| React suites | main 2.186 tests / 39 failures (same names as the previous full run, none new); calendar 43/43; o1o4 45/45; resto 66/66; `test:react:461` 23/23 (`evidencia-461/50`) |
+| Round-7 miss found and fixed here | `programaEstancia88.catalogo.react.ts` (exact `guardarHoteles` RPC payload) did not expect the two tariff sets introduced in round 7; found by the full React run and updated |
+| Two wiring guards of `reservarProgramaInterno` | rejection count 42 → 47 and the context window widened (the new read-only quote action sits between wrapper and body) |
+
+Honest notes: one timing failure (2 checks) in the first repetition of the structures series was not reproduced (259/259; both logs kept); the build/series fingerprint also covers the wiring-test edits only through tests (tests are not build inputs). **Missing business definitions are reported, not invented** (service selling margin as a program policy, B2B commission on services, sale TRM for other-currency services) — see the services document §3.
+
+## 15. Round 9 — owner-confirmed additional-service rules (supersede the provisional round-8 policies)
+
+Full detail (rules, hand-calculated acceptance matrix, observed results, portal scope) in `comision-programa-461-servicios-adicionales.md`.
+
+* **Confirmed rules implemented**: every selling percentage is a margin (fees included); additional services — assistance included — use the **Program MK and fee** (no per-service margin); the ally earns **50 % of the service profit in addition to the base Program commission** (owner example: cost 100.000 → 125.000 → profit 25.000 → ally 12.500; total commission 112.500; NETO buyer pays 2.512.500; PVP leaves 112.500 pending; supplier obligation 100.000); the established currency/provisional-cost workflow (migration 236, PR #452 inspected — it does not change it) is reused, no parallel conversion; mixed-currency services are rejected (gap reported, not invented).
+* **Migrations** (354–369 used, next free 370): **368** atomic/authorized/serialized save (audit correction A) · **369** commission components with their two bases + save without margin (legacy `pct_mk` preserved, unused) + new 13/11-parameter RPCs (the 361 functions unchanged). Order `364 → 365 → 366 → 367 → 368 → 369 → code`. Lifecycle on a fresh DB: `evidencia-461/55_ciclo_migracion_369.txt`.
+* **Audit correction B (fail-closed reads)**: any error reading the service configuration or catalog stops the reservation before numbering, the editor and the reservation page (regression evidence `51_…`).
+* **Defect found by the browser runs and fixed**: the internal terms panel rounded USD 107,50 to 108 (`formatMoneda` rounds USD to whole dollars); it now shows USD amounts with cents exactly.
+
+### 15.1 Verification (observed; final build `R3N96Ka4YckUvtfHqLN65`, fingerprint `dbe8c7d8a762016a0d93caae1e52e031e681aeb91997503661d43d2eb988b066`, 1060 files, identical before and after the series — `evidencia-461/54`, `56`)
+
+| Check | Result |
+|---|---|
+| `tsc --noEmit` | exit 0 (run before the final build) |
+| Browser `servicios` / injected service-obligation failure / portal accounts | **466/466** · **13/13** · **46/46** |
+| Previous series repeated on the final build | structures 259 · editors 115 · document 99 · child 94 · walkthrough 80 · injected passenger failure 57 · without 363: 61 — 0 failures each |
+| SQL: migration 369 tests / save without margin / concurrency | TODO OK (8 + 5 checks) · 10/10 |
+| Full unit suite | 10.991 tests, 28 failures = same names as the HEAD baseline (0 new) |
+| React suites | main 2.186 / 39 failures (same names, 0 new); calendar 43/43; o1o4 45/45; resto 66/66; `test:react:461` 23/23 |
+| Resources | `evidencia-461/59_recursos_ronda9.txt` (the series ran in the foreground, one run at a time; 0 failed browser requests) |
+
+Honest notes: the first `servicios` run had 6 failures (1 real defect, fixed; 5 harness expectations) and its log is kept; two background runs were stopped by the system's memory monitor and were **not** restarted automatically; the final production build is the one recorded above (a later "npm run build" is not needed because no source changed after it — fingerprint equal). **Still missing / needs the owner**: a conversion rule for services in another currency; realized exchange difference (#43).
+
+### 15.2 Closure — owner-confirmed bank-fee policy, verified with NONZERO fees in the real flow
+
+Policy: service profit = rounded selling price − supplier cost − bank fee; the rounding surplus is profit; ally 50 % (cost 100.000, MK 20 %, fee 5 % → 132.000, fee 6.600, profit 25.400, ally 12.700). Hand-calculated acceptance matrix (F1–F4, COP and USD, NETO and PVP) in `comision-programa-461-servicios-adicionales.md` §4.1; observed results §5.1.
+
+* **Real defect found and fixed**: the engine's binary rounding of the participation disagreed with PostgreSQL's exact decimal rounding on half-cent cases (USD 4,35 → 2,175: engine 2,17, database 2,18), which would have made the atomic RPC reject the reservation. Fixed with the system's exact-decimal helpers; four regressions added.
+* **Rebuild** (a build input changed): build `8UR0460jCZb5ScLFcagi8`; fingerprint `bd89214a…d409` (1060 files) identical before and after the runs (`evidencia-461/60`, `61`); `tsc --noEmit` exit 0.
+* **Browser, real flow with fee 5 %** (`r9-34-fee-bancario`): **185/185, 0 failures** — preview, real form submission, saved commission components, obligations, confirmation (F1, F3), documents at 1440/820/390 and PDF, base Program price and commission unchanged.
+* **Affected checks repeated on the final build**: services mode **468/468** (`r9-35-servicios-tras-fee`); engine/commission/wiring/read-closed/document tests 131/131; React document 18/18. The other browser series (structures, editors, document, child, walkthrough, injected failures, portal) do not execute the services engine and were **not** repeated; their round-9 evidence (build `R3N96Ka4YckUvtfHqLN65`) is preserved.
+* Honest note: the participation is rounded once on the total service profit.
+
+### 15.3 Closure — document acceptance (assistance summary and mobile payment conditions)
+
+Full detail in `comision-programa-461-servicios-adicionales.md` §7.
+
+* **Contradiction fixed**: «Asistencia Médica: No» next to a listed assistance. Cause: Program reservations never persisted `ventas.asistencia_medica`. The reservation now persists the coverage that applied to the contract (added assistance, assistance included in the base, none); the document renders only that stored value; historical contracts are not inferred or rewritten. B2B sales write it right after the atomic RPC and a failure reverts the contract.
+* **Mobile payment conditions**: measured first (container 318 px, table 520 px, minimum amount outside the view; reachable by finger swipe and horizontal wheel — scrollLeft 202 px — but not keyboard-focusable and with no cue), then fixed by removing the forced minimum width so the columns fit; print/PDF complete.
+* **Evidence**: before `r9-36` (25 failures); after `r9-37` fee cases 237/237, `r9-38` services 616/616, `r9-39` document 99, `r9-40` structures 287, `r9-41` child 94, `r9-42` walkthrough 80 — 0 failures. Build `NAbe8dl9Q-KBHUV4cMfwm`, fingerprint `d5bfe395…f486` identical before and after (`62`, `63`). Unit 11.003 tests / same 28 failing names; React same 39 names; new regressions 8/8 and 23/23.
+* **Declared gaps — now closed in §15.4**: the NET per-day assistance variant and the injected failure of the coverage write were verified in the real flow.
+
+### 15.4 Closure — the two declared gaps, verified in the real flow
+
+Detail and hand calculations in `comision-programa-461-servicios-adicionales.md` §7.4.
+
+* **Historical NET Program with per-day assistance** (`r9-43`, 117/117): expected price 2.350.000, supplier obligation 1.820.000, commission 90.000, NET 2.260.000, coverage «Sí» — calculated by hand first; persisted values, financial records and the documents on `/contrato` and `/c` (1440/820/390 + print/PDF) match. Observation: the per-day assistance cost is not booked separately outside the hotel mode (pre-existing design).
+* **Injected failure in the `asistencia_medica` update**: with the rollback working (`r9-44`, 69/69) the reservation returns the actionable error, every contract table is identical before and after, and the retry creates exactly one complete reservation; with the rollback also failing (`r9-45`, 17/17) the existing incomplete-contract notice names the contract and the form is blocked (no second contract).
+* **No application change**: build `NAbe8dl9Q-KBHUV4cMfwm`, fingerprint `d5bfe395…f486` (1060 files) identical before (`63`) and after (`66`). Only the harness (new mode «asistencia», fixtures `real_461_asistencia.sql` and `real_461_inyectar_fallo_asistencia.sql`, failed-request detail logging) and docs changed.

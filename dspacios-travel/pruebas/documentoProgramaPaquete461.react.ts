@@ -222,3 +222,76 @@ test("noches adicionales SIN foto de la estancia: una fila de total, sin líneas
   assert.deepEqual(filas[0], [TITULO, "2", "1", "—", "—", $(3_000_000)]);
   assert.doesNotMatch(texto.replace(/Estancia y noches adicionales[\s\S]*$/, ""), /Noches adicionales ·/);
 });
+
+// ── Servicios adicionales de otro proveedor (migración 367): el documento los describe como INCLUIDOS, sin precio propio; UN solo ítem; total exacto ───────────────────────────────
+const servicioPrograma = (nombre: string, pax: number, pvp: number): Item => ({ id: ++seq, numero_contrato: "DTM-0001", descripcion: `Servicio · ${nombre} · ${pax} pax`, adultos: 1, ninos: 0, tarifa_adulto: pvp, tarifa_nino: 0, orden: 100 + seq, modo_precio: "por_persona", valor_total: null });
+
+test("SERVICIOS ADICIONALES — PVP: programa base 2.500.000 + asistencia 150.000 + tour 300.000 = 2.950.000; UN ítem de total, servicios descritos como incluidos y SIN precio propio", () => {
+  const { texto, filas } = render({ items: [hab(1, "Doble", 2, 1_000_000), nino(1, 500_000), servicioPrograma("Asistencia médica", 3, 150_000), servicioPrograma("Tour a las islas", 3, 300_000)] });
+  assert.equal(filas.length, 1, "UN solo ítem «Paquete Turístico»");
+  assert.deepEqual(filas[0].slice(0, 3), [TITULO, "2", "1"], "adultos y niños una sola vez");
+  assert.equal(filas[0][5], $(2_950_000), "el total exacto incluye los servicios");
+  assert.equal(filas[0][3], "—", "sin tarifa por persona inventada: el importe de los servicios no es de una tarifa");
+  assert.match(texto, /Asistencia médica/); assert.match(texto, /Tour a las islas/);
+  assert.ok(!texto.includes($(150_000)) && !texto.includes($(300_000)), "los servicios NO muestran su propio precio");
+  assert.ok(texto.includes(`Total del contrato ${$(2_950_000)}`));
+  sinFilasTecnicas(texto);
+});
+
+test("SERVICIOS ADICIONALES — NETO B2B: comisión SOLO sobre el programa base; el comprador paga 2.950.000 − 100.000 = 2.850.000 en UN ítem; los servicios sin precio", () => {
+  const { texto, filas } = render({ items: [hab(1, "Doble", 2, 1_000_000), nino(1, 500_000), servicioPrograma("Asistencia médica", 3, 150_000), servicioPrograma("Tour a las islas", 3, 300_000)], neto: 2_850_000, evidencia: evid(2_000_000, 100_000) });
+  assert.equal(filas.length, 1);
+  assert.equal(filas[0][5], $(2_850_000));
+  assert.ok(texto.includes(`Total del contrato ${$(2_850_000)}`));
+  assert.ok(!texto.includes($(2_950_000)), "no aparece el PVP en un documento NETO");
+  assert.ok(!texto.includes($(150_000)) && !texto.includes($(300_000)));
+  sinFilasTecnicas(texto);
+});
+
+// ── Resumen «Asistencia Médica» = cobertura PERSISTIDA al reservar (cierre de la ronda 9) ────────────────────────────────────────────────────────────────────────────────────────────
+// El documento lee SOLO `ventas.asistencia_medica`; nunca la deduce de los ítems ni del catálogo de hoy. La reserva la persiste (asistencia agregada, incluida en el precio base) o la deja sin marcar.
+const pill = (texto: string) => (texto.match(/Asistencia Médica\s+(Sí|No)(?![\p{L}])/u) ?? [])[1];
+const seccionServicios = (texto: string) => (texto.match(/Servicios incluidos(.*?)(?:El valor de estos servicios|Condiciones de pago|CONTRATO DE PRESTACIÓN)/) ?? [])[1] ?? "";
+
+test("ASISTENCIA AGREGADA (persistida): el resumen dice «Sí» y «Servicios incluidos» lista la asistencia — ya no se contradicen", () => {
+  const { texto } = render({ items: [total("Paquete Turístico", 2_650_000), servicio("[461] Asistencia médica", 3, 150_000)], venta: { asistencia_medica: true } });
+  assert.equal(pill(texto), "Sí");
+  assert.match(seccionServicios(texto), /Asistencia médica/);
+});
+
+test("ASISTENCIA INCLUIDA EN EL PRECIO BASE (persistida, sin línea de servicio aparte): el resumen dice «Sí» y no hay ningún servicio con precio", () => {
+  const { texto } = render({ items: [total("Paquete Turístico", 2_500_000)], venta: { asistencia_medica: true } });
+  assert.equal(pill(texto), "Sí");
+  assert.doesNotMatch(texto, /Servicios incluidos/, "sin servicios adicionales no hay sección de servicios");
+});
+
+test("SIN ASISTENCIA: el resumen dice «No» y ningún servicio listado es una asistencia (un tour sí puede estar)", () => {
+  const { texto } = render({ items: [total("Paquete Turístico", 2_800_000), servicio("[461] Tour a las islas", 3, 300_000)], venta: { asistencia_medica: false } });
+  assert.equal(pill(texto), "No");
+  assert.doesNotMatch(seccionServicios(texto), /asistencia/i);
+  assert.match(seccionServicios(texto), /Tour a las islas/);
+});
+
+test("CONTRATO HISTÓRICO sin dato guardado (null): «No», sin deducirlo del catálogo ni de las líneas — no se reescribe ni se infiere nada", () => {
+  const { texto } = render({ items: [total("Paquete Turístico", 2_500_000)], venta: { asistencia_medica: null } });
+  assert.equal(pill(texto), "No");
+});
+
+// ── «Condiciones de pago» en pantallas angostas (cierre de la ronda 9) ───────────────────────────────────────────────────────────────────────────────────────────────────────────────
+// Medido en navegador real a 390 px: con `min-w-[520px]` el contenedor (318 px) escondía «Condición» y «Pago mínimo»; se podía deslizar con el dedo pero NO era visible ni con teclado. Ahora la tabla se ajusta.
+const COND = {
+  hayCondiciones: true, restringidas: [], resumen: null, minimoAcordado: null, minimoNoVerificable: false,
+  filas: [{ key: "programa", referencia: "[461] E1 - SALIDA COP precio de venta del proveedor", nombreComponente: "Programa", condicionTexto: "Condición estándar", condicionDetalle: null, fechaLimite: null, exigido: 753_750, moneda: "COP" }],
+};
+test("CONDICIONES DE PAGO: la tabla ya no impone un ancho mínimo (se ajusta a 390 px), el monto del pago mínimo no se parte y el contenedor con desplazamiento queda solo como red de seguridad", () => {
+  const { html } = render({ items: [total("Paquete Turístico", 2_500_000)], venta: { estado: "pendiente" }, ...({ } as object) });
+  assert.doesNotMatch(html, /Condiciones de pago/, "sin condiciones congeladas no se renderiza la sección");
+  const props = { venta: { ...ventaBase, estado: "pendiente" }, pasajeros: [], hoteles: [], vuelos: [], items: [total("Paquete Turístico", 2_500_000)], totalPagado: 0, agencia: AGENCIA_PRUEBA, condiciones: COND, habitacionesBernalo: [], netoTotalExigible: null };
+  const h = renderToStaticMarkup(createElement(ContratoDocumento as ComponentType<Record<string, unknown>>, props));
+  const ini = h.indexOf("Condiciones de pago"); const seccion = h.slice(ini, h.indexOf("CONTRATO DE PRESTACIÓN", ini));
+  assert.match(seccion, /<th[^>]*>Componente<\/th>/); assert.match(seccion, /<th[^>]*>Condición<\/th>/); assert.match(seccion, /<th[^>]*>Pago mínimo<\/th>/);
+  assert.doesNotMatch(seccion, /min-w-\[/, "sin ancho mínimo que fuerce el desplazamiento horizontal");
+  assert.match(seccion, /overflow-x-auto/, "se conserva el contenedor con desplazamiento como red de seguridad");
+  assert.match(seccion, /<td[^>]*whitespace-nowrap[^>]*>\s*\$\s?753\.750\s*<\/td>/, "el monto del pago mínimo no se parte en dos líneas");
+  assert.match(seccion, /<td[^>]*break-words[^>]*>\s*\[461\] E1 - SALIDA COP precio de venta del proveedor/, "el nombre largo del componente se parte en lugar de ensanchar la tabla");
+});

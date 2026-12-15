@@ -1,0 +1,82 @@
+NOTICE:  database "c368r8" does not exist, skipping
+previa aplicada 364
+previa aplicada 365
+previa aplicada 366
+previa aplicada 367
+
+== 0. DEFECTO DE LA 367 (código anterior): upsert y borrado en PETICIONES SEPARADAS; una falla entre ambas deja una configuración MEZCLADA ==
+hash antes: 646bfa8e9398de6b4451828f56a0f182 · hash después de la falla: 4c3fbe0122301e0cb9a114675aced437 · ¿configuración intacta?: NO — quedó MEZCLADA: el tour ya cambió y la asistencia sigue
+
+== 1. PREFLIGHT 368 (antes de aplicar) ==
+1|la 367 está aplicada (tabla programa_servicios)|presente|presente|OK
+2|existe public.mi_rol()|presente|presente|OK
+3|existe public.servicios_adicionales|presente|presente|OK
+4|HISTORIAL: ¿la 368 ya está aplicada? (función programa_guardar_servicios)|no aplicada|no aplicada|OK
+5|INFO: configuraciones ya guardadas (se conservan; la 368 no toca ninguna fila)|0|cualquiera|OK
+99|VEREDICTO GLOBAL|0 control(es) bloqueante(s) fallan|0|LISTA PARA APLICAR
+
+== 2. TEST 368 SIN la 368 (debe FALLAR) ==
+psql:<stdin>:120: ERROR:  function public.programa_guardar_servicios(bigint, jsonb) does not exist
+
+== 3. APLICAR 368 (ON_ERROR_STOP) ==
+20260601000368 aplicada sin errores
+
+== 4. POSTCHECK 367 y 368 ==
+99|VEREDICTO GLOBAL|0 control(es) fallan|0|367 CORRECTA
+1|existe programa_guardar_servicios(bigint,jsonb), SECURITY DEFINER|definer|definer|OK
+2|existe programa_servicios_validar(bigint) y NADIE (authenticated, anon) la ejecuta|false|false|OK
+3|authenticated ejecuta el guardado; anon no|true|true|OK
+4|la tabla ya NO admite escrituras directas de authenticated (ni política de escritura)|false / políticas=1|false / políticas=1|OK
+5|la lectura interna sigue (authenticated puede leer)|true|true|OK
+6|el guardado serializa por programa y valida el resultado (marcas en el código)|true|true|OK
+99|VEREDICTO GLOBAL|0 control(es) fallan|0|368 CORRECTA
+
+== 5. PRUEBAS SQL 368 y 367 (con la 368) ==
+NOTICE:  OK    1: guarda la configuración (2 servicios)
+NOTICE:  OK    2: al volver a guardar cambia el margen y CONSERVA el id de la fila
+NOTICE:  OK    3: lo que ya no está en la configuración se borra
+NOTICE:  OK    4: una configuración vacía borra todo (explícito)
+NOTICE:  OK    5: venta, agencia, freelance, cliente_final y sin sesión NO pueden guardar (configuración intacta)
+NOTICE:  OK    6/7: 14 configuraciones inválidas (margen, proveedor, inactivo, 2 asistencias, asistencia incluida, traslado, horario, inexistente, repetido, origen, no-arreglo, moneda, neto con asistencia) se rechazan y la configuración queda IDÉNTICA
+NOTICE:  OK    8: falla INYECTADA entre la escritura y el borrado → error y la configuración anterior (todas las filas, ids y márgenes) queda IDÉNTICA (hash 9f2f2319dbe980c0db28b2b17f6706c3)
+NOTICE:  OK    9: falla INYECTADA en medio de la escritura → configuración IDÉNTICA
+NOTICE:  OK    10: sin fallas el guardado funciona y no quedó rastro de los intentos fallidos
+NOTICE:  OK    11: la configuración de otros programas no se toca
+NOTICE:  TEST 368: TODO OK
+psql:<stdin>:35: NOTICE:  TEST 367: TODO OK
+psql:<stdin>:68: NOTICE:  TEST 367 (RLS): TODO OK
+
+== 6. PREFLIGHT otra vez (YA APLICADA) y RE-APLICAR (idempotente) ==
+5|INFO: configuraciones ya guardadas (se conservan; la 368 no toca ninguna fila)|0|cualquiera|OK
+99|VEREDICTO GLOBAL|0 control(es) bloqueante(s) fallan|0|YA APLICADA (no repetir)
+368 re-aplicada sin errores
+99|VEREDICTO GLOBAL|0 control(es) fallan|0|368 CORRECTA
+
+== 7. ROLLBACK 368 (vuelve al estado de la 367, sin tocar filas) ==
+rollback ejecutado
+99|VEREDICTO GLOBAL|0 control(es) bloqueante(s) fallan|0|LISTA PARA APLICAR
+99|VEREDICTO GLOBAL|0 control(es) fallan|0|367 CORRECTA
+
+== 8. RE-APLICAR tras el rollback ==
+99|VEREDICTO GLOBAL|0 control(es) fallan|0|368 CORRECTA
+
+== 9. CONCURRENCIA (sesiones reales en paralelo) ==
+### 1) Dos guardados competidores del MISMO programa: A (mantiene su transacción abierta 4 s) y B (llega 1 s después)
+OK    B ESPERÓ el turno de A (3219 ms ≥ 2,5 s): el guardado se serializa por programa
+OK    resultado final = EXACTAMENTE el guardado B (el último en confirmar), sin mezcla con A: [936812:obligatorio:persona:0.300000:0 ; 936813:opcional:grupo:0.400000:1]
+OK    ninguno de los dos guardados válidos falló
+
+### 2) Un guardado INVÁLIDO que espera su turno se valida contra el estado ya confirmado (A confirma una asistencia; B intenta una asistencia ya incluida + otra)
+OK    el guardado inválido se RECHAZA con su mensaje de negocio (códigos de salida: 1)
+OK    el estado final es el de A, intacto: [936811:opcional:persona:0.200000:0 ; 936812:opcional:persona:0.250000:1]
+
+### 3) Otro programa NO se bloquea: P2 guarda mientras A mantiene el candado de P1 (4 s)
+OK    P2 guardó en 233 ms sin esperar a P1 (la serialización es POR PROGRAMA)
+OK    P2 quedó exactamente con su configuración
+
+### 4) Ráfaga: 12 guardados simultáneos (A, B y C alternados) sobre el MISMO programa
+OK    los 12 guardados terminaron sin error (sin interbloqueos ni choques de unicidad): 0 con error
+OK    el estado final es EXACTAMENTE uno de los tres conjuntos (nunca una mezcla): [936811:opcional:persona:0.200000:0 ; 936812:opcional:persona:0.250000:1]
+OK    ningún servicio quedó duplicado
+
+CONCURRENCIA 368: TODO OK

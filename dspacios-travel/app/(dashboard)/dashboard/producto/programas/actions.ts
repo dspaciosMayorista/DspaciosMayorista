@@ -12,6 +12,11 @@ import { validarBlackoutsParaGuardar, filaBlackoutVacia, blackoutQueAplica, mens
 import { estadoItinerario } from "@/lib/programas/estanciaHotel88";
 import { miRol, puedeEscribir } from "@/lib/roles";
 import { mensajeErrorPrograma } from "@/lib/programas/erroresDb";
+import { createAdminClient } from "@/lib/supabase/admin";
+import type { Json } from "@/types/database";
+import { leerTemporadasServicio, vigenciasConFranjas } from "@/lib/reservar/temporadasServicio";
+import { trasladosPorAlcance } from "@/lib/servicios/alcanceContexto";
+import { validarConfigServicios, type ConfigServicioPrograma, type OrigenServicioPrograma, type ServicioCatalogo } from "@/lib/programas/serviciosAdicionales461";
 import { cargarCatalogoHoteles88, type CatalogoHoteles88 } from "@/lib/programas/estanciaHotelDatos88";
 import { resolverValorReglaAcomodacion, validarReglaComisionable, validarTarifaModalidad, esModalidadMkValida, type ModalidadMk } from "@/lib/calc/programaPrecio";
 import {
@@ -971,6 +976,47 @@ export async function guardarTours(
   rev(programaId);
   return { ok: true };
 }
+
+// ── Servicios adicionales del programa (#461, migración 367) ─────────────────────────────────────────────
+export async function guardarServiciosPrograma(
+  programaId: number,
+  filas: { servicioId: number; origen: string; modo: string }[],
+): Promise<Result> {
+  const sb = await createClient();
+  const { data: prog, error: pe } = await sb.from("programas").select("id, moneda, modo_precio_matriz, asistencia_medica_dia").eq("id", programaId).maybeSingle();
+  if (pe || !prog) return { ok: false, error: "Programa no encontrado." };
+  const configs: ConfigServicioPrograma[] = filas.map((f) => ({
+    servicioId: Number(f.servicioId),
+    origen: f.origen as OrigenServicioPrograma,
+    modo: f.modo === "grupo" ? "grupo" : "persona",
+  }));
+  const ids = configs.map((c) => c.servicioId);
+  const catalogo = new Map<number, ServicioCatalogo>();
+  if (ids.length) {
+    const { data: srv, error: se } = await sb.from("servicios_adicionales").select("id, nombre, categoria, moneda, liquidacion, proveedor_id").in("id", ids);
+    if (se) return { ok: false, error: mensajeErrorPrograma(se, "guardarServiciosPrograma") };
+    const admin = createAdminClient(); // identidad:n/a — lectura de clasificación del catálogo (traslados por alcance / franjas): no escribe nada
+    const tras = await trasladosPorAlcance(admin, ids);
+    if (!tras.ok) return { ok: false, error: "No se pudo validar el tipo de los servicios elegidos." };
+    const temps = await leerTemporadasServicio(admin, ids);
+    if (temps.error) return { ok: false, error: "No se pudo leer las vigencias de los servicios elegidos." };
+    const conFranjas = new Set([...vigenciasConFranjas(temps.data)].map((k) => Number(k.split("|")[0])));
+    for (const x of srv ?? []) catalogo.set(Number(x.id), { id: Number(x.id), nombre: x.nombre, categoria: x.categoria, moneda: x.moneda, liquidacion: x.liquidacion as string | null, proveedorId: x.proveedor_id ?? null, soloCarrito: tras.ids.includes(Number(x.id)) || conFranjas.has(Number(x.id)) });
+  }
+  const error = validarConfigServicios({ programa: prog, filas: configs, catalogo });
+  if (error) return { ok: false, error };
+  // UNA operación atómica (migración 368): la función autoriza por rol, SERIALIZA por programa, escribe y borra en la misma transacción y valida la configuración RESULTANTE; si algo
+  // falla, TODO se deshace (la configuración anterior queda idéntica). Ya no hay upsert y borrado en peticiones separadas.
+  const { error: ge } = await sb.rpc("programa_guardar_servicios", {
+    p_programa_id: programaId,
+    // Sin margen por servicio (reglas confirmadas: el precio usa el MK del programa). El margen provisional anterior (`pct_mk`) queda guardado y en desuso: el guardado no lo toca.
+    p_filas: configs.map((c) => ({ servicio_id: c.servicioId, origen: c.origen, modo: c.modo })) as unknown as Json,
+  });
+  if (ge) return { ok: false, error: mensajeErrorPrograma(ge, "guardarServiciosPrograma") };
+  rev(programaId);
+  return { ok: true };
+}
+
 
 // ── Blackouts ──────────────────────────────────────────────────────────────────
 export async function guardarBlackouts(

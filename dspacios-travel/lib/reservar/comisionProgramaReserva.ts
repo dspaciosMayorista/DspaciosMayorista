@@ -13,12 +13,18 @@ export type CrearVentaB2BProgramaResultado =
       comisionId: number;
       pctProveedor: number;
       pctParticipacion: number;
+      /** TOTAL: comisión del programa + participación en los servicios. */
       importe: number;
+      importePrograma: number;
+      importeServicios: number;
       precioVenta: number;
       /** No null solo con la excepción de matriz (355: 0% sin configurar, modo_precio='categoria') — nunca se le muestra al aliado, solo a personal interno. */
       avisoInterno: string | null;
     }
   | { ok: false; error: string; mismatch?: { pctProveedor: number; pctParticipacion: number; importe: number }; avisoInterno?: string | null };
+
+/** Participación del aliado en la ganancia de los servicios adicionales (confirmada por el dueño: 50 %): se envía explícita y la base de datos valida 0–1. */
+export const PCT_PARTICIPACION_SERVICIOS_B2B = 0.5;
 
 type RpcResultado = {
   ok: boolean;
@@ -28,6 +34,8 @@ type RpcResultado = {
   pct_proveedor: number;
   pct_participacion: number;
   importe: number;
+  importe_programa?: number;
+  importe_servicios?: number;
   precio_venta?: number;
   aviso_interno?: string | null;
 };
@@ -72,8 +80,12 @@ export async function crearVentaB2BProgramaAtomica(
      */
     monedaConfirmada: string | null;
     modoCompra: "comisionable" | "neta";
+    /** PVP TOTAL: precio base del programa + venta de los servicios adicionales. */
     precioVentaPvp: number;
     venta: Record<string, unknown>;
+    /** Ganancia de los servicios adicionales ANTES de la participación (0 sin servicios) y la participación del aliado en ella. */
+    gananciaServicios: number;
+    pctParticipacionServicios: number;
   },
 ): Promise<CrearVentaB2BProgramaResultado> {
   const { data, error } = await sb.rpc("programa_crear_venta_b2b_atomica", {
@@ -88,6 +100,8 @@ export async function crearVentaB2BProgramaAtomica(
     p_modo_compra: args.modoCompra,
     p_precio_venta_pvp: args.precioVentaPvp,
     p_venta: args.venta,
+    p_ganancia_servicios: args.gananciaServicios,
+    p_pct_participacion_servicios: args.pctParticipacionServicios,
   });
   if (error) return { ok: false, error: `No se pudo crear la reserva B2B del programa: ${error.message}` };
   const d = data as RpcResultado | null;
@@ -111,6 +125,8 @@ export async function crearVentaB2BProgramaAtomica(
     pctProveedor: d.pct_proveedor,
     pctParticipacion: d.pct_participacion,
     importe: d.importe,
+    importePrograma: d.importe_programa ?? d.importe,
+    importeServicios: d.importe_servicios ?? 0,
     precioVenta: d.precio_venta,
     avisoInterno: d.aviso_interno ?? null,
   };

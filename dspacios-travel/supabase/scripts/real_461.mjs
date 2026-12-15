@@ -61,15 +61,15 @@ for (let i = 0; i < 60; i++) { try { if ((await fetch(`http://127.0.0.1:${CDP}/j
 const objetivo = await (await fetch(`http://127.0.0.1:${CDP}/json/new?about:blank`, { method: "PUT" })).json();
 const ws = new WebSocket(objetivo.webSocketDebuggerUrl);
 await new Promise((res, rej) => { ws.onopen = res; ws.onerror = rej; });
-let nid = 0; const pend = new Map(); const eventos = []; const red = { reqs: 0, bytes: 0, errores: 0 };
+let nid = 0; const pend = new Map(); const eventos = []; const red = { reqs: 0, bytes: 0, errores: 0 }; const urlsRed = new Map(); const fallidasDetalle = [];
 ws.onmessage = (m) => {
   const d = JSON.parse(m.data);
   if (d.id && pend.has(d.id)) { pend.get(d.id)(d); pend.delete(d.id); return; }
   if (d.method) {
     eventos.push(d);
-    if (d.method === "Network.requestWillBeSent") red.reqs++;
+    if (d.method === "Network.requestWillBeSent") { red.reqs++; urlsRed.set(d.params.requestId, `${d.params.request.method} ${d.params.request.url.slice(0, 110)}`); }
     if (d.method === "Network.loadingFinished") red.bytes += d.params.encodedDataLength ?? 0;
-    if (d.method === "Network.loadingFailed") red.errores++;
+    if (d.method === "Network.loadingFailed") { red.errores++; fallidasDetalle.push(`${urlsRed.get(d.params.requestId) ?? d.params.requestId} → ${d.params.errorText}${d.params.canceled ? " (cancelada por el navegador)" : ""}`); }
     if (d.method === "Page.javascriptDialogOpening") { dialogos.push(d.params.message); cmd("Page.handleJavaScriptDialog", { accept: true }); }
   }
 };
@@ -151,6 +151,60 @@ try {
   const log = await registroGw();
   ok(log.some((x) => x.ruta.startsWith("/auth/v1/token") && x.estado === 200), "la pasarela registró el POST /auth/v1/token = 200 de GoTrue real");
 
+  if (MODO === "portal") {
+    // ── CUENTAS DE REVISIÓN DEL PORTAL (agencia y freelance) · script cuentas_portal_revision_461.sql: no destructivo e idempotente. Inicio de sesión REAL (GoTrue) y alcance observado del portal. ──
+    const ACCS = [{ email: "agencia.461@t461.test", id: "46100000-0000-4000-8000-000000000011", aliado: 46101, rol: "agencia" }, { email: "freelance.461@t461.test", id: "46100000-0000-4000-8000-000000000012", aliado: 46102, rol: "freelance" }];
+    const correr = () => execSync(`${PS} -f - 2>&1`, { input: fs.readFileSync(path.join(process.cwd(), "supabase/scripts/cuentas_portal_revision_461.sql")), encoding: "utf8" });
+    const hash = (email) => sql(`select md5(coalesce(encrypted_password,'') || '|' || coalesce(updated_at::text,'')) from auth.users where email = '${email}'`);
+    console.log("\n### Script de cuentas del portal: primera corrida (crea) y segunda (idempotente)");
+    const hashOps = hash("operaciones.461@t461.test");
+    const out1 = correr();
+    ok(/CREADA\s+agencia\.461@t461\.test/.test(out1) && /CREADA\s+freelance\.461@t461\.test/.test(out1), "1.ª corrida: crea las dos cuentas (agencia y freelance)");
+    ok(hash("operaciones.461@t461.test") === hashOps, "las cuentas existentes de la semilla (operaciones.461) NO se tocaron (contraseña y fecha intactas)");
+    const h1 = ACCS.map((a) => hash(a.email));
+    const nUsuarios = sql("select count(*) from public.usuarios"); const nAuth = sql("select count(*) from auth.users");
+    const out2 = correr();
+    ok(/EXISTE\s+agencia\.461@t461\.test/.test(out2) && /EXISTE\s+freelance\.461@t461\.test/.test(out2) && /0 cuenta\(s\) creada\(s\), 2 existente\(s\)/.test(out2), "2.ª corrida: informa EXISTE para ambas y no crea nada");
+    ok(ACCS.every((a, i) => hash(a.email) === h1[i]) && sql("select count(*) from public.usuarios") === nUsuarios && sql("select count(*) from auth.users") === nAuth, "2.ª corrida: ni la contraseña ni ninguna fila cambió");
+    // Una cuenta ya existente con OTRA contraseña y OTRO rol NO se pisa: se simula con una cuenta propia del revisor.
+    sql("update auth.users set encrypted_password = extensions.crypt('ClaveDelRevisor1!', extensions.gen_salt('bf')) where email = 'freelance.461@t461.test'");
+    const hRev = hash("freelance.461@t461.test"); correr();
+    ok(hash("freelance.461@t461.test") === hRev, "una cuenta existente con la contraseña del revisor NO se reinicia");
+    sql("update auth.users set encrypted_password = extensions.crypt('Prueba461!', extensions.gen_salt('bf')) where email = 'freelance.461@t461.test'");
+    for (const a of ACCS) {
+      const u = sql(`select rol::text || '|' || tenant || '|' || activo::text || '|' || coalesce(aliado_id::text, '') from public.usuarios where id = '${a.id}'`).split("|");
+      ok(u[0] === a.rol && u[1] === "mayorista" && u[2] === "true" && Number(u[3]) === a.aliado, `${a.email}: rol ${u[0]}, tenant ${u[1]}, activa, enlazada al aliado ${u[3]} (${sql(`select nombre from public.aliados where id = ${a.aliado}`)})`);
+      const r = await fetch(`${URL_GW}/auth/v1/token?grant_type=password`, cuerpo(a, "Prueba461!"));
+      ok(r.status === 200 && !!(await r.json()).access_token, `${a.email}: inicio de sesión REAL contra GoTrue = 200`);
+      const mal = await fetch(`${URL_GW}/auth/v1/token?grant_type=password`, cuerpo(a, "Equivocada1!"));
+      ok(mal.status === 400, `${a.email}: una contraseña equivocada se rechaza (${mal.status})`);
+    }
+    console.log("\n### Alcance OBSERVADO del portal (nada se da por soportado sin verlo)");
+    const rutas = [
+      ["/portal/b2b", "inicio del portal"], ["/portal/b2b/programas/46120", "programa por SALIDA"], ["/portal/b2b/programas/46126", "programa por CATEGORÍA"], ["/portal/b2b/programas/46122", "programa HOTEL + VIGENCIA"],
+      ["/portal/b2b/cotizaciones", "cotizaciones"], ["/portal/b2b/ventas", "ventas"], ["/portal/b2b/cartera", "cartera"], ["/portal/b2b/documentos", "documentos"], ["/dashboard/reservar/programa/46120", "reservar programa (formulario INTERNO)"], ["/dashboard/producto/programas", "montaje de programas (INTERNO)"],
+    ];
+    const resumen = [];
+    for (const a of ACCS) {
+      for (const ancho of [ANCHOS[0], ANCHOS[2]]) {
+        await fijarAncho(ancho);
+        const ruta0 = await iniciarSesionPorFormulario(a, "Prueba461!");
+        if (ancho === ANCHOS[0]) ok(ruta0.startsWith("/portal"), `${a.email} entra por la pantalla /login y aterriza en el portal (${ruta0})`);
+        for (const [r, etiqueta] of rutas) {
+          if (ancho !== ANCHOS[0] && !/^\/portal\/b2b(\/programas\/46120)?$/.test(r)) continue;
+          await abrir(r); await espera(1500);
+          const fin = await evalJs("location.pathname"); const t = (await texto()).replace(/\s+/g, " ").slice(0, 160);
+          const d = await desborda();
+          resumen.push(`${a.rol} · ${ancho.n} · ${etiqueta} (${r}) → ${fin} · ${t}`);
+          if (/^\/portal/.test(r)) ok(fin === r && d <= 1 || ancho.mobile, `[${a.rol} · ${ancho.n}] ${etiqueta}: abre sin desborde (${fin}, ${d} px)`);
+          else ok(!fin.startsWith("/dashboard/producto"), `[${a.rol} · ${ancho.n}] ${etiqueta}: un aliado NO entra al montaje interno (→ ${fin})`);
+          if (ancho === ANCHOS[0]) await captura(`portal_${a.rol}_${r.replace(/[^a-z0-9]+/gi, "_")}`, ancho);
+        }
+      }
+    }
+    fs.writeFileSync(path.join(EVID, "alcance_portal_observado.txt"), resumen.join("\n") + "\n");
+    console.log(resumen.join("\n"));
+  }
   if (MODO === "explorar") {
     await abrir("/dashboard/reservar/programa/46101");
     await habitacionDoble(1);
@@ -512,11 +566,12 @@ try {
       await cmd("Emulation.setEmulatedMedia", { media: "" });
     }
   }
-  if (MODO === "estructuras" || MODO === "editores") {
+  if (MODO === "estructuras" || MODO === "editores" || MODO === "servicios" || MODO === "asistencia") {
     // ── RONDA 6: «Precio de venta del proveedor» en SALIDAS y en HOTEL + VIGENCIA (estancia incluida y noches adicionales), con su regresión de NETO. Reserva REAL por el formulario. ──
     const ninosCant = (k) => evalJs(`(() => { ${JS_SET} const d = [...document.querySelectorAll('div')].find((x) => x.querySelector('input[type=number]') && /^Niños/.test((x.firstElementChild?.innerText ?? '').trim())); const el = d && d.querySelector('input[type=number]'); if (!el) return false; setV(el, ${JSON.stringify(String(k))}); return true; })()`);
     const nacUltimo = (v) => evalJs(`(() => { ${JS_SET} const els = [...document.querySelectorAll('input[aria-label="Fecha de nacimiento"]')]; const el = els[els.length - 1]; if (!el) return 0; el.focus(); setV(el, ${JSON.stringify(v)}); el.dispatchEvent(new Event('blur', { bubbles: true })); const tipos = [...document.querySelectorAll('fieldset select')].filter((x) => [...x.options].some((o) => o.value === 'RC')); const t = tipos[tipos.length - 1]; if (t) setV(t, 'RC'); return els.length; })()`); // un menor no puede tener CC: registro civil
     const habRot = (rotulo, k) => evalJs(`(() => { ${JS_SET} const d = [...document.querySelectorAll('div')].find((x) => x.querySelector('input[type=number]') && new RegExp('^' + ${JSON.stringify(rotulo)}).test((x.firstElementChild?.innerText ?? '').trim())); const el = d && d.querySelector('input[type=number]'); if (!el) return false; setV(el, ${JSON.stringify(String(k))}); return true; })()`);
+    const marcarServicio = (nombre) => evalJs(`(() => { const el = document.querySelector('input[aria-label=${JSON.stringify("Agregar " + nombre)}]'); if (!el) return false; if (!el.checked) el.click(); return true; })()`);
     const habDoble = (k) => evalJs(`(() => { ${JS_SET} const d = [...document.querySelectorAll('div')].find((x) => x.querySelector('input[type=number]') && /^Doble/.test((x.firstElementChild?.innerText ?? '').trim())); const el = d && d.querySelector('input[type=number]'); if (!el) return false; setV(el, ${JSON.stringify(String(k))}); return true; })()`);
     const porAria = (aria, valor) => evalJs(`(() => { ${JS_SET} const el = document.querySelector('input[aria-label=${JSON.stringify(aria)}]'); if (!el) return false; setV(el, ${JSON.stringify(String(valor))}); return true; })()`);
     const digitos = (s) => Number(String(s ?? "").replace(/[^0-9]/g, ""));
@@ -531,9 +586,11 @@ try {
         await escribirFechaPorEtiqueta("Fecha de salida", "15/03/2027"); await espera(500);
       }
       if (c.habs) { for (const [rot, k] of Object.entries(c.habs)) await habRot(rot, k); } else if (!(await habDoble(1))) await habitacionDoble(1);
-      await ninosCant(1); await espera(500);
+      if (!c.sinNino) { await ninosCant(1); await espera(500); }
+      for (const nombre of c.servicios ?? []) ok(await marcarServicio(nombre), `se marca el servicio adicional «${nombre}»`);
+      if (c.servicios?.length) await espera(2000); // cotización de los servicios (calculada por el servidor)
       await llenarPersonas(sufijo);
-      await nacUltimo("15/06/2018"); await espera(400);
+      if (!c.sinNino) { await nacUltimo("15/06/2018"); await espera(400); }
       if (c.aliado) { await elegirRadio(c.aliado === "agencia" ? "Agencia" : "Freelance"); await espera(800); await elegirAliado(c.nombre); await espera(400); await elegirRadio(c.modo); }
       await espera(3500);
     }
@@ -552,6 +609,39 @@ try {
     // Documento del CLIENTE de un contrato recién creado: UNA fila «Paquete Turístico», sin filas técnicas, sin noches ni servicios con precio propio, total exacto.
     const filasDoc = () => evalJs(`[...document.querySelectorAll('[data-testid="fila-paquete-turistico"]')].map((tr) => [...tr.querySelectorAll('td')].map((td) => td.textContent.replace(/\\s+/g, ' ').trim()))`);
     const visibleSel = (sel) => evalJs(`(() => { const e = document.querySelector(${JSON.stringify(sel)}); return !!e && getComputedStyle(e).display !== 'none' && e.getClientRects().length > 0; })()`);
+    // ── Asistencia médica del resumen y «Condiciones de pago» (revisión de documento, cierre ronda 9) ──
+    const valorPill = () => evalJs("(() => { const l = [...document.querySelectorAll('span')].find((e) => e.textContent.trim() === 'Asistencia Médica'); return l?.nextElementSibling?.textContent.trim() ?? null; })()");
+    const serviciosIncluidosTexto = () => evalJs("(() => { const h = [...document.querySelectorAll('h3,h2,p,div')].find((e) => e.children.length === 0 && e.textContent.trim() === 'Servicios incluidos'); return h ? (h.parentElement?.innerText ?? '') : ''; })()");
+    const CONDICIONES_JS = `(() => {
+      const h = [...document.querySelectorAll('h2')].find((e) => e.textContent.trim() === 'Condiciones de pago'); if (!h) return null;
+      const box = h.closest('section').querySelector('.overflow-x-auto'); if (!box) return { sinContenedor: true };
+      const br = box.getBoundingClientRect();
+      const celdas = [...box.querySelectorAll('th,td')].map((c) => { const r = c.getBoundingClientRect(); return { t: c.textContent.trim().replace(/\\s+/g, ' ').slice(0, 40), l: Math.round(r.left), r: Math.round(r.right) }; });
+      return { cw: box.clientWidth, sw: box.scrollWidth, sl: Math.round(box.scrollLeft), boxL: Math.round(br.left), boxR: Math.round(br.right), vw: window.innerWidth, n: celdas.length, cortadas: celdas.filter((c) => c.r > br.right + 1 || c.l < br.left - 1).map((c) => c.t), tabla: Math.round(box.querySelector('table').getBoundingClientRect().width) };
+    })()`;
+    // Mide si el usuario PUEDE leer todas las columnas: sin desplazarse y, si hace falta desplazarse, con un gesto táctil REAL (Input.synthesizeScrollGesture).
+    const medirCondiciones = async (gestoTactil) => {
+      const antes = await evalJs(CONDICIONES_JS); if (!antes) return null;
+      let despues = null; let metodos = null;
+      if (gestoTactil && !antes.sinContenedor && antes.sw > antes.cw + 1) {
+        const BOX = "(() => { const h = [...document.querySelectorAll('h2')].find((e) => e.textContent.trim() === 'Condiciones de pago'); return h.closest('section').querySelector('.overflow-x-auto'); })()";
+        const pos = await evalJs(`(() => { const box = ${BOX}; box.scrollIntoView({ block: 'center' }); const r = box.getBoundingClientRect(); return { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2) }; })()`);
+        const sl = () => evalJs(`Math.round(${BOX}.scrollLeft)`);
+        const reset = () => evalJs(`(() => { ${BOX}.scrollLeft = 0; return true; })()`);
+        metodos = {};
+        // 1) deslizar con el dedo (secuencia táctil real)  2) rueda horizontal del ratón  3) gesto sintetizado del motor  4) programático (solo prueba que el contenedor ES desplazable)  5) teclado: ¿el contenedor es enfocable?
+        await cmd("Emulation.setTouchEmulationEnabled", { enabled: true, maxTouchPoints: 5 });
+        await cmd("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x: pos.x + 120, y: pos.y }] });
+        for (let i = 1; i <= 8; i++) await cmd("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [{ x: pos.x + 120 - i * 30, y: pos.y }] });
+        await cmd("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] }); await espera(600); metodos.dedo = await sl(); await reset();
+        await cmd("Input.dispatchMouseEvent", { type: "mouseWheel", x: pos.x, y: pos.y, deltaX: 300, deltaY: 0 }); await espera(600); metodos.ruedaHorizontal = await sl(); await reset();
+        await cmd("Input.synthesizeScrollGesture", { x: pos.x, y: pos.y, xDistance: -300, yDistance: 0, gestureSourceType: "touch", speed: 1200 }); await espera(700); metodos.gestoSintetizado = await sl(); await reset();
+        metodos.programatico = await evalJs(`(() => { const b = ${BOX}; b.scrollLeft = 9999; return Math.round(b.scrollLeft); })()`); await reset();
+        metodos.enfocableConTeclado = await evalJs(`(() => { const b = ${BOX}; return b.tabIndex >= 0 || b.hasAttribute('tabindex'); })()`);
+        despues = await evalJs(CONDICIONES_JS);
+      }
+      return { antes, despues, metodos };
+    };
     async function verDocumento(c, numero, completo) {
       const token = sql(`select share_token from public.ventas where numero_contrato = '${numero}'`);
       for (const [ruta, nombre] of [[`/contrato/${encodeURIComponent(numero)}`, "contrato"], [`/c/${token}`, "enlace"]]) {
@@ -562,9 +652,19 @@ try {
           const dig = (x) => Number(String(x).replace(/[^0-9.]/g, ""));
           const f = filas[0] ?? [];
           ok(filas.length === 1 && /^Paquete Turístico/.test(f[0] ?? "") && Number(f[1]) === esp[0] && Number(f[2]) === esp[1], `[${nombre} · ${a.n}] ${c.n}: UNA fila «Paquete Turístico» con ${esp[0]} adultos y ${esp[1]} niño (${JSON.stringify(f)})`);
-          ok(c.filaTotal ? f[3] === "—" && f[4] === "—" && digitosDoc(f[5]) === esp[4] && /no se detallan tarifas por persona/.test(t) : c.usd ? dig(String(f[3]).replace(/,/g, "")) === esp[2] && dig(String(f[4]).replace(/,/g, "")) === esp[3] : digitosDoc(f[3]) === esp[2] && digitosDoc(f[4]) === esp[3] && digitosDoc(f[5]) === esp[4], `[${nombre} · ${a.n}] tarifas por persona y total exactos (${f.slice(3).join(" · ")})`);
+          ok(c.filaTotal ? f[3] === "—" && f[4] === "—" && (c.usd ? Math.abs(Number(String(f[5]).replace(/[^0-9.]/g, "")) - esp[4]) < 0.005 : digitosDoc(f[5]) === esp[4]) && /no se detallan tarifas por persona/.test(t) : c.usd ? dig(String(f[3]).replace(/,/g, "")) === esp[2] && dig(String(f[4]).replace(/,/g, "")) === esp[3] : digitosDoc(f[3]) === esp[2] && digitosDoc(f[4]) === esp[3] && digitosDoc(f[5]) === esp[4], `[${nombre} · ${a.n}] tarifas por persona y total exactos (${f.slice(3).join(" · ")})`);
           ok(!/\d+ hab |niño\(s\)|Ajuste por redondeo|Noches adicionales ·|Total noches adicionales|Precio base vigente/.test(t), `[${nombre} · ${a.n}] sin filas técnicas, sin líneas de noches y sin precios de noches ni de servicios`);
           const d = await desborda(); ok(d <= 1 || a.mobile, `[${nombre} · ${a.n}] sin desborde horizontal (${d} px)`);
+          if (c.asis) {
+            const pill = await valorPill(); const lista = await serviciosIncluidosTexto();
+            ok(pill === c.asis, `[${nombre} · ${a.n}] «Asistencia Médica» del resumen = ${c.asis} (documento: ${pill})`);
+            ok(!(pill === "No" && /asistencia/i.test(lista)), `[${nombre} · ${a.n}] el resumen no dice «No» mientras «Servicios incluidos» lista una asistencia`);
+          }
+          const cond = await medirCondiciones(a.mobile);
+          if (cond) {
+            const m = cond.antes; console.log(`  MEDIDA [${nombre} · ${a.n}] condiciones de pago: contenedor ${m.cw}px · contenido ${m.sw}px · tabla ${m.tabla}px · columnas recortadas sin desplazar: ${JSON.stringify(m.cortadas)}${cond.despues ? ` · DESPLAZAMIENTO medido (scrollLeft máx. ${cond.antes.sw - cond.antes.cw}px) → ${JSON.stringify(cond.metodos)}` : ""}`);
+            ok(!m.sinContenedor && m.cortadas.length === 0 && m.sw <= m.cw + 1, `[${nombre} · ${a.n}] «Condiciones de pago»: TODAS las columnas visibles sin desplazarse (${m.n} celdas, contenedor ${m.cw}px, contenido ${m.sw}px)`);
+          }
           if (completo) await captura(`doc_${c.prog}_${nombre}_${a.n}`, a);
         }
       }
@@ -575,6 +675,11 @@ try {
         const pdf = await cmd("Page.printToPDF", { printBackground: true, preferCSSPageSize: true });
         const buf = Buffer.from(pdf.result.data, "base64"); fs.writeFileSync(path.join(EVID, `documento_${numero}.pdf`), buf);
         ok(buf.slice(0, 5).toString() === "%PDF-" && buf.length > 20_000, `[PDF] generado por el navegador: ${(buf.length / 1024).toFixed(0)} KiB`);
+        // Impresión COMPLETA: con el ancho útil de una hoja carta/A4 (≈ 700 px) el resumen y la tabla de condiciones salen enteros.
+        await fijarAncho({ w: 700, h: 1000, mobile: false }); await espera(500);
+        if (c.asis) { const pill = await valorPill(); ok(pill === c.asis, `[impresión] «Asistencia Médica» = ${c.asis} (${pill})`); }
+        const cp = await medirCondiciones(false);
+        if (cp) ok(!cp.antes.sinContenedor && cp.antes.cortadas.length === 0 && cp.antes.sw <= cp.antes.cw + 1, `[impresión] «Condiciones de pago» completas en hoja (contenedor ${cp.antes.cw}px, contenido ${cp.antes.sw}px, ${cp.antes.n} celdas, recortadas ${JSON.stringify(cp.antes.cortadas)})`);
         await cmd("Emulation.setEmulatedMedia", { media: "" }); await fijarAncho(ANCHOS[0]);
       }
     }
@@ -700,6 +805,341 @@ try {
       const cxp = Number(sql(`select (select coalesce(sum(valor_total),0) from public.cuentas_por_pagar where numero_contrato = '${numero}') + (select coalesce(sum((payload->>'valor_total')::numeric),0) from public.contrato_obligaciones_previstas where numero_contrato = '${numero}' and clase = 'cxp')`));
       ok(Math.abs(cxp - 2240000) < 0.005, `obligación = neto exacto 2 × 920.000 + 400.000 = 2.240.000: ${dinero(cxp)}`);
     }
+    }
+    if (MODO === "servicios") {
+      // ── SERVICIOS ADICIONALES (asistencia de otro proveedor y otros servicios) en las TRES estructuras. Los importes esperados se calcularon A MANO antes de ejecutar
+      //    (docs/tecnico/comision-programa-461-servicios-adicionales.md); el arnés solo los compara con lo PERSISTIDO. 1 doble + 1 niño, 3 pax, 3 noches (4 días), margen 20 %:
+      //    asistencia 3 × 4 días × 10.000 = 120.000 → venta 150.000 · tour 3 × 80.000 = 240.000 → 300.000 · base del programa 2.500.000 (precio de venta del proveedor, NO se toca).
+      const ASIS = "[461] Asistencia médica", TOUR = "[461] Tour a las islas";
+      const obligaciones = (numero) => sql(`select coalesce(string_agg(t.tipo || '|' || t.valor::numeric || '|' || t.moneda || '|' || coalesce(t.sid, '') || '|' || coalesce(t.cop::numeric::text, ''), ';' order by t.tipo, t.valor::numeric), '') from (select tipo_proveedor as tipo, valor_total::text as valor, moneda, servicio_id::text as sid, valor_cop_costo::text as cop from public.cuentas_por_pagar where numero_contrato = '${numero}' union all select payload->>'tipo_proveedor', payload->>'valor_total', coalesce(payload->>'moneda', 'COP'), payload->>'servicio_id', payload->>'valor_cop_costo' from public.contrato_obligaciones_previstas where numero_contrato = '${numero}') t`).split(";").filter(Boolean).map((r) => { const [tipo, valor, moneda, sid, cop] = r.split("|"); return { tipo, valor: Number(valor), moneda, sid: sid ? Number(sid) : null, cop: cop ? Number(cop) : null }; });
+      const OWN = "[461] Servicio ejemplo del dueño";
+      // Reglas CONFIRMADAS por el dueño: la venta del servicio usa el MK del PROGRAMA (20 %, fee 0; todo porcentaje es margen) y el aliado gana el 50 % de la GANANCIA del servicio ADEMÁS de la comisión base.
+      //   asistencia (3 pax × 4 días × 10.000 = 120.000) → 150.000, ganancia 30.000 → aliado 15.000 · tour (240.000) → 300.000, ganancia 60.000 → 30.000 · ejemplo del dueño (100.000) → 125.000, ganancia 25.000 → 12.500.
+      //   com = comisión TOTAL (programa + servicios); comProg = base × % × participación (base comisionable del proveedor); gServ = ganancia de los servicios (otra base); comServ = 50 % de gServ.
+      const CASOS_S = [
+        { id: "S1", asis: "Sí", n: "S1 SALIDA precio de venta · venta directa · base + ASISTENCIA", prog: 46120, servicios: [ASIS], pvpTotal: 2650000, venta: 2650000, com: 0, costoAsist: 120000, costoRecep: 2300000, obl: [["programa", 2300000], ["asistencia", 120000, 46131]], items: 1, fila: [2, 1, null, null, 2650000], filaTotal: true },
+        { id: "S2", asis: "No", n: "S2 SALIDA precio de venta · venta directa · base + TOUR", prog: 46120, servicios: [TOUR], pvpTotal: 2800000, venta: 2800000, com: 0, costoAsist: 0, costoRecep: 2540000, obl: [["programa", 2300000], ["receptivo", 240000, 46132]], items: 1, fila: [2, 1, null, null, 2800000], filaTotal: true },
+        { id: "S3", asis: "Sí", n: "S3 SALIDA precio de venta · venta directa · base + ASISTENCIA + TOUR", prog: 46120, servicios: [ASIS, TOUR], pvpTotal: 2950000, venta: 2950000, com: 0, costoAsist: 120000, costoRecep: 2540000, obl: [["programa", 2300000], ["asistencia", 120000, 46131], ["receptivo", 240000, 46132]], items: 2, fila: [2, 1, null, null, 2950000], filaTotal: true, inspeccion: true },
+        { id: "S4", asis: "Sí", n: "S4 SALIDA precio de venta · agencia · NETO · base + ASISTENCIA (100.000 del programa + 15.000 de participación = 115.000)", prog: 46120, servicios: [ASIS], aliado: "agencia", nombre: "Agencia Aurora", modo: "NETO", pvpTotal: 2650000, venta: 2535000, com: 115000, comProg: 100000, gServ: 30000, comServ: 15000, base: 2000000, noCom: 500000, costoAsist: 120000, costoRecep: 2300000, obl: [["programa", 2300000], ["asistencia", 120000, 46131]], items: 1, fila: [2, 1, null, null, 2535000], filaTotal: true, inspeccion: true },
+        { id: "S5", asis: "Sí", n: "S5 SALIDA precio de venta · freelance · PVP · base + ASISTENCIA + TOUR (100.000 + 45.000 pendientes)", prog: 46120, servicios: [ASIS, TOUR], aliado: "freelance", nombre: "Freelance Brisa", modo: "PVP", pvpTotal: 2950000, venta: 2950000, com: 145000, comProg: 100000, gServ: 90000, comServ: 45000, base: 2000000, noCom: 500000, costoAsist: 120000, costoRecep: 2540000, obl: [["programa", 2300000], ["asistencia", 120000, 46131], ["receptivo", 240000, 46132]], items: 2, fila: [2, 1, null, null, 2950000], filaTotal: true },
+        { id: "S6", asis: "Sí", n: "S6 HOTEL + VIGENCIA precio de venta · 2 noches adicionales · agencia · NETO · ASISTENCIA por 6 días (120.000 + 22.500 = 142.500)", prog: 46122, hotel: true, extra: 2, servicios: [ASIS], aliado: "agencia", nombre: "Agencia Aurora", modo: "NETO", pvpTotal: 3225000, venta: 3082500, com: 142500, comProg: 120000, gServ: 45000, comServ: 22500, base: 2400000, noCom: 600000, costoAsist: 180000, costoRecep: 2760000, obl: [["programa", 2760000], ["asistencia", 180000, 46131]], items: 1, fila: [2, 1, null, null, 3082500], filaTotal: true, inspeccion: true, confirmar: true },
+        { id: "S7", asis: "Sí", n: "S7 CATEGORÍA neto histórico · venta directa · base + ASISTENCIA (el precio base conserva su markup de siempre)", prog: 46126, servicios: [ASIS], pvpTotal: 2650000, venta: 2650000, com: 0, costoAsist: 120000, costoRecep: 2000000, obl: [["programa", 2000000], ["asistencia", 120000, 46131]], items: 1, fila: [2, 1, null, null, 2650000], filaTotal: true },
+        { id: "S9", asis: "No", n: "S9 SALIDA precio de venta · TOUR OBLIGATORIO (se agrega solo, sin marcarlo)", prog: 46128, servicios: [], pvpTotal: 2800000, venta: 2800000, com: 0, costoAsist: 0, costoRecep: 2540000, obl: [["programa", 2300000], ["receptivo", 240000, 46132]], items: 1, fila: [2, 1, null, null, 2800000], filaTotal: true },
+        { id: "S10", asis: "Sí", n: "S10 HOTEL USD precio de venta · venta directa · ASISTENCIA USD (TRM de costos 4.100)", prog: 46125, hotel: true, extra: 0, usd: true, servicios: ["[461] Asistencia médica USD"], pvpTotal: 2575, venta: 2575, com: 0, costoAsist: 60, costoRecep: 2300, obl: [["programa", 2300], ["asistencia", 60, 46135]], items: 1, fila: [2, 1, null, null, 2575], filaTotal: true, inspeccion: true },
+        // ── EJEMPLO EXACTO DEL DUEÑO: costo 100.000 → venta 125.000 → ganancia 25.000 → aliado 12.500 (y agencia 12.500); obligación con el proveedor del servicio 100.000 ──
+        { id: "S11", asis: "No", n: "S11 EJEMPLO DEL DUEÑO · SALIDA precio de venta · agencia · NETO · servicio de 100.000 → 125.000 (aliado 12.500)", prog: 46120, servicios: [OWN], aliado: "agencia", nombre: "Agencia Aurora", modo: "NETO", pvpTotal: 2625000, venta: 2512500, com: 112500, comProg: 100000, gServ: 25000, comServ: 12500, base: 2000000, noCom: 500000, costoAsist: 0, costoRecep: 2400000, obl: [["programa", 2300000], ["otro", 100000, 46136]], items: 1, fila: [2, 1, null, null, 2512500], filaTotal: true, inspeccion: true },
+        { id: "S11b", asis: "No", n: "S11b EJEMPLO DEL DUEÑO · SALIDA precio de venta · freelance · PVP · se cobra 2.625.000 y 112.500 quedan pendientes", prog: 46120, servicios: [OWN], aliado: "freelance", nombre: "Freelance Brisa", modo: "PVP", pvpTotal: 2625000, venta: 2625000, com: 112500, comProg: 100000, gServ: 25000, comServ: 12500, base: 2000000, noCom: 500000, costoAsist: 0, costoRecep: 2400000, obl: [["programa", 2300000], ["otro", 100000, 46136]], items: 1, fila: [2, 1, null, null, 2625000], filaTotal: true },
+        { id: "S12", asis: "Sí", n: "S12 CATEGORÍA precio de venta (monto fijo no comisionable) · agencia · NETO · base + TOUR (110.000 + 30.000 = 140.000)", prog: 46127, servicios: [TOUR], aliado: "agencia", nombre: "Agencia Aurora", modo: "NETO", pvpTotal: 2800000, venta: 2660000, com: 140000, comProg: 110000, gServ: 60000, comServ: 30000, base: 2200000, noCom: 300000, costoAsist: 0, costoRecep: 2520000, obl: [["programa", 2280000], ["receptivo", 240000, 46132]], items: 1, fila: [2, 1, null, null, 2660000], filaTotal: true },
+        { id: "S13", asis: "Sí", n: "S13 HOTEL USD precio de venta · agencia · NETO · ASISTENCIA USD (100 + 7,50 = 107,50; TRM de costos 4.100)", prog: 46125, hotel: true, extra: 0, usd: true, servicios: ["[461] Asistencia médica USD"], aliado: "agencia", nombre: "Agencia Aurora", modo: "NETO", pvpTotal: 2575, venta: 2467.5, com: 107.5, comProg: 100, gServ: 15, comServ: 7.5, base: 2000, noCom: 500, costoAsist: 60, costoRecep: 2300, obl: [["programa", 2300], ["asistencia", 60, 46135]], items: 1, fila: [2, 1, null, null, 2467.5], filaTotal: true },
+      ];
+      const numerosS = {};
+      const TABLAS_S = ["ventas", "aliados_b2b", "cuentas_por_pagar", "contrato_obligaciones_previstas", "contrato_items", "contrato_pasajeros"];
+      const huella = () => TABLAS_S.map((t) => `${t}=${sql(`select count(*) from public.${t}`)}`).join(" ");
+      // ── FEE BANCARIO NO CERO (política confirmada: ganancia del servicio = venta REDONDEADA − costo − fee; el excedente del redondeo ES ganancia; aliado 50 %). Programas 46140 (COP salida) y 46141 (USD hotel), MK 20 %, fee 5 %.
+      //    Importes calculados A MANO antes de ejecutar (no salen del código bajo prueba):
+      //    COP  servicio 100.000 → /0,8 = 125.000 → /0,95 = 131.578,95 → 132.000 · fee 5 % = 6.600 · ganancia 132.000 − 100.000 − 6.600 = 25.400 · aliado 12.700
+      //         asistencia 120.000 → 150.000 → 157.894,74 → 158.000 · fee 7.900 · ganancia 30.100  | tour 240.000 → 300.000 → 315.789,47 → 316.000 · fee 15.800 · ganancia 60.200 → ganancia total 90.300 · aliado 45.150
+      //    USD  asistencia 60 → 75 → 78,95 → 79 · fee 3,95 · ganancia 79 − 60 − 3,95 = 15,05 · aliado 7,525 → 7,53 (mitad hacia arriba, igual que PostgreSQL)
+      //         servicio 17,65 → 22,0625 → 23,22 → 24 · fee 1,20 · ganancia 24 − 17,65 − 1,20 = 5,15 | ganancia total 20,20 · aliado 10,10 (el redondeo se hace UNA vez sobre el total)
+      //    El precio base del proveedor (2.500.000 / USD 2.500) y su comisión (100.000 / USD 100, base 2.000.000 / USD 2.000) NO cambian por el fee.
+      const CASOS_FEE = [
+        { id: "F1", asis: "No", n: "F1 FEE 5 % · SALIDA COP · agencia · NETO · servicio del dueño 100.000 → 132.000 (aliado 12.700)", prog: 46140, servicios: [OWN], svc: [[OWN, 132000]], aliado: "agencia", nombre: "Agencia Aurora", modo: "NETO", baseProg: 2500000, pvpTotal: 2632000, venta: 2519300, com: 112700, comProg: 100000, gServ: 25400, comServ: 12700, base: 2000000, noCom: 500000, costoAsist: 0, costoRecep: 2400000, obl: [["programa", 2300000], ["otro", 100000, 46136]], items: 1, fila: [2, 1, null, null, 2519300], filaTotal: true, inspeccion: true, confirmar: true },
+        { id: "F2", asis: "Sí", n: "F2 FEE 5 % · SALIDA COP · freelance · PVP · asistencia 158.000 + tour 316.000 (aliado 45.150, pendiente)", prog: 46140, servicios: [ASIS, TOUR], svc: [[ASIS, 158000], [TOUR, 316000]], aliado: "freelance", nombre: "Freelance Brisa", modo: "PVP", baseProg: 2500000, pvpTotal: 2974000, venta: 2974000, com: 145150, comProg: 100000, gServ: 90300, comServ: 45150, base: 2000000, noCom: 500000, costoAsist: 120000, costoRecep: 2540000, obl: [["programa", 2300000], ["asistencia", 120000, 46131], ["receptivo", 240000, 46132]], items: 2, fila: [2, 1, null, null, 2974000], filaTotal: true },
+        { id: "F3", asis: "Sí", n: "F3 FEE 5 % · HOTEL USD · agencia · NETO · asistencia USD 79 (fee 3,95; ganancia 15,05; aliado 7,525 → 7,53)", prog: 46141, hotel: true, extra: 0, usd: true, servicios: ["[461] Asistencia médica USD"], svc: [["[461] Asistencia médica USD", 79]], aliado: "agencia", nombre: "Agencia Aurora", modo: "NETO", baseProg: 2500, pvpTotal: 2579, venta: 2471.47, com: 107.53, comProg: 100, gServ: 15.05, comServ: 7.53, base: 2000, noCom: 500, costoAsist: 60, costoRecep: 2300, obl: [["programa", 2300], ["asistencia", 60, 46135]], items: 1, fila: [2, 1, null, null, 2471.47], filaTotal: true, inspeccion: true, confirmar: true },
+        { id: "F4", asis: "Sí", n: "F4 FEE 5 % · HOTEL USD · freelance · PVP · asistencia 79 + servicio con centavos 24 (ganancia 20,20; aliado 10,10, pendiente)", prog: 46141, hotel: true, extra: 0, usd: true, servicios: ["[461] Asistencia médica USD", "[461] Servicio USD centavos"], svc: [["[461] Asistencia médica USD", 79], ["[461] Servicio USD centavos", 24]], aliado: "freelance", nombre: "Freelance Brisa", modo: "PVP", baseProg: 2500, pvpTotal: 2603, venta: 2603, com: 110.1, comProg: 100, gServ: 20.2, comServ: 10.1, base: 2000, noCom: 500, costoAsist: 60, costoRecep: 2317.65, obl: [["programa", 2300], ["asistencia", 60, 46135], ["otro", 17.65, 46137]], items: 2, fila: [2, 1, null, null, 2603], filaTotal: true },
+      ];
+      const soloFee = !!process.env.R461_FEE;
+      const soloFallo = !!process.env.R461_FALLO_CXP_SERVICIO || soloFee; // con la falla inyectada SOLO se prueba el rollback; con el fee SOLO los casos F (las demás reservas ya tienen su evidencia)
+      const LISTA = soloFee ? CASOS_FEE : (soloFallo ? [] : CASOS_S);
+      for (const c of LISTA) {
+        console.log(`\n### Envío real · ${c.n}`);
+        const ventasAntes = Number(sql("select count(*) from public.ventas")); const t0 = performance.now();
+        await preparar(c, String(c.prog) + String(CASOS_S.indexOf(c)) + "9");
+        const antes = await texto();
+        ok(c.usd ? new RegExp("USD\\s*\\$?\\s*" + String(c.pvpTotal).replace(/\B(?=(\d{3})+(?!\d))/g, ",")).test(antes.replace(/\s+/g, " ")) : antes.replace(/\s+/g, " ").includes(dinero(c.pvpTotal, c.usd)), `pantalla: el total incluye los servicios (${dinero(c.pvpTotal, c.usd)})`);
+        for (const nombre of c.servicios) ok((await evalJs("[...document.querySelectorAll('[data-testid=servicio-precio]')].map((e) => e.innerText).join(' | ')")).length > 0, `pantalla: «${nombre}» muestra su precio`);
+        if (c.svc) {
+          const precios = (await evalJs("[...document.querySelectorAll('[data-testid=servicio-precio]')].map((e) => e.innerText)")).map((t) => digitos(t));
+          for (const [nombre, pvp] of c.svc) ok(precios.includes(pvp), `VISTA PREVIA: «${nombre}» se vende en ${dinero(pvp, c.usd)} (precio redondeado con MK del programa y fee 5 %; en pantalla: ${precios.join(" · ")})`);
+        }
+        if (c.aliado) {
+          ok(digitos(lineaDe(antes, "Base comisionable")) === c.base, `pantalla: base comisionable SOLO del programa base = ${dinero(c.base)} (${lineaDe(antes, "Base comisionable")})`);
+          ok(digitos(lineaDe(antes, "Monto no comisionable (todos los pasajeros)")) === c.noCom, `pantalla: monto no comisionable SOLO del programa base = ${dinero(c.noCom, c.usd)}`);
+          const fil = (tid) => evalJs(`document.querySelector('[data-testid=${tid}]')?.innerText ?? ''`);
+          const num = (t) => (c.usd ? Number(String(t).replace(/[^0-9.]/g, "")) : digitos(t));
+          ok(Math.abs(num(await fil("b2b-participacion-servicios")) - c.comServ) < 0.005 && Math.abs(num(await fil("b2b-ganancia-servicios")) - c.gServ) < 0.005 && Math.abs(num(await fil("b2b-comision-programa")) - c.comProg) < 0.005, `pantalla: comisión del programa ${dinero(c.comProg, c.usd)} (base ${dinero(c.base, c.usd)}) + participación ${dinero(c.comServ, c.usd)} sobre la ganancia de los servicios ${dinero(c.gServ, c.usd)} (otra base)`);
+          ok(Math.abs(num(await fil("b2b-comision")) - c.com) < 0.005, `pantalla: comisión TOTAL ${dinero(c.com, c.usd)}`);
+          ok(Math.abs(num(await fil("b2b-total-exigible")) - (c.modo === "PVP" ? c.pvpTotal : c.venta)) < 0.005, `pantalla: total exigible ${dinero(c.modo === "PVP" ? c.pvpTotal : c.venta, c.usd)}`);
+        }
+        await clicBoton("Generar reserva");
+        const t1 = Date.now();
+        while (Date.now() - t1 < 45_000 && !(await evalJs("location.pathname")).startsWith("/dashboard/contratos/")) await espera(400);
+        const url = await evalJs("location.pathname"); const numero = decodeURIComponent(url.split("/").pop());
+        if (!url.startsWith("/dashboard/contratos/")) {
+          ok(false, `el envío no llegó al contrato; mensaje: ${(await evalJs("[...document.querySelectorAll('p.text-red-600,p.text-amber-700,[role=alert]')].map((e) => e.innerText).join(' / ')")) || "(sin mensaje)"}`);
+          console.log("--- log del servidor (cola) ---\n" + logApp.slice(-2000)); continue;
+        }
+        await espera(2000);
+        numerosS[c.id] = numero;
+        ok(Number(sql("select count(*) from public.ventas")) === ventasAntes + 1, `se creó UN contrato (${numero})`);
+        const v = sql(`select precio_venta||'|'||coalesce(comision_b2b,0)||'|'||coalesce(costo_asistencia,0)||'|'||coalesce(costo_receptivo,0)||'|'||pax||'|'||moneda from public.ventas where numero_contrato = '${numero}'`).split("|");
+        ok(Number(v[0]) === c.venta && Number(v[1]) === c.com, `ventas: precio ${dinero(c.venta, c.usd)} · comisión B2B ${dinero(c.com, c.usd)} (${v.join(" · ")})`);
+        ok(Math.abs(Number(v[2]) - c.costoAsist) < 0.005 && Math.abs(Number(v[3]) - c.costoRecep) < 0.005, `costos del contrato: asistencia ${dinero(c.costoAsist, c.usd)} (su propia columna) · receptivo/programa ${dinero(c.costoRecep, c.usd)} (${v[2]} · ${v[3]})`);
+        if (c.aliado) {
+          const a = sql(`select base_comision||'|'||comision_valor||'|'||coalesce(comision_programa,-1)||'|'||coalesce(base_servicios,-1)||'|'||coalesce(pct_participacion_servicios,-1)||'|'||coalesce(comision_servicios,-1)||'|'||estado from public.aliados_b2b where numero_contrato = '${numero}'`).split("|");
+          ok(Number(a[0]) === c.base && Number(a[1]) === c.com, `aliados_b2b: base comisionable del PROGRAMA ${dinero(c.base, c.usd)} (sin servicios) · comisión total ${dinero(c.com, c.usd)} (${a.join(" · ")})`);
+          ok(Number(a[2]) === c.comProg && Number(a[3]) === c.gServ && Number(a[4]) === 0.5 && Number(a[5]) === c.comServ && Math.abs(Number(a[2]) + Number(a[5]) - Number(a[1])) < 0.005, `aliados_b2b: componentes con SUS DOS bases — programa ${dinero(c.comProg, c.usd)} (base ${dinero(c.base, c.usd)}) + servicios ${dinero(c.comServ, c.usd)} (50 % de la ganancia ${dinero(c.gServ, c.usd)}) = total`);
+          ok(c.modo === "PVP" ? a[6] === "pendiente" : a[6] === "pagada", `estado de la comisión: ${a[6]} (${c.modo === "PVP" ? "PVP: queda pendiente" : "NETO: ya descontada del precio"})`);
+        }
+        const obl = obligaciones(numero);
+        const esperadas = c.obl.map(([tipo, valor, sid]) => `${tipo}|${valor}|${sid ?? ""}`).sort().join(" ; ");
+        const reales = obl.map((o) => `${o.tipo}|${o.valor}|${o.sid ?? ""}`).sort().join(" ; ");
+        ok(esperadas === reales, `obligaciones (cada servicio con SU proveedor y servicio_id): ${reales}  (esperado ${esperadas})`);
+        if (c.usd) ok(obl.every((o) => o.moneda === "USD" && o.cop != null && Math.abs(o.cop - o.valor * 4100) < 0.5), `USD: cada obligación en USD con su equivalente en COP a la TRM de costos 4.100 (${obl.map((o) => o.cop).join(", ")})`);
+        const it = sql(`select count(*)||'|'||coalesce(sum(tarifa_adulto),0) from public.contrato_items where numero_contrato = '${numero}' and descripcion like 'Servicio · %'`).split("|");
+        ok(Number(it[0]) === c.items, `ítems «Servicio · …»: ${it[0]} (venta de los servicios ${it[1]})`);
+        const unidos = sql(`select coalesce(sum(case when modo_precio = 'total' then valor_total when descripcion like 'Servicio · %' then tarifa_adulto else adultos * tarifa_adulto + ninos * tarifa_nino end), 0) from public.contrato_items where numero_contrato = '${numero}'`);
+        ok(Number(unidos) === c.pvpTotal, `la suma de los ítems = PVP total ${dinero(c.pvpTotal, c.usd)} (${unidos})`);
+        console.log(`  recursos: ${Math.round(performance.now() - t0)} ms`);
+        await captura(`servicios_${c.id}_contrato`, ANCHOS[0]);
+        await verDocumento(c, numero, !!c.inspeccion);
+        // Los servicios se DESCRIBEN como incluidos, sin precio propio.
+        if (c.baseProg != null) {
+          const baseItems = Number(sql(`select coalesce(sum(case when modo_precio = 'total' then valor_total else adultos * tarifa_adulto + ninos * tarifa_nino end), 0) from public.contrato_items where numero_contrato = '${numero}' and descripcion not like 'Servicio · %'`));
+          ok(Math.abs(baseItems - c.baseProg) < 0.005, `PRECIO BASE del proveedor SIN CAMBIO por el fee: ${dinero(baseItems, c.usd)} (esperado ${dinero(c.baseProg, c.usd)}); la venta de los servicios entra aparte`);
+          const srvVenta = Number(sql(`select coalesce(sum(tarifa_adulto), 0) from public.contrato_items where numero_contrato = '${numero}' and descripcion like 'Servicio · %'`));
+          ok(Math.abs(srvVenta - (c.pvpTotal - c.baseProg)) < 0.005, `ítems de servicios guardados = ${dinero(c.pvpTotal - c.baseProg, c.usd)} (${srvVenta})`);
+        }
+        await abrir(`/contrato/${encodeURIComponent(numero)}`); await espera(1500);
+        const dt = await texto();
+        ok(c.servicios.every((nombre) => dt.includes(nombre.replace("[461] ", ""))), "documento del cliente: los servicios adicionales se describen como incluidos");
+        ok(!/Servicios adicionales\s*Servicio\s*Pax\s*Valor/i.test(dt), "documento del cliente: sin tabla de servicios con precio");
+        if (c.inspeccion) {
+          await cmd("Emulation.setEmulatedMedia", { media: "print" }); await espera(500);
+          const pdf = await cmd("Page.printToPDF", { printBackground: true, preferCSSPageSize: true });
+          const buf = Buffer.from(pdf.result.data, "base64"); fs.writeFileSync(path.join(EVID, `documento_servicios_${c.id}_${numero}.pdf`), buf);
+          ok(buf.slice(0, 5).toString() === "%PDF-" && buf.length > 10_000, `[PDF] ${c.id}: ${(buf.length / 1024).toFixed(0)} KiB`);
+          await cmd("Emulation.setEmulatedMedia", { media: "" }); await fijarAncho(ANCHOS[0]);
+        }
+      }
+      // CONFIRMACIÓN: las obligaciones PREVISTAS del contrato pendiente S6 se materializan al confirmar (con su servicio_id) y el total pagable no cambia.
+      for (const cc of LISTA.filter((x) => x.confirmar && numerosS[x.id])) {
+        const NUM = numerosS[cc.id];
+        console.log(`\n### Confirmación del contrato ${cc.id} (obligaciones previstas → reales)`);
+        const antesObl = obligaciones(NUM);
+        await abrir(`/dashboard/contratos/${encodeURIComponent(NUM)}`); await espera(1500);
+        ok(await clicBoton("Confirmar venta"), "se pulsa «Confirmar venta»"); await espera(4000);
+        const est = sql(`select estado from public.ventas where numero_contrato = '${NUM}'`);
+        const enCxp = sql(`select count(*) from public.cuentas_por_pagar where numero_contrato = '${NUM}'`);
+        const despObl = sql(`select coalesce(string_agg(tipo_proveedor || '|' || valor_total::numeric || '|' || coalesce(servicio_id::text, ''), ';'), '') from public.cuentas_por_pagar where numero_contrato = '${NUM}'`).split(";").filter(Boolean).map((r) => { const [tipo, valor, sid] = r.split("|"); return { tipo, valor: Number(valor), sid: sid ? Number(sid) : null }; }); // tras confirmar, las previstas quedan como historial: se cuentan SOLO las obligaciones reales
+        ok(est === "confirmado" && Number(enCxp) === antesObl.length, `estado ${est}: ${enCxp} obligaciones reales (antes: ${antesObl.length} previstas)`);
+        const clave = (l) => l.map((o) => `${o.tipo}|${o.valor}|${o.sid ?? ""}`).sort().join(" ; ");
+        ok(clave(despObl) === clave(antesObl), `las obligaciones confirmadas son EXACTAMENTE las previstas (programa y servicio, sin duplicar): antes [${clave(antesObl)}] · después [${clave(despObl)}]`);
+        if (cc.aliado) {
+          const dv = sql(`select precio_venta||'|'||coalesce(comision_b2b, 0) from public.ventas where numero_contrato = '${NUM}'`).split("|");
+          const dc = sql(`select base_comision||'|'||comision_programa||'|'||comision_servicios||'|'||comision_valor from public.aliados_b2b where numero_contrato = '${NUM}'`).split("|").map(Number);
+          ok(Number(dv[0]) === cc.venta && Number(dv[1]) === cc.com, `tras confirmar: precio ${dinero(cc.venta, cc.usd)} y comisión total ${dinero(cc.com, cc.usd)} SIN CAMBIO (${dv.join(" · ")})`);
+          ok(dc[0] === cc.base && Math.abs(dc[1] - cc.comProg) < 0.005 && Math.abs(dc[2] - cc.comServ) < 0.005 && Math.abs(dc[3] - cc.com) < 0.005, `tras confirmar: componentes de la comisión SIN CAMBIO — programa ${dinero(cc.comProg, cc.usd)} (base ${dinero(cc.base, cc.usd)}) + servicios ${dinero(cc.comServ, cc.usd)} = ${dinero(cc.com, cc.usd)} (${dc.join(" · ")})`);
+        }
+      }
+      // RECHAZOS desde la pantalla real: moneda distinta y doble cobro de asistencia. No crean contrato, obligación ni asiento.
+      async function rechazo(c, mensajeRe, etiqueta) {
+        const ventasAntes = Number(sql("select count(*) from public.ventas")); const hAntes = huella();
+        await preparar(c, "8" + String(c.prog));
+        await espera(1500);
+        const t = await texto();
+        ok(mensajeRe.test(t.replace(/\s+/g, " ")), `${etiqueta}: la pantalla lo explica (${(t.match(mensajeRe) ?? [""])[0].slice(0, 90)})`);
+        await clicBoton("Generar reserva"); await espera(2500);
+        ok((await evalJs("location.pathname")).startsWith("/dashboard/reservar") && Number(sql("select count(*) from public.ventas")) === ventasAntes && huella() === hAntes, `${etiqueta}: no se creó contrato, obligación ni ítem`);
+      }
+      if (!soloFallo) await rechazo({ prog: 46127, servicios: [ASIS] }, /ya está incluida en el precio base/, "asistencia ya incluida en el precio base (doble cobro)");
+      if (!soloFallo) await rechazo({ prog: 46125, hotel: true, extra: 0, usd: true, servicios: [ASIS] }, /no hay una regla de conversión definida/, "servicio en COP en un programa en USD");
+      // Programa con la asistencia incluida: otro servicio SÍ se puede agregar y la asistencia no se cobra.
+      if (!soloFallo) {
+        console.log("\n### S8 · asistencia ya incluida en el precio base + TOUR (la asistencia NO se cobra)");
+        const antes = Number(sql("select count(*) from public.ventas"));
+        await preparar({ prog: 46127, servicios: [TOUR] }, "468");
+        const t = await texto();
+        ok(/ya incluido en el precio base/.test(t), "la pantalla informa «ya incluido en el precio base (no se cobra aparte)»");
+        await clicBoton("Generar reserva");
+        const t1 = Date.now();
+        while (Date.now() - t1 < 45_000 && !(await evalJs("location.pathname")).startsWith("/dashboard/contratos/")) await espera(400);
+        const numero = decodeURIComponent((await evalJs("location.pathname")).split("/").pop());
+        ok(Number(sql("select count(*) from public.ventas")) === antes + 1, `se creó UN contrato (${numero})`);
+        const v = sql(`select precio_venta||'|'||coalesce(costo_asistencia,0) from public.ventas where numero_contrato = '${numero}'`).split("|");
+        ok(Number(v[0]) === 2800000 && Number(v[1]) === 0, `S8: 2.500.000 + tour 300.000 = 2.800.000 y SIN costo de asistencia (${v.join(" · ")})`);
+        ok(!obligaciones(numero).some((o) => o.tipo === "asistencia"), "S8: ninguna obligación de asistencia");
+      }
+      // ═════ RONDA 8b · LECTURAS QUE FALLAN: sin configuración/catálogo legibles NO se reserva (ni número, ni contrato, ni registros financieros); un servicio OBLIGATORIO jamás se omite en silencio ═════
+      if (!soloFallo) {
+        const clicUna = (tag, t, nth = 0) => evalJs(`(() => { const l = [...document.querySelectorAll(${JSON.stringify(tag)})].filter((x) => x.innerText.trim().startsWith(${JSON.stringify(t)}) && x.getClientRects().length > 0); const e = l[${nth}]; if (!e) return false; e.click(); return true; })()`);
+        const clicT = async (tag, t, nth = 0) => { const t0 = Date.now(); while (Date.now() - t0 < 12_000) { if (await clicUna(tag, t, nth)) return true; await espera(300); } return false; };
+        const secuencia = () => sql("select last_value::text || '/' || is_called::text from public.contrato_seq_mayorista");
+        const inyecciones = [
+          { n: "la configuración (programa_servicios) no se puede LEER (permiso)", rol: "service_role", tabla: "programa_servicios", poner: "revoke select on public.programa_servicios from service_role", quitar: "grant select on public.programa_servicios to service_role" },
+          { n: "la tabla programa_servicios NO EXISTE para PostgREST (PGRST205: lo que antes se tomaba por «sin servicios»)", poner: "alter table public.programa_servicios rename to programa_servicios_x; notify pgrst, 'reload schema'", quitar: "alter table public.programa_servicios_x rename to programa_servicios; notify pgrst, 'reload schema'", espera: 4000 },
+          { n: "el catálogo de servicios (servicios_adicionales) no se puede leer", tabla: "servicios_adicionales", poner: "revoke select on public.servicios_adicionales from service_role", quitar: "grant select on public.servicios_adicionales to service_role" },
+          { n: "las tarifas por grupo (servicio_tarifa_pax) no se pueden leer", tabla: "servicio_tarifa_pax", poner: "revoke select on public.servicio_tarifa_pax from service_role", quitar: "grant select on public.servicio_tarifa_pax to service_role" },
+          { n: "las vigencias del servicio (servicio_temporadas) no se pueden leer", tabla: "servicio_temporadas", poner: "revoke select on public.servicio_temporadas from service_role", quitar: "grant select on public.servicio_temporadas to service_role" },
+        ];
+        // Programa 46128: servicio OBLIGATORIO (tour). La pantalla se carga SANA; la falla se inyecta DESPUÉS y se pulsa «Generar reserva» (la acción lee la configuración al reservar).
+        await preparar({ prog: 46128, servicios: [] }, "4680");
+        for (const inj of inyecciones) {
+          console.log(`\n### Falla de lectura · ${inj.n}`);
+          const ventasAntes = Number(sql("select count(*) from public.ventas")), sec = secuencia(), h0 = huella();
+          sql(inj.poner); await espera(inj.espera ?? 1500);
+          await clicBoton("Generar reserva"); await espera(4500);
+          const url = await evalJs("location.pathname");
+          const msg = await evalJs("[...document.querySelectorAll('p.text-red-600,p.text-amber-700,[role=alert]')].map((e) => e.innerText).join(' / ')");
+          ok(!url.startsWith("/dashboard/contratos/"), `la acción NO llega a un contrato; mensaje: ${msg.slice(0, 140)}`);
+          ok(/No se pudo|no se pudo|Por seguridad/.test(msg), "el mensaje explica que no se reserva sin leer los servicios");
+          sql(inj.quitar); await espera(inj.espera ?? 1000);
+          ok(Number(sql("select count(*) from public.ventas")) === ventasAntes, "ninguna venta nueva");
+          ok(secuencia() === sec, `la numeración NO se consumió (secuencia ${sec})`);
+          ok(huella() === h0, `ningún registro financiero, ítem, pasajero ni comisión escrito (${huella()})`);
+        }
+        // CONTROL: restaurado todo, el MISMO formulario reserva y el servicio OBLIGATORIO sí se cobra (no se omitió).
+        console.log("\n### Control · todo restaurado: la misma pantalla reserva y el servicio obligatorio se cobra");
+        const antes = Number(sql("select count(*) from public.ventas"));
+        await abrir("/dashboard/reservar/programa/46128");
+        await preparar({ prog: 46128, servicios: [] }, "4681");
+        await clicBoton("Generar reserva");
+        const t1 = Date.now();
+        while (Date.now() - t1 < 45_000 && !(await evalJs("location.pathname")).startsWith("/dashboard/contratos/")) await espera(400);
+        const numeroC = decodeURIComponent((await evalJs("location.pathname")).split("/").pop());
+        ok(Number(sql("select count(*) from public.ventas")) === antes + 1, `se creó UN contrato (${numeroC})`);
+        ok(Number(sql(`select precio_venta from public.ventas where numero_contrato = '${numeroC}'`)) === 2800000 && obligaciones(numeroC).some((o) => o.tipo === "receptivo" && o.valor === 240000 && o.sid === 46132), "el tour OBLIGATORIO se cobró (2.800.000) y tiene su obligación (240.000, servicio 46132)");
+
+        // LAS PÁGINAS TAMBIÉN FALLAN CERRADO: con la lectura rota la reserva no ofrece el formulario y el editor no permite guardar encima.
+        console.log("\n### Páginas con la lectura rota (el usuario autenticado no puede leer programa_servicios)");
+        sql("revoke select on public.programa_servicios from authenticated");
+        await abrir("/dashboard/reservar/programa/46128"); await espera(1500);
+        ok(await evalJs("!!document.querySelector('[data-testid=error-lectura-servicios]') && !document.querySelector('form')"), "la página de reserva muestra el aviso y NO ofrece el formulario");
+        await abrir("/dashboard/producto/programas/46120"); ok(await clicT("button", "Servicios adicionales"), "pestaña «Servicios adicionales»"); await espera(800);
+        ok(await evalJs("!!document.querySelector('[data-testid=servicios-adicionales][role=alert]') && ![...document.querySelectorAll('button')].some((b) => b.innerText.trim() === 'Guardar')"), "el editor muestra el aviso y NO permite guardar (no se escribe una lista vacía encima)");
+        sql("grant select on public.programa_servicios to authenticated"); await espera(500);
+
+        // GUARDADO ATÓMICO DESDE EL EDITOR (sin margen por servicio): cambio de origen, recarga, margen provisional CONSERVADO, y FALLA INYECTADA entre la escritura y el borrado (la configuración queda idéntica).
+        console.log("\n### Editor: guardado atómico sin margen por servicio, margen provisional conservado y falla inyectada entre la escritura y el borrado");
+        const hashCfg = () => sql("select md5(coalesce(string_agg(to_jsonb(t)::text, '|' order by t.id), '')) from public.programa_servicios t");
+        await abrir("/dashboard/producto/programas/46120"); await clicT("button", "Servicios adicionales"); await espera(800);
+        ok(await evalJs("!!document.querySelector('[data-testid=margen-provisional-anterior]') && !document.querySelector('input[aria-label=\"Margen de venta (%)\"]')"), "el editor NO tiene campo de margen por servicio y avisa que el margen provisional anterior se conserva pero no se usa");
+        const origen = (i, v) => evalJs(`(() => { const el = document.querySelectorAll('select[aria-label="Origen de la inclusión"]')[${i}]; if (!el) return false; Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, "value").set.call(el, ${JSON.stringify(v)}); el.dispatchEvent(new Event("change", { bubbles: true })); return true; })()`);
+        const idAntes = sql("select id from public.programa_servicios where programa_id = 46120 and servicio_id = 46131");
+        ok(await origen(0, "obligatorio"), "se cambia el origen de la asistencia a «Obligatorio»"); await espera(300);
+        ok(await clicT("button", "Guardar"), "se pulsa «Guardar»"); await espera(3500);
+        ok(sql("select origen from public.programa_servicios where programa_id = 46120 and servicio_id = 46131") === "obligatorio" && sql("select id from public.programa_servicios where programa_id = 46120 and servicio_id = 46131") === idAntes, "tras guardar: origen «obligatorio» y la fila CONSERVA su id");
+        ok(Number(sql("select pct_mk from public.programa_servicios where programa_id = 46120 and servicio_id = 46131")) === 0.2 && Number(sql("select pct_mk from public.programa_servicios where programa_id = 46120 and servicio_id = 46133")) === 0.25, "el margen provisional anterior (0,20 y 0,25) quedó INTACTO: sin pérdida de datos");
+        await abrir("/dashboard/producto/programas/46120"); await clicT("button", "Servicios adicionales"); await espera(800);
+        ok((await evalJs("document.querySelectorAll('select[aria-label=\"Origen de la inclusión\"]')[0]?.value")) === "obligatorio", "tras recargar la pestaña muestra «obligatorio»");
+        const h0 = hashCfg();
+        sql("create or replace function public.t461_falla_borrado_srv() returns trigger language plpgsql as $f$ begin raise exception 'FALLO INYECTADO 461: borrado de servicios' using errcode = 'P0001'; end $f$; create trigger t461_falla_borrado_srv before delete on public.programa_servicios for each row execute function public.t461_falla_borrado_srv()");
+        ok(await origen(0, "opcional"), "se vuelve a «Opcional» (se escribirá) …");
+        ok(await evalJs("(() => { const b = [...document.querySelectorAll('[data-testid=fila-servicio-programa] button[aria-label=Quitar]')].pop(); if (!b) return false; b.click(); return true; })()"), "… y se QUITA el último servicio (se borrará)"); await espera(300);
+        ok(await clicT("button", "Guardar"), "se pulsa «Guardar»"); await espera(3500);
+        const errUi = await evalJs("[...document.querySelectorAll('span.text-red-600,p.text-red-600,[role=alert]')].map((e) => e.innerText).join(' / ')");
+        ok(/FALLO INYECTADO/.test(errUi) || /No se pudo guardar/.test(errUi), `la pantalla informa el error: ${errUi.slice(0, 120)}`);
+        ok(hashCfg() === h0, `la configuración anterior (TODAS las filas, incluidos los márgenes provisionales) quedó IDÉNTICA byte a byte (hash ${h0})`);
+        sql("drop trigger t461_falla_borrado_srv on public.programa_servicios");
+      }
+      // FALLO INYECTADO en la obligación del servicio: la reserva falla y NO queda contrato, ítems, obligaciones ni asientos.
+      if (process.env.R461_FALLO_CXP_SERVICIO) {
+        console.log("\n### Falla inyectada al registrar la obligación del servicio de asistencia");
+        const ventasAntes = Number(sql("select count(*) from public.ventas")); const hAntes = huella();
+        await preparar({ prog: 46120, servicios: [ASIS] }, "4670");
+        await clicBoton("Generar reserva"); await espera(6000);
+        const url = await evalJs("location.pathname");
+        const msg = await evalJs("[...document.querySelectorAll('p.text-red-600,p.text-amber-700,[role=alert]')].map((e) => e.innerText).join(' / ')");
+        ok(!url.startsWith("/dashboard/contratos/"), `el envío NO llega a un contrato; mensaje: ${msg}`);
+        ok(Number(sql("select count(*) from public.ventas")) === ventasAntes, "ninguna venta nueva (el contrato se revirtió)");
+        ok(huella() === hAntes, `sin ítems, obligaciones, pasajeros ni comisión huérfanos (${huella()})`);
+      }
+    }
+    if (MODO === "asistencia") {
+      // ── ASISTENCIA POR DÍA DENTRO DEL PRECIO (programa histórico de NETO) y FALLA INYECTADA en la actualización de ventas.asistencia_medica ──
+      // Programa 46143 (real_461_asistencia.sql): 2 adultos en 1 doble, 3 noches, MK 20 %, asistencia 10.000/día. Importes calculados A MANO antes de ejecutar:
+      //   PVP por persona (910.000 + 10.000 × 3) / 0,8 = 1.175.000 → 2.350.000 · costo de asistencia que el precio cubre 2 × 30.000 = 60.000 (sin obligación aparte fuera del modo hotel)
+      //   obligación con el proveedor 2 × 910.000 = 1.820.000 · comisión agencia: base 2 × 900.000 = 1.800.000 × 10 % × 0,5 = 90.000 · NETO 2.350.000 − 90.000 = 2.260.000
+      const FALLO = !!process.env.R461_FALLO_ASISTENCIA, SIN363 = !!process.env.R461_SIN_363;
+      const N1 = { id: "N1", asis: "Sí", n: "N1 SALIDA NETO histórico con asistencia por día · venta directa", prog: 46143, sinNino: true, venta: 2350000, com: 0, cxp: 1820000, fila: [2, 0, 1175000, 0, 2350000], inspeccion: true };
+      const N2 = { id: "N2", asis: "Sí", n: "N2 SALIDA NETO histórico con asistencia por día · agencia · NETO", prog: 46143, sinNino: true, aliado: "agencia", nombre: "Agencia Aurora", modo: "NETO", venta: 2260000, com: 90000, base: 1800000, cxp: 1820000, fila: [2, 0, null, null, 2260000], filaTotal: true, inspeccion: true };
+      const TABLAS = ["ventas", "aliados_b2b", "cuentas_por_pagar", "contrato_obligaciones_previstas", "contrato_items", "contrato_pasajeros", "contrato_condiciones", "contrato_financiero_pendiente", "contrato_resumen_precios"];
+      const huellaT = () => TABLAS.map((t) => `${t}=${sql(`select count(*) from public.${t}`)}`).join(" ");
+      const esperarFicha = async () => { const t = Date.now(); while (Date.now() - t < 45_000 && !(await evalJs("location.pathname")).startsWith("/dashboard/contratos/")) await espera(400); return (await evalJs("location.pathname")).startsWith("/dashboard/contratos/"); };
+      const mensaje = () => evalJs("[...document.querySelectorAll('p.text-red-600,[role=alert]')].map((e) => e.innerText).join(' / ')");
+      async function verificar(c, numero) {
+        const v = sql(`select precio_venta||'|'||coalesce(comision_b2b,0)||'|'||coalesce(costo_receptivo,0)||'|'||coalesce(costo_asistencia,0)||'|'||coalesce(asistencia_medica::text,'null')||'|'||moneda||'|'||pax||'|'||estado from public.ventas where numero_contrato = '${numero}'`).split("|");
+        ok(Number(v[0]) === c.venta && Number(v[1]) === c.com, `ventas: precio ${dinero(c.venta)} · comisión ${dinero(c.com)} (${v.join(" · ")})`);
+        ok(Number(v[2]) === c.cxp && Number(v[3]) === 0, `costos: receptivo/programa ${dinero(c.cxp)} y SIN costo de asistencia aparte (la asistencia por día va dentro del precio y del neto fuera del modo hotel): ${v[2]} · ${v[3]}`);
+        ok(v[4] === "true", `COBERTURA GUARDADA: ventas.asistencia_medica = true (${v[4]})`);
+        ok(v[5] === "COP" && Number(v[6]) === 2, `COP, 2 pasajeros (${v[5]} · ${v[6]})`);
+        const ob = sql(`select coalesce(string_agg(t.tipo || '|' || t.valor::numeric, ';' order by t.tipo), '') from (select tipo_proveedor as tipo, valor_total::text as valor from public.cuentas_por_pagar where numero_contrato = '${numero}' union all select payload->>'tipo_proveedor', payload->>'valor_total' from public.contrato_obligaciones_previstas where numero_contrato = '${numero}' and clase = 'cxp') t`);
+        ok(ob === `programa|${c.cxp}`, `obligaciones: UNA con el proveedor del programa por ${dinero(c.cxp)} y ninguna de asistencia (${ob})`);
+        const hijas = sql(`select (select count(*) from public.contrato_items where numero_contrato = '${numero}')||'|'||(select count(*) from public.contrato_pasajeros where numero_contrato = '${numero}')`).split("|").map(Number);
+        ok(hijas[0] >= 1 && hijas[1] === 2, `hijas completas: ${hijas[0]} ítem(s) y ${hijas[1]} pasajeros`);
+        if (c.aliado) {
+          const a = sql(`select base_comision||'|'||comision_valor||'|'||estado||'|'||count(*) over () from public.aliados_b2b where numero_contrato = '${numero}'`).split("|");
+          ok(Number(a[0]) === c.base && Number(a[1]) === c.com && a[2] === "pagada" && Number(a[3]) === 1, `comisión B2B: UNA fila, base ${dinero(c.base)} · comisión ${dinero(c.com)} · NETO ya descontada (${a.join(" · ")})`);
+        } else ok(Number(sql(`select count(*) from public.aliados_b2b where numero_contrato = '${numero}'`)) === 0, "venta directa: sin comisión B2B");
+      }
+      if (!FALLO) {
+        for (const c of [N1, N2]) {
+          console.log(`\n### Envío real · ${c.n}`);
+          const antes = Number(sql("select count(*) from public.ventas"));
+          await preparar(c, "46143" + c.id);
+          await clicBoton("Generar reserva");
+          const llego = await esperarFicha();
+          if (!llego) { ok(false, `el envío no llegó a la ficha; mensaje: ${(await mensaje()) || "(sin mensaje)"}`); console.log(logApp.slice(-2500)); continue; }
+          const numero = decodeURIComponent((await evalJs("location.pathname")).split("/").pop()); await espera(2000);
+          ok(Number(sql("select count(*) from public.ventas")) === antes + 1, `se creó UN contrato (${numero})`);
+          await verificar(c, numero);
+          await verDocumento(c, numero, true);
+        }
+      } else {
+        // FALLA INYECTADA solo en la actualización de ventas.asistencia_medica (reserva B2B: la venta ya existe cuando se intenta marcar la cobertura).
+        const c = N2;
+        console.log(`\n### Falla inyectada en ventas.asistencia_medica · ${c.n}${SIN363 ? " · SIN la migración 363 (la reversión también falla)" : ""}`);
+        const ventasAntes = Number(sql("select count(*) from public.ventas")); const tablasAntes = huellaT();
+        await preparar(c, "46143F");
+        await clicBoton("Generar reserva");
+        const llego = await esperarFicha();
+        ok(!llego, "la reserva NO llega a la ficha: falló");
+        const msg = await mensaje();
+        ok(/No fue posible guardar la reserva/.test(msg), `el mensaje es accionable: «${msg.slice(0, 170)}»`);
+        ok(/error_asistencia_medica_venta/.test(logApp), "el servidor registró el fallo técnico con su etapa «error_asistencia_medica_venta»");
+        if (SIN363) {
+          // La reversión también falla: contrato «a medias» con aviso nombrado y reenvío bloqueado.
+          const alerta = await evalJs("document.querySelector('[data-testid=contrato-incompleto]')?.innerText ?? ''");
+          const botonOff = await evalJs("[...document.querySelectorAll('button')].find((b) => /Generar reserva/.test(b.innerText))?.disabled === true");
+          ok(/quedó creado a medias/.test(msg) && /DTM-\d+/.test(msg), "el mensaje nombra el contrato que quedó a medias");
+          ok(/no se puede reenviar/.test(alerta) && /segundo contrato/.test(alerta), `aviso en pantalla: «${alerta.slice(0, 140)}»`);
+          ok(botonOff === true, "el botón «Generar reserva» queda inhabilitado");
+          const numMedias = (msg.match(/DTM-\d+/) ?? [""])[0];
+          const medias = sql(`select numero_contrato||'|'||estado||'|'||coalesce(asistencia_medica::text,'null') from public.ventas where numero_contrato = '${numMedias}'`).split("|");
+          ok(Number(sql("select count(*) from public.ventas")) === ventasAntes + 1 && medias[0] === numMedias && medias[1] === "pendiente" && medias[2] !== "true", `queda UN contrato pendiente (el nombrado en el aviso, ${numMedias}) sin cobertura marcada, para revisar (${medias.join(" · ")})`);
+          const ventasBloqueo = Number(sql("select count(*) from public.ventas"));
+          await evalJs("document.querySelector('form').requestSubmit()"); await espera(2500);
+          ok(Number(sql("select count(*) from public.ventas")) === ventasBloqueo, `un segundo envío (requestSubmit) NO crea otro contrato (ventas = ${ventasBloqueo})`);
+          for (const a of ANCHOS) { await fijarAncho(a); await captura(`bloqueo_asistencia_${a.n}`, a); }
+          await fijarAncho(ANCHOS[0]);
+        } else {
+          ok(!/quedó creado a medias/.test(msg), "la reversión automática SÍ pudo deshacer el contrato (no queda «creado a medias»)");
+          const tablasDespues = huellaT();
+          ok(tablasDespues === tablasAntes, `NADA quedó: ni contrato, ni comisión, ni pasajeros, ni ítems, ni obligaciones (antes = después: ${tablasDespues})`);
+          await captura("falla_asistencia_error", ANCHOS[0]);
+          // REINTENTO: se quita la falla y se reenvía el MISMO formulario → exactamente UNA reserva completa.
+          sql("drop trigger t461_falla_asistencia on public.ventas");
+          await clicBoton("Generar reserva");
+          const creado = await esperarFicha();
+          ok(creado, "el reintento llega a la ficha del contrato");
+          if (creado) {
+            const numero = decodeURIComponent((await evalJs("location.pathname")).split("/").pop()); await espera(2000);
+            ok(Number(sql("select count(*) from public.ventas")) === ventasAntes + 1 && Number(sql("select count(*) from public.aliados_b2b where numero_contrato = '" + numero + "'")) === 1, `el reintento crea EXACTAMENTE un contrato (${numero}) y UNA comisión (ventas ${ventasAntes} → ${ventasAntes + 1})`);
+            await verificar(c, numero);
+            await verDocumento(c, numero, true);
+          }
+        }
+      }
     }
     if (MODO === "editores") {
       // ── RONDA 6 · EDITORES EN EL NAVEGADOR: programa NUEVO y EXISTENTE en las TRES estructuras (categoría, salida, hotel + vigencia): elegir «Precio de venta del proveedor»,
@@ -1020,6 +1460,7 @@ try {
 } finally {
   const log = await registroGw().catch(() => []);
   const porRuta = {}; for (const x of log) { const k = `${x.m} ${x.ruta.split("?")[0]}`; porRuta[k] = (porRuta[k] ?? 0) + 1; }
+  for (const f of fallidasDetalle) console.log(`  petición fallida: ${f}`);
   console.log(`RED DEL NAVEGADOR: ${red.reqs} peticiones, ${(red.bytes / 1024).toFixed(0)} KiB, ${red.errores} fallidas; pasarela (Auth+REST): ${log.length} peticiones`);
   console.log("pasarela por ruta (top): " + Object.entries(porRuta).sort((a, b) => b[1] - a[1]).slice(0, 8).map(([k, v]) => `${k}×${v}`).join(" · "));
   try { ws.close(); } catch { /* cerrado */ }

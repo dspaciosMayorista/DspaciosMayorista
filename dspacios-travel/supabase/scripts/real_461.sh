@@ -49,10 +49,12 @@ echo "GoTrue real listo (migraciones propias aplicadas sobre auth)"
 
 # Migraciones del PR sobre la copia y semilla sintética: DESPUÉS de GoTrue, para que auth.users tenga las columnas reales y la semilla cree contraseña e identidad.
 M363="$MIG/20260601000363_revertir_contrato_incompleto_guardas.sql"; [ -n "${OMITIR_363:-}" ] && M363=""   # OMITIR_363=1 → baseline: reproduce el fallo de la reversión
-for f in "$MIG/20260601000361_programa_comision_b2b_actor_base.sql" "$MIG/20260601000362_avisos_tipo_check_union.sql" ${M363:+"$M363"} "$MIG/20260601000364_programa_salidas_pvp_proveedor.sql" "$MIG/20260601000365_programa_hotel_vigencia_pvp_proveedor.sql" "$MIG/20260601000366_programa_pvp_proveedor_conserva_tarifas.sql" "$AQUI/seed_461_comision_programa.sql" "$AQUI/real_461_nino.sql" "$AQUI/real_461_estructuras.sql"; do
+for f in "$MIG/20260601000361_programa_comision_b2b_actor_base.sql" "$MIG/20260601000362_avisos_tipo_check_union.sql" ${M363:+"$M363"} "$MIG/20260601000364_programa_salidas_pvp_proveedor.sql" "$MIG/20260601000365_programa_hotel_vigencia_pvp_proveedor.sql" "$MIG/20260601000366_programa_pvp_proveedor_conserva_tarifas.sql" "$MIG/20260601000367_programa_servicios_adicionales.sql" "$MIG/20260601000368_programa_guardar_servicios_atomico.sql" "$MIG/20260601000369_programa_servicios_participacion_aliado.sql" "$AQUI/seed_461_comision_programa.sql" "$AQUI/real_461_nino.sql" "$AQUI/real_461_estructuras.sql" "$AQUI/real_461_servicios.sql" "$AQUI/real_461_fee.sql" "$AQUI/real_461_asistencia.sql"; do
   ERR="$($PS -d "$DB" < "$f" 2>&1)" || { echo "No se pudo cargar $f"; echo "$ERR" | tail -6; exit 2; }
 done
 $PS -d "$DB" -c "create or replace function auth.uid() returns uuid language sql stable as \$f\$ select coalesce(nullif(current_setting('request.jwt.claim.sub', true), ''), (nullif(current_setting('request.jwt.claims', true), '')::jsonb ->> 'sub'))::uuid \$f\$" >/dev/null
+[ -n "${INYECTAR_FALLO_CXP_SERVICIO:-}" ] && { $PS -d "$DB" -f - < "$AQUI/real_461_inyectar_fallo_cxp.sql" >/dev/null && echo "FALLO INYECTADO en la obligación de asistencia (solo en la copia desechable)"; }
+[ -n "${INYECTAR_FALLO_ASISTENCIA:-}" ] && { $PS -d "$DB" -f - < "$AQUI/real_461_inyectar_fallo_asistencia.sql" >/dev/null && echo "FALLO INYECTADO en ventas.asistencia_medica (solo en la copia desechable)"; }
 [ -n "${INYECTAR_FALLO_PASAJEROS:-}" ] && { $PS -d "$DB" -f - < "$AQUI/real_461_inyectar_fallo.sql" >/dev/null && echo "FALLO INYECTADO en contrato_pasajeros (solo en la copia desechable)"; }
 docker run -d --name "$REST" --network "$RED" --memory 160m -p "127.0.0.1:$P_REST:3000" \
   -e "PGRST_DB_URI=postgres://authenticator:$CLAVE@real461_pg:5432/$DB" -e PGRST_DB_SCHEMAS=public -e PGRST_DB_ANON_ROLE=anon -e "PGRST_JWT_SECRET=$SECRETO" -e PGRST_DB_USE_LEGACY_GUCS=false -e PGRST_DB_MAX_ROWS=1000 "$IMG_REST" >/dev/null
@@ -63,4 +65,4 @@ done
 [ "$OK" = 1 ] || { echo "PostgREST no arrancó"; docker logs "$REST" 2>&1 | tail -10; exit 2; }
 echo "PostgREST real listo contra $DB"
 mkdir -p "$EVID"
-R461_FALLO_PASAJEROS="${INYECTAR_FALLO_PASAJEROS:-}" R461_SIN_363="${OMITIR_363:-}" R461_PS="$PS -d $DB" R461_EVID="$EVID" R461_PG="$CT" R461_DB="$DB" node --experimental-strip-types supabase/scripts/real_461.mjs "${MODO:-recorrer}" 2>&1 | grep -v ExperimentalWarning | grep -v "^(node:" | grep -v "Use .node"
+R461_FALLO_PASAJEROS="${INYECTAR_FALLO_PASAJEROS:-}" R461_FALLO_CXP_SERVICIO="${INYECTAR_FALLO_CXP_SERVICIO:-}" R461_SIN_363="${OMITIR_363:-}" R461_FEE="${SOLO_FEE:-}" R461_FALLO_ASISTENCIA="${INYECTAR_FALLO_ASISTENCIA:-}" R461_PS="$PS -d $DB" R461_EVID="$EVID" R461_PG="$CT" R461_DB="$DB" node --experimental-strip-types supabase/scripts/real_461.mjs "${MODO:-recorrer}" 2>&1 | grep -v ExperimentalWarning | grep -v "^(node:" | grep -v "Use .node"

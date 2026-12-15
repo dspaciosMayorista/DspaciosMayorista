@@ -19,6 +19,15 @@ export default async function ReservarProgramaPage({ params }: { params: Promise
   const det = await getProgramaDetalle(sb, id);
   if (!det) notFound();
 
+  // #461 (migraciones 367/368): servicios adicionales configurados (solo qué son y su origen; los márgenes y costos nunca salen del servidor). FALLA CERRADO: si no se pueden leer, NO se muestra el
+  // formulario (un servicio obligatorio no se puede ocultar en silencio); el servidor tampoco reserva sin leerlos.
+  const { data: cfgServ, error: errCfgServ } = await sb.from("programa_servicios").select("servicio_id, origen").eq("programa_id", id).order("orden");
+  const idsServ = (cfgServ ?? []).map((c) => c.servicio_id);
+  const { data: srvRows, error: errSrvRows } = idsServ.length ? await sb.from("servicios_adicionales").select("id, nombre, categoria").in("id", idsServ) : { data: [] as { id: number; nombre: string; categoria: string | null }[], error: null };
+  const errorServicios = !!(errCfgServ || errSrvRows) || (srvRows ?? []).length !== new Set(idsServ).size;
+  const nombreServ = new Map((srvRows ?? []).map((x) => [x.id, x]));
+  const serviciosPrograma = (cfgServ ?? []).map((c) => ({ servicioId: c.servicio_id, nombre: nombreServ.get(c.servicio_id)?.nombre ?? `Servicio #${c.servicio_id}`, categoria: nombreServ.get(c.servicio_id)?.categoria ?? "otro", origen: c.origen }));
+
   const { data: asesoresRows } = await sb.from("asesores").select("nombre, email").order("nombre");
   const asesores = (asesoresRows ?? [])
     .filter((a): a is { nombre: string; email: string } => !!a.email)
@@ -66,7 +75,11 @@ export default async function ReservarProgramaPage({ params }: { params: Promise
         {det.programa.dias ? ` · ${det.programa.dias} días / ${det.programa.noches ?? ""} noches` : ""} · {det.programa.moneda}
       </p>
 
-      {modoHotel && !estancia?.ok ? (
+      {errorServicios ? (
+        <p role="alert" data-testid="error-lectura-servicios" className="rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">
+          No se pudo leer la configuración de servicios adicionales de este programa. Por seguridad no se puede reservar sin ella: recarga la página; si el problema continúa, avisa a soporte.
+        </p>
+      ) : modoHotel && !estancia?.ok ? (
         <p role="alert" className="rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800">
           No se pudieron cargar los hoteles y precios del programa. Inténtalo de nuevo en unos minutos.
         </p>
@@ -95,6 +108,7 @@ export default async function ReservarProgramaPage({ params }: { params: Promise
           nochesIncluidas={modoHotel && incluidas.ok ? incluidas.noches : null}
           errorPrograma={modoHotel && !incluidas.ok ? incluidas.error : null}
           itinerario={det.dias}
+          serviciosPrograma={serviciosPrograma}
           aliados={aliados}
           blackouts={det.blackouts}
           errorItinerarioPrograma={estadoItinerario(det.dias, det.programa.dias ?? null).mensaje}

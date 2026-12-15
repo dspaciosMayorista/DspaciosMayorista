@@ -25,6 +25,9 @@ import {
   type CambioPrecioPrograma,
   type EstanciaEntrada,
 } from "@/lib/programas/precioReserva57";
+import { liquidarServiciosPrograma, coberturaAsistencia, type LineaServicioPrograma } from "@/lib/programas/serviciosAdicionales461";
+import { cargarServiciosPrograma, type ProveedorServicio } from "@/lib/programas/serviciosAdicionalesDatos461";
+import { cxpDeServicios, costosDeServicios, itemsDeServicios } from "@/lib/programas/obligacionesServicios461";
 import {
   ETIQUETA_MODALIDAD,
   MAX_NOCHES_ADICIONALES,
@@ -116,8 +119,8 @@ import type { ComponenteSnapshot } from "@/lib/cotizacion/snapshotCondiciones";
 import { abiertaConSalidaPasada, cotizacionVencida, hoyBogota, MENSAJE_COTIZACION_VENCIDA, MENSAJE_SALIDA_PASADA, resolverVigenciaCotizacion } from "@/lib/cotizacion/vigencia";
 import { fechaNegocio } from "@/lib/fechaNegocio";
 import { resolverAliadoReserva, planComisionReserva, registrarComisionReserva, redondearComisionOrdinaria, type ModoCompra, type PlanComisionReserva } from "@/lib/reservar/comisionReserva";
-import { calcularComisionProgramaVigente, evaluarComisionProgramaConfirmada, type ComisionProgramaB2B, type ComisionProgramaConfirmada, type CambioComisionPrograma } from "@/lib/programas/comisionB2BPrograma";
-import { crearVentaB2BProgramaAtomica } from "@/lib/reservar/comisionProgramaReserva";
+import { calcularComisionProgramaVigente, evaluarComisionProgramaConfirmada, conParticipacionServicios, type ComisionProgramaB2B, type ComisionProgramaConfirmada, type CambioComisionPrograma } from "@/lib/programas/comisionB2BPrograma";
+import { crearVentaB2BProgramaAtomica, PCT_PARTICIPACION_SERVICIOS_B2B } from "@/lib/reservar/comisionProgramaReserva";
 import { aplicaCandadoTerminosB2B, compararTerminosB2BIndividual, type TerminosB2BIndividual } from "@/lib/reservar/terminosB2BIndividual";
 import { asignarRefsPasajeros, AVISO_PERSONAS_PENDIENTES } from "@/lib/personas/cotizacion";
 import { MODO_OFERTA_63, MENSAJE_OFERTA_CAMBIO_63, huellaOferta63 } from "@/lib/reservar/ofertaDinamica63";
@@ -4014,6 +4017,11 @@ export type ReservaProgramaInput = {
    */
   estancia?: { hotelId: number; modalidad: ModalidadServicios; nochesAdicionales: number };
   /**
+   * #461 — servicios adicionales OPCIONALES que el comprador agrega al programa base (ids de `programa_servicios` con origen «opcional»). Los obligatorios se agregan solos y los
+   * «incluidos en el precio base» no se eligen. El servidor recalcula su venta, su costo y su obligación con el proveedor DEL SERVICIO; el precio base no cambia.
+   */
+  serviciosAdicionales?: number[];
+  /**
    * #88 — TRM de COSTOS (pesos por dólar), solo programas por hotel y vigencia en USD: la ingresa el personal interno, se pide y valida ANTES de
    * numerar y se congela en el registro de costo y en cada CxP en USD (modelo de la 236). Distinta de cualquier TRM de cobro. En COP se ignora.
    */
@@ -4094,6 +4102,32 @@ export async function terminosB2BPrograma(input: ReservaProgramaInput): Promise<
   const res = await reservarProgramaInterno(input, flujoId, crearMedidor("reservar_programa", flujoId), crearEstadoFlujo(), salida);
   if (salida.terminos) return { ok: true, terminos: salida.terminos, comisionPrograma: salida.comisionPrograma };
   return { ok: false, error: res.ok ? "No se pudieron calcular los términos." : res.error };
+}
+
+/** #461 — Venta de los servicios adicionales de un programa para la selección actual (SOLO lectura; nunca devuelve costos ni márgenes). El servidor vuelve a calcularlo todo al reservar. */
+export type CotizacionServiciosPrograma =
+  | { ok: true; lineas: { servicioId: number; nombre: string; categoria: string; origen: "opcional" | "obligatorio"; pvp: number }[]; incluidosEnBase: { servicioId: number; nombre: string }[]; totalPvp: number }
+  | { ok: false; error: string };
+// identidad:n/a — solo lectura: no escribe tablas del contrato
+export async function cotizarServiciosPrograma(input: { programaId: number; fechaIda: string; nochesViaje: number; paxConSilla: number; infantes: number; seleccion: number[] }): Promise<CotizacionServiciosPrograma> {
+  const sb = await createClient(); // identidad:n/a — solo lectura
+  const { data: { user } } = await sb.auth.getUser();
+  if (!user) return { ok: false, error: "Inicia sesión para cotizar los servicios adicionales." };
+  if (!input.fechaIda || !(Number(input.paxConSilla) > 0)) return { ok: true, lineas: [], incluidosEnBase: [], totalPvp: 0 };
+  if (!process.env.SUPABASE_SERVICE_ROLE_KEY) return { ok: false, error: "No se pueden cotizar los servicios adicionales: falta la clave de servicio del servidor." };
+  const { data: prog, error: pe } = await sb.from("programas").select("moneda, pct_mk, pct_fee_tarjeta, modo_precio_matriz, asistencia_medica_dia").eq("id", input.programaId).maybeSingle();
+  if (pe || !prog) return { ok: false, error: "Programa no encontrado." };
+  const admin = createAdminClient(); // identidad:n/a — lectura de configuración/catálogo
+  const d = await cargarServiciosPrograma(admin, input.programaId);
+  if (!d.ok) return { ok: false, error: d.error };
+  const r = liquidarServiciosPrograma({
+    programa: { moneda: prog.moneda, pct_mk: prog.pct_mk, pct_fee_tarjeta: prog.pct_fee_tarjeta, modo_precio_matriz: prog.modo_precio_matriz, asistencia_medica_dia: prog.asistencia_medica_dia },
+    configs: d.datos.configs, seleccion: (input.seleccion ?? []).map((x) => Number(x)), catalogo: d.datos.catalogo, tarifas: d.datos.tarifas,
+    fechaViaje: new Date(`${input.fechaIda}T00:00:00`), nochesViaje: Math.max(0, Math.trunc(Number(input.nochesViaje) || 0)),
+    paxConSilla: Math.max(0, Math.trunc(Number(input.paxConSilla) || 0)), infantes: Math.max(0, Math.trunc(Number(input.infantes) || 0)),
+  });
+  if (!r.ok) return { ok: false, error: r.error };
+  return { ok: true, lineas: r.lineas.map((l) => ({ servicioId: l.servicioId, nombre: l.nombre, categoria: l.categoria, origen: l.origen, pvp: l.pvp })), incluidosEnBase: r.incluidosEnBase, totalPvp: r.totalPvp };
 }
 
 async function reservarProgramaInterno(
@@ -4369,7 +4403,9 @@ async function reservarProgramaInterno(
   // El mensaje NO lleva cifras de costo (neto del proveedor, costo atribuible): el rol `venta`
   // también reserva programas y no debe verlas; tampoco se loguean (los logs no llevan datos de negocio).
   if (!liq.ok) return _rechazarValidacionPrograma({ ok: false, error: liq.error });
-  const { precioVenta, costoNeto, totalPax } = liq;
+  const { costoNeto, totalPax } = liq;
+  // #461: el precio base (`liq.precioVenta`) NO cambia; los servicios adicionales (si los hay) se SUMAN más abajo.
+  let precioVenta = liq.precioVenta;
   if (totalPax <= 0) return _rechazarValidacionPrograma({ ok: false, error: "Debe haber al menos un pasajero." });
   const numInfantes = Math.max(0, Math.trunc(Number(input.infantes) || 0));
 
@@ -4496,6 +4532,56 @@ async function reservarProgramaInterno(
   const blackoutViaje = blackoutQueAplica(blackoutsPrograma, rangoDelViaje, "viaje");
   if (blackoutViaje) return _rechazarValidacionPrograma({ ok: false, error: mensajeBlackout(blackoutViaje, rangoDelViaje) });
 
+  // 3.b3) #461 — SERVICIOS ADICIONALES (asistencia de otro proveedor, tours…). El precio base ya está liquidado y NO se toca: aquí solo se calculan los servicios, que se SUMAN al total. Cada uno
+  //        lleva SU costo, SU margen guardado y SU proveedor; la comisión B2B del programa NO los incluye. Antes de numerar: un servicio mal configurado o con doble cobro no se reserva.
+  const serviciosSeleccion = Array.isArray(input.serviciosAdicionales) ? input.serviciosAdicionales.map((x) => Number(x)) : [];
+  let lineasServicios: LineaServicioPrograma[] = [];
+  let proveedoresServicios = new Map<number, ProveedorServicio>();
+  let incluidosEnBaseServicios: { servicioId: number; nombre: string; categoria: string }[] = [];
+  // #461 (reglas confirmadas por el dueño): el aliado gana el 50 % de la GANANCIA de los servicios (venta − costo − fee), además de la comisión base del programa; son DOS bases y DOS cálculos distintos.
+  let gananciaServicios = 0;
+  let participacionServicios = 0;
+  // FALLA CERRADO: sin la clave de servicio o con cualquier error de lectura de la configuración/catálogo NO se reserva (antes de numerar y de toda escritura). Omitir la lectura dejaría
+  // pasar un servicio OBLIGATORIO sin cobro ni obligación.
+  if (!process.env.SUPABASE_SERVICE_ROLE_KEY) {
+    return _errorValidacionPrograma("falta_clave_servicio_servicios", new Error("SUPABASE_SERVICE_ROLE_KEY no configurada"));
+  } else {
+    const dsv = await cargarServiciosPrograma(createAdminClient(), input.programaId); // identidad:n/a — lectura de configuración/catálogo: no escribe tablas del contrato
+    if (!dsv.ok) {
+      // Fallo TÉCNICO de lectura (no un rechazo comercial): se registra como error, se eleva el total y NO se numera ni se escribe nada.
+      registrarEtapa("reservar_programa", flujoId, "validacion_programa", Math.round(performance.now() - _tValidacionProg0), "error");
+      registrarErrorTecnico("reservar_programa", flujoId, "validacion_programa", "error_lectura_servicios_adicionales", dsv.error);
+      elevarEstadoFlujo(estado, "error");
+      return { ok: false, error: dsv.error };
+    }
+    if (dsv.datos.configs.length || serviciosSeleccion.length) {
+      const sv = liquidarServiciosPrograma({
+        programa: { moneda: prog.moneda, pct_mk: prog.pct_mk, pct_fee_tarjeta: prog.pct_fee_tarjeta, modo_precio_matriz: prog.modo_precio_matriz, asistencia_medica_dia: prog.asistencia_medica_dia },
+        configs: dsv.datos.configs, seleccion: serviciosSeleccion, catalogo: dsv.datos.catalogo, tarifas: dsv.datos.tarifas,
+        fechaViaje: new Date(`${input.fechaIda}T00:00:00`), nochesViaje: nochesViaje ?? 0, paxConSilla: totalPax - numInfantes, infantes: numInfantes,
+      });
+      if (!sv.ok) return _rechazarValidacionPrograma({ ok: false, error: sv.error });
+      lineasServicios = sv.lineas;
+      proveedoresServicios = dsv.datos.proveedores;
+      incluidosEnBaseServicios = sv.incluidosEnBase;
+      for (const l of lineasServicios) {
+        if (l.costo > 0 && !proveedoresServicios.has(l.proveedorId)) return _rechazarValidacionPrograma({ ok: false, error: `El proveedor del servicio «${l.nombre}» ya no existe en el catálogo: corrígelo antes de reservar.` });
+      }
+      if (lineasServicios.length) precioVenta = Math.round((liq.precioVenta + sv.totalPvp) * 100) / 100;
+      gananciaServicios = sv.totalGanancia;
+      participacionServicios = sv.participacionAliado;
+    }
+  }
+  const totalPvpServicios = Math.round((precioVenta - liq.precioVenta) * 100) / 100;
+  // USD fuera del modo hotel: cada obligación en USD lleva la TRM de costos (una por contrato, ingresada por el personal interno), como en el modo hotel. La vista previa B2B no la pide.
+  if (lineasServicios.length && !estanciaEntrada && !vistaPrevia && String(prog.moneda).toUpperCase() === "USD") {
+    const dTrmSrv = decidirTrmCosto({ requiere: costoNeto > 0 || lineasServicios.some((l) => l.costo > 0), recibida: input.trmCosto, esInterno: true, congelada: null });
+    if (!dTrmSrv.ok) return _rechazarValidacionPrograma({ ok: false, error: dTrmSrv.error });
+    trmCosto = dTrmSrv.trm;
+  }
+  // La configuración «incluido en el precio base» no genera líneas ni obligaciones, pero SÍ cuenta como cobertura de asistencia del contrato (se persiste abajo en `ventas.asistencia_medica`).
+  const coberturaAsis = coberturaAsistencia({ programa: { modo_precio_matriz: prog.modo_precio_matriz, asistencia_medica_dia: prog.asistencia_medica_dia }, lineas: lineasServicios, incluidosEnBase: incluidosEnBaseServicios });
+
   // 3.c) #57 — CONFIRMACIÓN DEL PRECIO. El importe que el usuario vio y confirmó
   //      debe ser el que cobra el servidor con la regla única. Si cambió (el
   //      programa se editó entre la lectura y la confirmación, o es el segundo
@@ -4563,6 +4649,11 @@ async function reservarProgramaInterno(
     if (comisionPrograma.bloqueado) {
       return _rechazarValidacionPrograma({ ok: false, error: comisionPrograma.avisoInterno ?? "Configura la comisión del proveedor para este programa." });
     }
+    // Participación del aliado en la ganancia de los servicios adicionales: OTRA base (ganancia, no la base comisionable del proveedor) y OTRO cálculo. `importe` pasa a ser el TOTAL que se confirma, se descuenta
+    // en NETO y queda pendiente en PVP; `importePrograma` conserva la comisión base. El % de comisión del proveedor del programa NO se aplica a los servicios.
+    if (lineasServicios.length) {
+      comisionPrograma = conParticipacionServicios(comisionPrograma, { ganancia: gananciaServicios, participacion: participacionServicios, pct: PCT_PARTICIPACION_SERVICIOS_B2B }, prog.moneda);
+    }
     // `planComisionReserva` NO se usa aquí: su `base` interna es
     // `baseComisionableB2B(precioVenta, impuesto)` — la misma fórmula de
     // paquetes que se acaba de descartar arriba. Para Programas se construye
@@ -4601,6 +4692,7 @@ async function reservarProgramaInterno(
       // solo el impuesto fiscal verificable, como siempre. `ventas.impuesto` NO cambia (sigue `impuestoVenta`).
       impuesto: noComisionablePantalla ?? impuestoVenta ?? 0,
       ...(noComisionablePantalla != null ? { etiqueta_impuesto: "Monto no comisionable (todos los pasajeros)" } : {}),
+      ...(lineasServicios.length ? { servicios: { venta: totalPvpServicios, ganancia: gananciaServicios, participacion: participacionServicios, pct: PCT_PARTICIPACION_SERVICIOS_B2B, comision_programa: comisionPrograma?.importePrograma ?? planB2B.comision ?? 0 } } : {}),
       base: planB2B.base,
       pct: planB2B.pct,
       pct_origen: aliadoPrograma.pctOrigen,
@@ -4699,6 +4791,8 @@ async function reservarProgramaInterno(
         modoCompra: planB2B!.modoCompra as "comisionable" | "neta",
         precioVentaPvp: precioVenta,
         venta: ventaPayload,
+        gananciaServicios,
+        pctParticipacionServicios: PCT_PARTICIPACION_SERVICIOS_B2B,
       }),
       (r) => (r.ok ? "ok" : r.mismatch ? "rechazado" : "error"),
     );
@@ -4727,7 +4821,7 @@ async function reservarProgramaInterno(
     numero = creado.numero;
     reservaToken = creado.token;
     precioExigible = creado.precioVenta;
-    comisionPrograma = { pctProveedor: creado.pctProveedor, pctParticipacion: creado.pctParticipacion, importe: creado.importe, avisoInterno: creado.avisoInterno, bloqueado: false, motivoBloqueo: null };
+    comisionPrograma = { pctProveedor: creado.pctProveedor, pctParticipacion: creado.pctParticipacion, importe: creado.importe, importePrograma: creado.importePrograma, importeServicios: creado.importeServicios, avisoInterno: creado.avisoInterno, bloqueado: false, motivoBloqueo: null };
     // Excepción de matriz (355): la reserva SÍ se creó (comisión $0 de respaldo), pero el
     // proveedor sigue sin su % configurado — se avisa al personal por el mismo canal de
     // `advertencias` que ya usa el formulario interno (ver `window.alert` en
@@ -4773,7 +4867,8 @@ async function reservarProgramaInterno(
       plazo: oNull(input.plazo),
       asesor_firma_nombre: oNull(asesorNombre),
       plan_nombre: catNombre ?? prog.nombre,
-      ...(estanciaEntrada ? { financiero_estado: "pendiente" } : {}),
+      ...(coberturaAsis.cubierta ? { asistencia_medica: true } : {}),
+      ...(estanciaEntrada || lineasServicios.length ? { financiero_estado: "pendiente" } : {}),
       ...(impuestoVenta != null ? { impuesto: impuestoVenta } : {}),
     });
     registrarEtapa("reservar_programa", flujoId, "insert_venta", Math.round(performance.now() - _tVenta0), ve ? "error" : "ok");
@@ -4846,6 +4941,13 @@ async function reservarProgramaInterno(
   };
   let _resultadoHijas: ResultadoEtapa = "ok";
 
+  // 5ter) Cobertura de asistencia médica (#461): la venta B2B la crea la RPC atómica (sin esa columna en su payload), así que la cobertura persistida se registra aquí; un fallo revierte el contrato entero
+  // por el mismo camino que cualquier hija (nunca queda un contrato que diga «No» mientras cobra o incluye una asistencia). La venta directa ya la trae en su INSERT.
+  if (aliadoPrograma && coberturaAsis.cubierta) {
+    const { error: errAsis } = await createAdminClient(idc).from("ventas").update({ asistencia_medica: true }).eq("numero_contrato", numero);
+    if (errAsis) return await _errorHijas("error_asistencia_medica_venta", errAsis);
+  }
+
   // 6) Pasajeros + responsable — vía crear_pasajeros_contrato (migración
   // 167): un programa no usa sillas/bloqueos propios (p_holders_min = 0,
   // no-op en _ajustar_sillas_nucleo), pero SÍ debe pasar por el mismo
@@ -4904,11 +5006,15 @@ async function reservarProgramaInterno(
     );
   }
 
-  // 7) Ítems (líneas por acomodación)
+  // 7) Ítems (líneas por acomodación). #461: los servicios adicionales van como «Servicio · nombre · N pax» (formato de la reserva de paquetes); el documento del cliente los describe
+  //    como incluidos, sin precio propio.
+  itemsDeServicios(lineasServicios).forEach((it, i) => {
+    items.push({ numero_contrato: "", descripcion: it.descripcion, adultos: 1, ninos: 0, tarifa_adulto: it.pvp, tarifa_nino: 0, orden: 100 + i });
+  });
   for (const it of items) it.numero_contrato = numero;
   // PostgREST inserta en lote con la UNIÓN de columnas y manda NULL donde una fila no trae la clave (no el DEFAULT): las líneas «total» de las
   // noches adicionales traen modo_precio/valor_total y las demás no, así que modo_precio (NOT NULL) llegaría nulo. Se hace explícito en todas.
-  if (liq.estancia) for (const it of items) { it.modo_precio ??= "por_persona"; it.valor_total ??= null; }
+  if (liq.estancia || lineasServicios.length) for (const it of items) { it.modo_precio ??= "por_persona"; it.valor_total ??= null; }
   if (items.length) {
     const { error } = await sb.from("contrato_items").insert(items);
     if (error) return _errorHijas("items", error);
@@ -4917,7 +5023,7 @@ async function reservarProgramaInterno(
   // 7.a) PR #409 — Fuera del modo hotel no hay escritura financiera atómica que complete el contrato: una venta B2B (que nació 'pendiente' para que la base
   // acepte su comisión) se marca 'completo' SOLO ahora, ya escritos pasajeros e ítems (con la clave de servicio, como el resto de escrituras financieras).
   // Si la transición falla, se revierte el contrato pendiente (y se avisa si la reversión también falla).
-  if (aliadoPrograma && !estanciaEntrada) {
+  if (aliadoPrograma && !estanciaEntrada && !lineasServicios.length) {
     const completar = process.env.SUPABASE_SERVICE_ROLE_KEY
       ? await createAdminClient(idc).from("ventas").update({ financiero_estado: "completo", financiero_actualizado_en: new Date().toISOString() }).eq("numero_contrato", numero)
       : { error: { message: "falta la clave de servicio para completar el contrato" } };
@@ -5063,7 +5169,14 @@ async function reservarProgramaInterno(
         aplicaRetencion: proveedorAsistencia.aplicaRetencion, pctRetencion: proveedorAsistencia.pctRetencion, obs: " · asistencia médica",
       }));
     }
-    const costosFin: CostosContrato = { costo_receptivo: liq.costoNeto, ...(liq.costoAsistencia > 0 ? { costo_asistencia: liq.costoAsistencia } : {}) };
+    // #461: cada servicio adicional es SU obligación con SU proveedor (nunca dentro de la del programa ni de la asistencia del programa); su costo va a la columna de su CxP.
+    const obligServ = cxpDeServicios(lineasServicios, proveedoresServicios, { fecha: fechaFin, programaNombre: prog.nombre, trmCosto, equivalenteCop: equivalenteCopCosto });
+    if (!obligServ.ok) return { ok: false, error: obligServ.error };
+    for (const f of obligServ.filas) cxpFin.push(f);
+    const costosServ = costosDeServicios(lineasServicios);
+    const recepTotal = Math.round((liq.costoNeto + costosServ.costo_receptivo) * 100) / 100;
+    const asistTotal = Math.round((liq.costoAsistencia + costosServ.costo_asistencia) * 100) / 100;
+    const costosFin: CostosContrato = { costo_receptivo: recepTotal, ...(asistTotal > 0 ? { costo_asistencia: asistTotal } : {}) };
     const fin = await registrarFinancieroContrato(depsFinanciero(idc, numero, tenant, fechaFin), { numeroContrato: numero, tenant, costos: costosFin, cxp: cxpFin, fecha: fechaFin, contratoUid });
     registrarEtapa("reservar_programa", flujoId, "cxp_programa", Math.round(performance.now() - _tFin0), fin.ok ? (fin.avisos.length ? "parcial" : "ok") : "error");
     if (!fin.ok) {
@@ -5072,6 +5185,41 @@ async function reservarProgramaInterno(
       return { ok: false, error: fin.error };
     }
     // El espejo contable (asiento por CxP) es lo único best-effort del proyecto: su fallo NO se oculta, se devuelve como aviso.
+    for (const aviso of fin.avisos) advertencias.push(aviso);
+    if (fin.avisos.length) elevarEstadoFlujo(estado, "parcial");
+    revalidatePath("/dashboard/contratos");
+    return { ok: true, numero, contratoUid, ...(advertencias.length ? { advertencias } : {}) };
+  }
+
+  // 9-serv) #461 — fuera del modo hotel, con servicios adicionales: costo y obligaciones en UNA escritura atómica (`registrar_financiero_contrato`), como en el modo hotel. O quedan el costo y TODAS
+  //         las CxP (programa + cada servicio con su proveedor) o no queda el contrato. Sin servicios sigue el camino de siempre (más abajo), sin cambios.
+  if (!estanciaEntrada && lineasServicios.length) {
+    const _tFin0 = performance.now();
+    const fechaFin = fechaNegocio();
+    const pr = prog.proveedores as unknown as { nombre: string | null; aplica_retencion: boolean | null; pct_retencion: number | null } | null;
+    const usd = String(prog.moneda).toUpperCase() === "USD";
+    const cxpFin: CxPFinanciera[] = [];
+    if (costoNeto > 0) {
+      cxpFin.push({
+        proveedor: pr?.nombre ?? null, tipo_proveedor: "programa", servicio: prog.nombre, valor_total: costoNeto, fecha_obligacion: fechaFin,
+        aplica_retencion: pr?.aplica_retencion ?? false, pct_retencion: Number(pr?.pct_retencion) || 0, observaciones: "Generado automáticamente desde el tarifario (programa)",
+        servicio_id: null, moneda: usd ? "USD" : "COP",
+        ...(usd && trmCosto != null ? { valor_cop_costo: equivalenteCopCosto(costoNeto, trmCosto), trm_costo: trmCosto } : {}),
+      });
+    }
+    const obligServ = cxpDeServicios(lineasServicios, proveedoresServicios, { fecha: fechaFin, programaNombre: prog.nombre, trmCosto, equivalenteCop: equivalenteCopCosto });
+    if (!obligServ.ok) return { ok: false, error: obligServ.error };
+    for (const f of obligServ.filas) cxpFin.push(f);
+    const costosServ = costosDeServicios(lineasServicios);
+    const recepTotal = Math.round((costoNeto + costosServ.costo_receptivo) * 100) / 100;
+    const costosFin: CostosContrato = { ...(recepTotal > 0 ? { costo_receptivo: recepTotal } : {}), ...(costosServ.costo_asistencia > 0 ? { costo_asistencia: costosServ.costo_asistencia } : {}) };
+    const fin = await registrarFinancieroContrato(depsFinanciero(idc, numero, tenant, fechaFin), { numeroContrato: numero, tenant, costos: costosFin, cxp: cxpFin, fecha: fechaFin, contratoUid });
+    registrarEtapa("reservar_programa", flujoId, "cxp_programa", Math.round(performance.now() - _tFin0), fin.ok ? (fin.avisos.length ? "parcial" : "ok") : "error");
+    if (!fin.ok) {
+      elevarEstadoFlujo(estado, "error");
+      registrarErrorTecnico("reservar_programa", flujoId, "cxp_programa", "error_escritura_financiera", fin.error);
+      return { ok: false, error: fin.error };
+    }
     for (const aviso of fin.avisos) advertencias.push(aviso);
     if (fin.avisos.length) elevarEstadoFlujo(estado, "parcial");
     revalidatePath("/dashboard/contratos");

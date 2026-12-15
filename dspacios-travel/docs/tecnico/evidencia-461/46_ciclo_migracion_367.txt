@@ -1,0 +1,42 @@
+NOTICE:  database "c367r8" does not exist, skipping
+previa aplicada 364
+previa aplicada 365
+previa aplicada 366
+
+== 1. PREFLIGHT 367 (antes de aplicar) ==
+1|existe public.programas|presente|presente|OK
+2|existe public.servicios_adicionales|presente|presente|OK
+3|existe public.mi_rol() (las políticas la usan)|presente|presente|OK
+4|HISTORIAL: ¿la 367 ya está aplicada? (tabla programa_servicios)|no aplicada|no aplicada|OK
+99|VEREDICTO GLOBAL|0 control(es) bloqueante(s) fallan|0|LISTA PARA APLICAR
+
+== 2. APLICAR 367 (ON_ERROR_STOP) ==
+20260601000367 aplicada sin errores
+
+== 3. POSTCHECK 367 ==
+1|existe la tabla programa_servicios con sus 7 columnas|7|7|OK
+2|RLS activa|true|true|OK
+3|dos políticas (lectura interna y escritura interna)|2|2|OK
+4|anon NO tiene ningún permiso sobre la tabla|false|false|OK
+5|authenticated puede leer y escribir (la RLS decide por rol)|true|true|OK
+6|los CHECK de origen, modo y margen existen|3|3|OK
+99|VEREDICTO GLOBAL|0 control(es) fallan|0|367 CORRECTA
+
+== 4. PRUEBA SQL 367 (restricciones y RLS por rol) ==
+psql:<stdin>:35: NOTICE:  TEST 367: TODO OK
+psql:<stdin>:64: NOTICE:  TEST 367 (RLS): TODO OK
+
+== 5. PREFLIGHT otra vez (YA APLICADA) y RE-APLICAR (idempotente) ==
+4|HISTORIAL: ¿la 367 ya está aplicada? (tabla programa_servicios)|YA APLICADA|no aplicada|REVISAR
+99|VEREDICTO GLOBAL|0 control(es) bloqueante(s) fallan|0|YA APLICADA (no repetir)
+367 re-aplicada sin errores
+99|VEREDICTO GLOBAL|0 control(es) fallan|0|367 CORRECTA
+
+== 6. ROLLBACK con la tabla VACÍA (permitido) ==
+rollback ejecutado
+99|VEREDICTO GLOBAL|0 control(es) bloqueante(s) fallan|0|LISTA PARA APLICAR
+
+== 7. RE-APLICAR tras el rollback y ROLLBACK RECHAZADO con una configuración guardada ==
+99|VEREDICTO GLOBAL|0 control(es) fallan|0|367 CORRECTA
+psql:<stdin>:8: ERROR:  Rollback 367 rechazado: hay 1 configuración(es) de servicios adicionales de programa; elimínelas a propósito antes.
+tabla conservada tras el rechazo: 1
