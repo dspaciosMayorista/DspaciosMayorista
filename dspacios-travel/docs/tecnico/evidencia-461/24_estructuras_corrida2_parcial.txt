@@ -1,0 +1,154 @@
+GoTrue real listo (migraciones propias aplicadas sobre auth)
+PostgREST real listo contra real461_ca4edeac
+
+### Inicio de sesión real contra GoTrue (contraseña Prueba461!)
+OK    operaciones.461@t461.test: HTTP 200, sub = 46100000-0000-4000-8000-000000000001, JWT firmado por GoTrue (rol authenticated)
+OK    admin.min.461@t461.test: HTTP 200, sub = 46100000-0000-4000-8000-000000000002, JWT firmado por GoTrue (rol authenticated)
+OK    gerencia.461@t461.test: HTTP 200, sub = 46100000-0000-4000-8000-000000000003, JWT firmado por GoTrue (rol authenticated)
+OK    contraseña equivocada → rechazada por GoTrue (HTTP 400)
+OK    las 3 cuentas tienen su identidad de correo en auth.identities (creadas por la semilla)
+OK    la fila de usuarios de cada cuenta está activa y con rol
+next start (build nLNsaIuPzKXqga_xOcXSh) en :3461
+
+### Inicio de sesión por la pantalla /login (GoTrue real, sin cookie fabricada)
+OK    contraseña equivocada en la pantalla → se queda en /login
+OK    operaciones.461 entra por la pantalla (ruta tras el login: /dashboard)
+OK    la pasarela registró el POST /auth/v1/token = 200 de GoTrue real
+OK    [escritorio] E1 SALIDA precio de venta · agencia · NETO: PVP = $ 2.500.000 ($ 2.500.000)
+OK    [escritorio] E1 SALIDA precio de venta · agencia · NETO: monto no comisionable = $ 500.000 ($ 500.000)
+OK    [escritorio] E1 SALIDA precio de venta · agencia · NETO: base comisionable = $ 2.000.000 ($ 2.000.000)
+OK    [escritorio] E1 SALIDA precio de venta · agencia · NETO: total NETO = $ 2.400.000 ($ 2.400.000)
+OK    [escritorio] E1 SALIDA precio de venta · agencia · NETO: sin desborde horizontal (0 px)
+OK    [escritorio] E3 HOTEL precio de venta · 2 noches adicionales por PERSONA · agencia · NETO: PVP = $ 3.000.000 ($ 3.000.000)
+OK    [escritorio] E3 HOTEL precio de venta · 2 noches adicionales por PERSONA · agencia · NETO: monto no comisionable = $ 600.000 ($ 600.000)
+OK    [escritorio] E3 HOTEL precio de venta · 2 noches adicionales por PERSONA · agencia · NETO: base comisionable = $ 2.400.000 ($ 2.400.000)
+OK    [escritorio] E3 HOTEL precio de venta · 2 noches adicionales por PERSONA · agencia · NETO: total NETO = $ 2.880.000 ($ 2.880.000)
+OK    [escritorio] E3 HOTEL precio de venta · 2 noches adicionales por PERSONA · agencia · NETO: sin desborde horizontal (0 px)
+OK    [intermedio] E1 SALIDA precio de venta · agencia · NETO: PVP = $ 2.500.000 ($ 2.500.000)
+OK    [intermedio] E1 SALIDA precio de venta · agencia · NETO: monto no comisionable = $ 500.000 ($ 500.000)
+OK    [intermedio] E1 SALIDA precio de venta · agencia · NETO: base comisionable = $ 2.000.000 ($ 2.000.000)
+OK    [intermedio] E1 SALIDA precio de venta · agencia · NETO: total NETO = $ 2.400.000 ($ 2.400.000)
+OK    [intermedio] E1 SALIDA precio de venta · agencia · NETO: sin desborde horizontal (0 px)
+OK    [intermedio] E3 HOTEL precio de venta · 2 noches adicionales por PERSONA · agencia · NETO: PVP = $ 3.000.000 ($ 3.000.000)
+OK    [intermedio] E3 HOTEL precio de venta · 2 noches adicionales por PERSONA · agencia · NETO: monto no comisionable = $ 600.000 ($ 600.000)
+OK    [intermedio] E3 HOTEL precio de venta · 2 noches adicionales por PERSONA · agencia · NETO: base comisionable = $ 2.400.000 ($ 2.400.000)
+OK    [intermedio] E3 HOTEL precio de venta · 2 noches adicionales por PERSONA · agencia · NETO: total NETO = $ 2.880.000 ($ 2.880.000)
+OK    [intermedio] E3 HOTEL precio de venta · 2 noches adicionales por PERSONA · agencia · NETO: sin desborde horizontal (0 px)
+OK    [movil] E1 SALIDA precio de venta · agencia · NETO: PVP = $ 2.500.000 ($ 2.500.000)
+OK    [movil] E1 SALIDA precio de venta · agencia · NETO: monto no comisionable = $ 500.000 ($ 500.000)
+OK    [movil] E1 SALIDA precio de venta · agencia · NETO: base comisionable = $ 2.000.000 ($ 2.000.000)
+OK    [movil] E1 SALIDA precio de venta · agencia · NETO: total NETO = $ 2.400.000 ($ 2.400.000)
+OK    [movil] E1 SALIDA precio de venta · agencia · NETO: sin desborde horizontal (0 px)
+OK    [movil] E3 HOTEL precio de venta · 2 noches adicionales por PERSONA · agencia · NETO: PVP = $ 3.000.000 ($ 3.000.000)
+OK    [movil] E3 HOTEL precio de venta · 2 noches adicionales por PERSONA · agencia · NETO: monto no comisionable = $ 600.000 ($ 600.000)
+OK    [movil] E3 HOTEL precio de venta · 2 noches adicionales por PERSONA · agencia · NETO: base comisionable = $ 2.400.000 ($ 2.400.000)
+OK    [movil] E3 HOTEL precio de venta · 2 noches adicionales por PERSONA · agencia · NETO: total NETO = $ 2.880.000 ($ 2.880.000)
+OK    [movil] E3 HOTEL precio de venta · 2 noches adicionales por PERSONA · agencia · NETO: sin desborde horizontal (0 px)
+
+### Envío real · E1 SALIDA precio de venta · agencia · NETO
+OK    pantalla antes de enviar: no comisionable $ 500.000 y base $ 2.000.000
+OK    se creó UN contrato (DTM-0001)
+OK    ventas: precio $ 2.400.000 · comisión B2B $ 100.000 · 3 pax · COP (2400000.00 · 100000.00 · 3 · COP · programa)
+OK    aliados_b2b: base $ 2.000.000 (incluye el niño y las noches) · comisión $ 100.000 (2000000.00 · 100000.00 · 2400000.00)
+OK    obligación con el proveedor $ 2.300.000 (esperado $ 2.300.000 = precio $ 2.500.000 − comisión del proveedor)
+OK    3 pasajeros guardados (2 adultos + el niño)
+  recursos: 64 peticiones, 258 KiB, 12962 ms
+
+### Envío real · E1 SALIDA precio de venta · freelance · PVP
+OK    pantalla antes de enviar: no comisionable $ 500.000 y base $ 2.000.000
+OK    se creó UN contrato (DTM-0002)
+OK    ventas: precio $ 2.500.000 · comisión B2B $ 100.000 · 3 pax · COP (2500000.00 · 100000.00 · 3 · COP · programa)
+OK    aliados_b2b: base $ 2.000.000 (incluye el niño y las noches) · comisión $ 100.000 (2000000.00 · 100000.00 · 2500000.00)
+OK    obligación con el proveedor $ 2.300.000 (esperado $ 2.300.000 = precio $ 2.500.000 − comisión del proveedor)
+OK    3 pasajeros guardados (2 adultos + el niño)
+  recursos: 63 peticiones, 72 KiB, 12587 ms
+
+### Envío real · E3 HOTEL precio de venta · sin noches adicionales · freelance · PVP
+OK    pantalla antes de enviar: no comisionable $ 500.000 y base $ 2.000.000
+OK    se creó UN contrato (DTM-0003)
+OK    ventas: precio $ 2.500.000 · comisión B2B $ 100.000 · 3 pax · COP (2500000.00 · 100000.00 · 3 · COP · programa)
+OK    aliados_b2b: base $ 2.000.000 (incluye el niño y las noches) · comisión $ 100.000 (2000000.00 · 100000.00 · 2500000.00)
+OK    obligación con el proveedor $ 2.300.000 (esperado $ 2.300.000 = precio $ 2.500.000 − comisión del proveedor)
+OK    3 pasajeros guardados (2 adultos + el niño)
+OK    foto de la estancia: 0 noche(s) adicional(es) por $ 0, base $ 2.500.000
+OK    sin costo de asistencia aparte en «Precio de venta del proveedor» (0.00)
+  recursos: 63 peticiones, 84 KiB, 12863 ms
+
+### Envío real · E3 HOTEL precio de venta · 2 noches adicionales por PERSONA · agencia · NETO
+OK    pantalla antes de enviar: no comisionable $ 600.000 y base $ 2.400.000
+OK    se creó UN contrato (DTM-0004)
+OK    ventas: precio $ 2.880.000 · comisión B2B $ 120.000 · 3 pax · COP (2880000.00 · 120000.00 · 3 · COP · programa)
+OK    aliados_b2b: base $ 2.400.000 (incluye el niño y las noches) · comisión $ 120.000 (2400000.00 · 120000.00 · 2880000.00)
+OK    obligación con el proveedor $ 2.760.000 (esperado $ 2.760.000 = precio $ 3.000.000 − comisión del proveedor)
+OK    3 pasajeros guardados (2 adultos + el niño)
+OK    foto de la estancia: 2 noche(s) adicional(es) por $ 500.000, base $ 2.500.000
+OK    sin costo de asistencia aparte en «Precio de venta del proveedor» (0.00)
+  recursos: 63 peticiones, 85 KiB, 13699 ms
+
+### Envío real · E3 HOTEL precio de venta · 2 noches que CRUZAN el fin de la vigencia base (entrada 31/03) · agencia · PVP
+FALLO pantalla antes de enviar: no comisionable $ 600.000 y base $ 2.400.000
+FALLO el envío no llegó al contrato; mensaje: No hay tarifa de noche adicional en Hotel Sintético 461 para el 03/04/2027. Elige otra fecha o pide que se cargue la vigencia. / No hay tarifa de noche adicional en Hotel Sintético 461 para el 03/04/2027. Elige otra fecha o pide que se cargue la vigencia.
+--- log del servidor (cola) ---
+
+[medicion] flujo=reservar_programa flujo_id=d4dc279f-f756-4a46-b4e6-ffb593e18bfa etapa=cxp_programa duracion_ms=41 resultado=ok
+[medicion] flujo=reservar_programa flujo_id=d4dc279f-f756-4a46-b4e6-ffb593e18bfa etapa=total duracion_ms=415 resultado=ok
+[medicion] flujo=reservar_programa flujo_id=79afbc0c-b95c-4317-81c2-c0fcb17362c4 etapa=contexto_auth_getUser duracion_ms=46 resultado=ok
+[medicion] flujo=reservar_programa flujo_id=79afbc0c-b95c-4317-81c2-c0fcb17362c4 etapa=contexto_perfil_query duracion_ms=12 resultado=ok
+[medicion] flujo=reservar_programa flujo_id=79afbc0c-b95c-4317-81c2-c0fcb17362c4 etapa=contexto duracion_ms=59 resultado=ok
+[medicion] flujo=reservar_programa flujo_id=79afbc0c-b95c-4317-81c2-c0fcb17362c4 etapa=validacion_programa duracion_ms=61 resultado=rechazado
+[medicion] flujo=reservar_programa flujo_id=902b6cea-2b1c-45af-8219-71e4c6bd8911 etapa=contexto_auth_getUser duracion_ms=42 resultado=ok
+[medicion] flujo=reservar_programa flujo_id=902b6cea-2b1c-45af-8219-71e4c6bd8911 etapa=contexto_perfil_query duracion_ms=9 resultado=ok
+[medicion] flujo=reservar_programa flujo_id=902b6cea-2b1c-45af-8219-71e4c6bd8911 etapa=contexto duracion_ms=52 resultado=ok
+[medicion] flujo=reservar_programa flujo_id=902b6cea-2b1c-45af-8219-71e4c6bd8911 etapa=validacion_programa duracion_ms=65 resultado=ok
+[medicion] flujo=reservar_programa flujo_id=902b6cea-2b1c-45af-8219-71e4c6bd8911 etapa=numero_contrato duracion_ms=23 resultado=ok
+[medicion] flujo=reservar_programa flujo_id=902b6cea-2b1c-45af-8219-71e4c6bd8911 etapa=insert_venta duracion_ms=23 resultado=ok
+[medicion] flujo=reservar_programa flujo_id=902b6cea-2b1c-45af-8219-71e4c6bd8911 etapa=insert_hijas duracion_ms=132 resultado=ok
+[medicion] flujo=reservar_programa flujo_id=902b6cea-2b1c-45af-8219-71e4c6bd8911 etapa=cxp_programa duracion_ms=40 resultado=ok
+[medicion] flujo=reservar_programa flujo_id=902b6cea-2b1c-45af-8219-71e4c6bd8911 etapa=total duracion_ms=413 resultado=ok
+[medicion] flujo=reservar_programa flujo_id=4660da81-7587-45e7-a987-7e7015013eb9 etapa=contexto_auth_getUser duracion_ms=44 resultado=ok
+[medicion] flujo=reservar_programa flujo_id=4660da81-7587-45e7-a987-7e7015013eb9 etapa=contexto_perfil_query duracion_ms=9 resultado=ok
+[medicion] flujo=reservar_programa flujo_id=4660da81-7587-45e7-a987-7e7015013eb9 etapa=contexto duracion_ms=54 resultado=ok
+[medicion] flujo=reservar_programa flujo_id=4660da81-7587-45e7-a987-7e7015013eb9 etapa=validacion_programa duracion_ms=52 resultado=rechazado
+
+
+### Envío real · E4 HOTEL precio de venta · 2 noches adicionales por HABITACIÓN · agencia · NETO
+OK    pantalla antes de enviar: no comisionable $ 620.000 y base $ 2.480.000
+OK    se creó UN contrato (DTM-0005)
+OK    ventas: precio $ 2.976.000 · comisión B2B $ 124.000 · 3 pax · COP (2976000.00 · 124000.00 · 3 · COP · programa)
+OK    aliados_b2b: base $ 2.480.000 (incluye el niño y las noches) · comisión $ 124.000 (2480000.00 · 124000.00 · 2976000.00)
+OK    obligación con el proveedor $ 2.852.000 (esperado $ 2.852.000 = precio $ 3.100.000 − comisión del proveedor)
+OK    3 pasajeros guardados (2 adultos + el niño)
+OK    foto de la estancia: 2 noche(s) adicional(es) por $ 600.000, base $ 2.500.000
+OK    sin costo de asistencia aparte en «Precio de venta del proveedor» (0.00)
+  recursos: 64 peticiones, 85 KiB, 13684 ms
+
+### Envío real · E6 HOTEL USD precio de venta · 2 noches adicionales · agencia · NETO
+OK    pantalla antes de enviar: no comisionable USD 600.00 y base USD 2400.00
+OK    se creó UN contrato (DTM-0006)
+OK    ventas: precio USD 2880.00 · comisión B2B USD 120.00 · 3 pax · USD (2880.00 · 120.00 · 3 · USD · programa)
+OK    aliados_b2b: base USD 2400.00 (incluye el niño y las noches) · comisión USD 120.00 (2400.00 · 120.00 · 2880.00)
+OK    obligación con el proveedor USD 2760.00 (esperado USD 2760.00 = precio USD 3000.00 − comisión del proveedor)
+OK    3 pasajeros guardados (2 adultos + el niño)
+OK    foto de la estancia: 2 noche(s) adicional(es) por USD 500.00, base USD 2500.00
+OK    sin costo de asistencia aparte en «Precio de venta del proveedor» (0.00)
+  recursos: 63 peticiones, 85 KiB, 13607 ms
+
+### Envío real · E5 HOTEL neto (como siempre) · venta directa, 2 noches adicionales
+OK    se creó UN contrato (DTM-0007)
+FALLO precio con markup sobre el neto ($ 2.501.000), igual al de la pantalla (626000)
+OK    obligación = neto exacto 2.000.000 (base 1.500.000 + noches 500.000): $ 2.000.000
+OK    venta directa: sin comisión B2B
+
+### Borde · entrada 01/04/2027 (fuera de la vigencia base)
+OK    la pantalla avisa que no hay precio base para esa entrada
+OK    no se creó ningún contrato
+OK    la numeración no se consumió (7/true)
+
+### Envío real · E2 SALIDA neto histórico (tarifa comisionable) · venta directa
+OK    se creó UN contrato (DTM-0008)
+OK    precio = 2 × 1.150.000 (neto 920.000 con markup 20 %) + niño 500.000 = 2.800.000, como siempre
+OK    obligación = neto exacto 2 × 920.000 + 400.000 = 2.240.000: $ 2.240.000
+RED DEL NAVEGADOR: 956 peticiones, 1836 KiB, 0 fallidas; pasarela (Auth+REST): 1678 peticiones
+pasarela por ruta (top): GET /rest/v1/usuarios×359 · GET /auth/v1/user×300 · GET /rest/v1/aliados×57 · GET /rest/v1/programas×45 · GET /rest/v1/programa_dias×45 · GET /rest/v1/programa_blackouts×45 · GET /rest/v1/parametros_tributarios×40 · GET /rest/v1/asesores×39
+=== 95 comprobaciones, 3 fallo(s)
+EXIT=0

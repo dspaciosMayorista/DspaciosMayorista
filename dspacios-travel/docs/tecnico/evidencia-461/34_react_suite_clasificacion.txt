@@ -1,0 +1,19 @@
+test:calendar: tests 43 · pass 43 · fail 0 · exit 0
+test:react: tests 2186 · pass 2147 · fail 39 · exit 1
+   ✖ venta (antes rechazado por RLS) convierte una reserva COMISIONABLE: la comisión se registra, una sola (7.9634ms)
+   ✖ venta convierte una reserva NETO: precio neto en la venta, comisión descontada (1.3178ms)
+   ✖ si la base rechaza la comisión, la reserva FALLA y se revierte: sin contrato ni comisión (1.5238ms)
+   ✖ sin duplicados: convertir dos veces la misma cotización no registra otra comisión (0.9672ms)
+   ✖ sin conversión por TRM (o sin permiso) no hay selector y no se manda cobro (131.9328ms)
+   ✖ elegir EXPRESAMENTE la moneda de la oferta viaja registrada (USD, null): sin TRM de cobro (21.1253ms)
+   ✖ USD→COP con TRM 4100: vista previa 1.200 × 4.100 = $4.920.000 y la elección viaja como 6.º y 7.º argumento (52.6566ms)
+   ✖ COP→USD con TRM 4000: vista previa $4.800.000 → USD 1.200 (33.6699ms)
+   ✖ volver a la moneda de la oferta descarta la TRM de cobro escrita (no viaja una tasa que no se usa) (24.7419ms)
+   ✖ oferta USD sin TRM: la TRM provisional y la TRM de cobro son campos distintos y viajan en su sitio (29.1902ms)
+   ✖ TARJETA: sin cupos; dice cuántas fechas de salida tiene (132.9793ms)
+   ✖ COTIZACIÓN B2C sin sesión: el visitante cotiza la salida por el carrito público, sin /login ni rutas con sesión, conservando paquete/hotel/salida/precio/acomodación (107.6504ms)
+test:react:o1o4: tests 45 · pass 45 · fail 0 · exit 0
+test:react:resto: tests 66 · pass 66 · fail 0 · exit 0
+test:react:461: tests 17 · pass 17 · fail 0 · exit 0
+TOTAL: tests 2357 · pass 2318 · fail 39
+EXIT=0

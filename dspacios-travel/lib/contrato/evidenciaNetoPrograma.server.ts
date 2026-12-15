@@ -1,0 +1,35 @@
+// #461 — Evidencia GUARDADA para repartir el NETO de un contrato de PROGRAMA por clase (ver `netoPrograma.ts`). SOLO SERVIDOR (lee la comisión con la clave de servicio, solo para
+// derivar la presentación; nada de esto se muestra tal cual). Devuelve null si el contrato no es de programa en NETO o si falta cualquier dato: sin evidencia no hay tarifas NETO por
+// persona (el documento muestra el total exigible, que es exacto por construcción).
+import { createAdminClient } from "@/lib/supabase/admin";
+import { esVentaNetoDescontada } from "@/lib/finanzas/netoB2B";
+import type { EvidenciaNetoPrograma } from "@/lib/contrato/netoPrograma";
+
+const MODOS = ["pct", "impuesto", "ninguno"] as const;
+
+export async function cargarEvidenciaNetoPrograma(numero: string): Promise<EvidenciaNetoPrograma | null> {
+  const sb = createAdminClient();
+  // La venta se lee aquí (clave de servicio): la página del contrato puede venir de `ventas_basica`, que no trae la comisión por diseño.
+  const { data: venta, error: ev } = await sb.from("ventas").select("comision_estado, comision_b2b, tipo_paquete").eq("numero_contrato", numero).maybeSingle();
+  if (ev || !venta || venta.tipo_paquete !== "programa" || !esVentaNetoDescontada(venta)) return null;
+  const { data: filas, error } = await sb
+    .from("aliados_b2b")
+    .select("base_comision, pct_comision, comision_valor, programa_id")
+    .eq("numero_contrato", numero)
+    .not("programa_id", "is", null);
+  // Una sola comisión de programa por contrato; cualquier otra cosa (ninguna, varias, error de lectura) = sin evidencia.
+  if (error || !filas || filas.length !== 1) return null;
+  const f = filas[0];
+  const { data: prog, error: ep } = await sb.from("programas").select("modo_precio_matriz, regla_comisionable_modo, regla_comisionable_valor").eq("id", f.programa_id as number).maybeSingle();
+  if (ep || !prog) return null;
+  const base = Math.round(Number(f.base_comision) * 100);
+  const comision = Math.round(Number(f.comision_valor) * 100);
+  const pct = Number(f.pct_comision);
+  if (!Number.isSafeInteger(base) || !Number.isSafeInteger(comision) || !Number.isFinite(pct)) return null;
+  // La comisión descontada del precio debe ser la guardada en la venta (dos fuentes que se confirman).
+  if (Math.round(Number(venta.comision_b2b) * 100) !== comision) return null;
+  const modo = MODOS.find((m) => m === prog.regla_comisionable_modo);
+  // Solo con «Precio de venta del proveedor» la tarifa guardada de cada línea ES la tarifa del proveedor sobre la que opera la regla; en las modalidades históricas no se reconstruye.
+  const regla = prog.modo_precio_matriz === "pvp_proveedor" && modo ? { modo, valor: Number(prog.regla_comisionable_valor) || 0 } : null;
+  return { baseCentavos: base, comisionCentavos: comision, pctEfectivo: pct, regla };
+}

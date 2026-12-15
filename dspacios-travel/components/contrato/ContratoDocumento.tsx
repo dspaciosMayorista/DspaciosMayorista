@@ -27,7 +27,10 @@ import { esLineaGrupoIncluido, NOMBRE_GRUPO_INCLUIDO, repartirProporcional, tari
 import { valorVisibleContratoItem, totalVisibleContratoItems } from "@/lib/contrato/valorContratoItem";
 import { presentacionValoresContrato } from "@/lib/contrato/presentacionValores";
 import { valoresNetosDocumento, tarifaIndividualSegura } from "@/lib/contrato/valoresNetosDocumento";
-import { hayServicioManual, tituloPaqueteEditado, tituloPaqueteTuristico } from "@/lib/contrato/paqueteTuristicoDocumento";
+import { hayServicioManual, tituloItemPaquete, tituloPaqueteEditado, tituloPaqueteTuristico } from "@/lib/contrato/paqueteTuristicoDocumento";
+import { presentarPaquetePrograma } from "@/lib/contrato/paqueteProgramaDocumento";
+import type { EvidenciaNetoPrograma } from "@/lib/contrato/netoPrograma";
+import { PaqueteProgramaCliente } from "@/components/contrato/PaqueteProgramaCliente";
 import type { ComposicionBernaloDocumento, HabitacionBernaloDocumento } from "@/lib/reservar/alojamientoBernaloDocumento";
 import type {
   VentaDocumento,
@@ -90,6 +93,8 @@ function CondicionesTarifaSection({ condiciones }: { condiciones: CondicionTarif
 type Props = {
   /** #88: foto de la estancia (programa por hotel y vigencia con noches adicionales); null/ausente = otro tipo de contrato. */
   estancia?: EstanciaContratoVista | null;
+  /** #461: lo guardado al reservar un programa (base comisionable, comisión, % y regla) para repartir el NETO por clase; null = sin evidencia (el documento NETO muestra solo el total). */
+  evidenciaNetoPrograma?: EvidenciaNetoPrograma | null;
   // Subconjunto sin columnas financieras: lo alimenta tanto `ventas` como
   // `ventas_basica` (ver VentaDocumento en types/database.ts).
   venta: VentaDocumento;
@@ -224,6 +229,7 @@ export function ContratoDocumento({
   composicionBernalo = [],
   netoTotalExigible = null,
   estancia = null,
+  evidenciaNetoPrograma = null,
   incluye = null,
   noIncluye = null,
   tituloPaquete = null,
@@ -358,6 +364,33 @@ export function ContratoDocumento({
     const tarifa = tarifaPaquete({ adultos, ninos, baseAdultoCentavos, baseNinoCentavos, adicionales: netos, neto: true });
     return { adultos, ninos, adicionales, tarifa: tarifa.totalCentavos === Math.round(total * 100) ? tarifa : soloTotal("el reparto NETO no cuadra con el total exigible") };
   })() : null;
+  // #461 — reserva de PROGRAMA: el cliente ve UN ítem «Paquete Turístico …» con adultos y niños y sus tarifas en la misma fila (nada de filas técnicas por habitación/categoría ni ítem aparte para el niño).
+  // Solo presentación sobre las líneas guardadas (que no se reescriben); si algo no se puede atribuir con certeza (histórico, noches adicionales, servicios, vuelos…) devuelve null y el documento queda como siempre.
+  const centDoc = (n: unknown) => Math.round(Number(n) * 100);
+  // Hotel + vigencia con noches adicionales: las líneas «Noches adicionales · …» son de precio total y no dicen a quién pertenecen; la FOTO guardada de la estancia sí (por línea:
+  // acomodación, cantidad y PVP unitario). `presentarPaquetePrograma` las atribuye por clase solo si la foto cuadra EXACTO con las líneas guardadas (y con UN grupo de adultos).
+  const esLineaNoche = (it: ContratoItem) => /^Noches adicionales · /.test(it.descripcion ?? "");
+  const nochesDeFoto = (() => {
+    if (!estancia || !alojItemsTotal.length || !alojItemsTotal.every(esLineaNoche)) return null;
+    const fotoNoches = Array.isArray(estancia.noches) ? (estancia.noches as { lineas?: { acomodacion: string; cantidad: number; pvp_unit: number }[] }[]) : [];
+    const lineas = fotoNoches.flatMap((n) => (n.lineas ?? []).map((l) => ({ clase: (l.acomodacion === "nino" ? "nino" : "adulto") as "adulto" | "nino", cantidad: Number(l.cantidad), pvpUnit: Number(l.pvp_unit) })));
+    return { lineas, itemsCentavos: alojItemsTotal.reduce((x, it) => x + centDoc(valorVisibleContratoItem(it)), 0) };
+  })();
+  // #461 — reserva de PROGRAMA: el cliente ve UN ítem «Paquete Turístico …» con adultos y niños (y tarifas por persona cuando se pueden atribuir con certeza); nunca filas técnicas por
+  // habitación/categoría, ítem aparte del niño, noches adicionales ni servicios con su precio propio. Si algo no se puede atribuir: una fila con el total exacto y sin tarifas por persona.
+  const presentacionPrograma = !esCotizacion && !resumen && !filaPaquete
+    ? presentarPaquetePrograma({
+        tipoPaquete: (venta as { tipo_paquete?: string | null }).tipo_paquete,
+        items: alojPersonasSinNG,
+        hayLineasNoAtribuibles: servicioItems.length > 0 || lineasVuelo.length > 0 || alojPersonasSinNG.length !== alojItemsPorPersona.length || alojItemsTotal.some((it) => !esLineaNoche(it)),
+        noches: nochesDeFoto,
+        hayNoches: alojItemsTotal.length > 0,
+        neto: esNeto,
+        totalCentavos: centDoc(total),
+        evidenciaNeto: evidenciaNetoPrograma ?? null,
+      })
+    : null;
+  const tituloProgramaDoc = tituloPaqueteEditado(tituloPaquete) ?? tituloItemPaquete(ventaTexto.destino, null);
   const anio = new Date().getFullYear();
 
   const tenant = ((venta as { tenant?: string | null }).tenant ?? "mayorista") === "minorista" ? "minorista" : "mayorista";
@@ -663,7 +696,7 @@ export function ContratoDocumento({
           )}
           {estancia && (
             <div className="mt-3">
-              <EstanciaContratoBloque estancia={estancia} />
+              <EstanciaContratoBloque estancia={estancia} mostrarImportes={false} />
             </div>
           )}
         </section>
@@ -786,7 +819,8 @@ export function ContratoDocumento({
               agregada limpia — el detalle por habitación va aparte, debajo
               (sección "Detalle por habitación", regla F.32-34). */}
           {resumen && <ResumenPreciosCliente resumen={resumen} tituloEditado={tituloEditadoResumen} destino={ventaTexto.destino ?? null} />}
-          {alojItemsTotal.length > 0 && !filaPaquete && !resumen && (
+          {presentacionPrograma && <PaqueteProgramaCliente presentacion={presentacionPrograma} titulo={tituloProgramaDoc} moneda={moneda} esNeto={esNeto} />}
+          {alojItemsTotal.length > 0 && !filaPaquete && !resumen && !presentacionPrograma && (
             <div className="mb-3 space-y-2">
               {alojItemsTotal.map((it) => (
                 <div key={it.id} className="flex break-inside-avoid items-center justify-between rounded-lg bg-gray-50 px-3 py-2 text-xs">
@@ -876,7 +910,7 @@ export function ContratoDocumento({
             </div>
           )}
 
-          {alojItemsPorPersona.length > 0 && !filaPaquete && !resumen && (
+          {alojItemsPorPersona.length > 0 && !filaPaquete && !resumen && !presentacionPrograma && (
             <div className="overflow-x-auto">
             <table className="w-full min-w-[520px] border-collapse text-xs">
               <thead className="break-inside-avoid break-after-avoid">
@@ -973,10 +1007,10 @@ export function ContratoDocumento({
           )}
 
           {/* Con el importe ya repartido en las tarifas por pasajero (resumen o fila de paquete) los servicios se explican SIN precio: qué incluyen, cuándo y a quién cubren. */}
-          {servicioItems.length > 0 && (resumen || filaPaquete) && (
+          {servicioItems.length > 0 && (resumen || filaPaquete || presentacionPrograma) && (
             <ServiciosIncluidos servicios={serviciosDeDocumento(servicioItems, resumen, (venta as { pax?: number | null }).pax ?? null, (l) => vinculoPorId.get(l.id)?.pax ?? null)} color={TITULO} />
           )}
-          {servicioItems.length > 0 && !resumen && !filaPaquete && (
+          {servicioItems.length > 0 && !resumen && !filaPaquete && !presentacionPrograma && (
             <div className="mt-3 overflow-x-auto">
               <p className="mb-1 break-after-avoid text-xs font-semibold text-gray-500">Servicios adicionales</p>
               <table className="w-full min-w-[300px] border-collapse text-xs">

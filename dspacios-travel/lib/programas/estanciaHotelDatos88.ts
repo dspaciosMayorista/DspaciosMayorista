@@ -33,6 +33,16 @@ const netos = (r: FilaNetos): PorAcom => ({
   sencilla: n(r.neto_sencilla), doble: n(r.neto_doble), triple: n(r.neto_triple), multiple: n(r.neto_multiple), nino: n(r.neto_nino),
 });
 
+// #461 (365): precio de venta del proveedor (solo se lee con `modo_precio_matriz = 'pvp_proveedor'`); si ninguna columna trae valor → undefined (nunca un objeto lleno de null).
+type FilaPvps = {
+  pvp_proveedor_sencilla?: number | string | null; pvp_proveedor_doble?: number | string | null; pvp_proveedor_triple?: number | string | null;
+  pvp_proveedor_multiple?: number | string | null; pvp_proveedor_nino?: number | string | null;
+};
+const pvps = (r: FilaPvps): PorAcom | undefined => {
+  const o: PorAcom = { ...vacioPorAcom(), sencilla: n(r.pvp_proveedor_sencilla), doble: n(r.pvp_proveedor_doble), triple: n(r.pvp_proveedor_triple), multiple: n(r.pvp_proveedor_multiple), nino: n(r.pvp_proveedor_nino) };
+  return Object.values(o).some((v) => v != null) ? o : undefined;
+};
+
 /**
  * Cliente con el que se leen los netos: el de servicio si existe la clave (la ficha
  * pública y el rol `venta` no pueden leer estas tablas, y no deben), si no el de la sesión.
@@ -54,12 +64,12 @@ export async function cargarCatalogoHoteles88(cliente: SB, programaId: number): 
   const [{ data: base, error: eB }, { data: noches, error: eN }] = await Promise.all([
     cliente
       .from("programa_hotel_precios")
-      .select("id, hotel_id, desde, hasta, modalidad_servicios, bajo_solicitud, neto_sencilla, neto_doble, neto_triple, neto_multiple, neto_nino")
+      .select("id, hotel_id, desde, hasta, modalidad_servicios, bajo_solicitud, neto_sencilla, neto_doble, neto_triple, neto_multiple, neto_nino, pvp_proveedor_sencilla, pvp_proveedor_doble, pvp_proveedor_triple, pvp_proveedor_multiple, pvp_proveedor_nino")
       .in("hotel_id", ids)
       .order("desde"),
     cliente
       .from("programa_hotel_noches")
-      .select("id, hotel_id, desde, hasta, unidad_cobro, neto_sencilla, neto_doble, neto_triple, neto_multiple, neto_nino")
+      .select("id, hotel_id, desde, hasta, unidad_cobro, neto_sencilla, neto_doble, neto_triple, neto_multiple, neto_nino, pvp_proveedor_sencilla, pvp_proveedor_doble, pvp_proveedor_triple, pvp_proveedor_multiple, pvp_proveedor_nino")
       .in("hotel_id", ids)
       .order("desde"),
   ]);
@@ -74,10 +84,10 @@ export async function cargarCatalogoHoteles88(cliente: SB, programaId: number): 
       })),
       base: (base ?? []).map((b) => ({
         id: b.id, hotelId: b.hotel_id, desde: b.desde, hasta: b.hasta,
-        modalidad: b.modalidad_servicios as ModalidadServicios, bajoSolicitud: b.bajo_solicitud, neto: netos(b),
+        modalidad: b.modalidad_servicios as ModalidadServicios, bajoSolicitud: b.bajo_solicitud, neto: netos(b), pvp: pvps(b),
       })),
       noches: (noches ?? []).map((t) => ({
-        id: t.id, hotelId: t.hotel_id, desde: t.desde, hasta: t.hasta, unidad: t.unidad_cobro as UnidadCobro, neto: netos(t),
+        id: t.id, hotelId: t.hotel_id, desde: t.desde, hasta: t.hasta, unidad: t.unidad_cobro as UnidadCobro, neto: netos(t), pvp: pvps(t),
       })),
     },
   };
@@ -105,7 +115,7 @@ export async function completarDesdeHoteles88(sesion: SB, r: ResultadoProgramasR
   const cliente = clienteCatalogoHoteles(sesion);
   const { data: filas, error } = await cliente
     .from("programas")
-    .select("id, moneda, pct_mk, pct_fee_tarjeta, asistencia_medica_dia, dias")
+    .select("id, moneda, pct_mk, pct_fee_tarjeta, asistencia_medica_dia, dias, modo_precio_matriz, proveedor_id, regla_comisionable, regla_comisionable_modo, regla_comisionable_valor, regla_comisionable_pct_comision")
     .in("id", r.programas.map((p) => p.id))
     .eq("modo_precio", MODO_PRECIO_HOTEL);
   if (error) return { ...r, error: r.error ?? error };

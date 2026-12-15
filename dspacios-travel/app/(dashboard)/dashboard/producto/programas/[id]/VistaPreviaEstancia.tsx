@@ -22,7 +22,7 @@ import {
   type DiaItinerario,
 } from "@/lib/programas/estanciaHotel88";
 import type { VistaPrevia } from "@/lib/programas/vistaPrevia409";
-import { calcularVistaPreviaPrograma } from "../actions";
+import { calcularVistaPreviaPrograma, type OpcionesPrecioHoteles } from "../actions";
 import { aPayload, paraValidar, type HotelState } from "./hotelEstado";
 import { FormulaPasos } from "./FormulaPasos";
 
@@ -31,8 +31,10 @@ const sel = "w-full rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm
 const entero = (s: string) => Math.max(0, Math.trunc(Number(s) || 0));
 
 export function VistaPreviaEstancia({
-  programaId, hoteles, hotelInicial = 0, dias, moneda, iniciaAbierta = false,
+  programaId, hoteles, hotelInicial = 0, dias, moneda, iniciaAbierta = false, opciones,
 }: {
+  /** #461 (365): modalidad de precio del proveedor y regla del BORRADOR del editor (la vista previa no guarda). Ausente = neto. */
+  opciones?: OpcionesPrecioHoteles;
   programaId: number;
   /** Catálogo en pantalla (guardado o borrador). */
   hoteles: HotelState[];
@@ -56,7 +58,8 @@ export function VistaPreviaEstancia({
   const [pending, start] = useTransition();
 
   const hotel = hoteles[hotelIndex];
-  const ocup = useMemo(() => (hotel ? paraValidar(hotel) : null), [hotel]);
+  const esPvp = opciones?.modoPrecioProveedor === "pvp_proveedor";
+  const ocup = useMemo(() => (hotel ? paraValidar(hotel, esPvp) : null), [hotel, esPvp]);
   const acomodaciones = ACOMODACIONES_ADULTO.filter((a) => (ocup ? claveCompatible(ocup, a) : true));
   const admiteMenores = ocup ? claveCompatible(ocup, "nino") : true;
 
@@ -71,6 +74,7 @@ export function VistaPreviaEstancia({
           hoteles.map(aPayload),
           { hotelIndex, modalidad, fechaEntrada: fecha, nochesAdicionales: entero(noches), habitaciones, ninos: admiteMenores ? entero(ninos) : 0, infantes: entero(infantes) },
           dias,
+          opciones,
         ),
       );
     });
@@ -226,6 +230,18 @@ export function ResultadoVistaPrevia({ res }: { res: Extract<VistaPrevia, { ok: 
         <div className="rounded-lg bg-gray-50 p-3"><dt className="text-xs text-gray-500">Noches adicionales</dt><dd className="tabular-nums">{formatMoneda(res.totalNoches, res.moneda)}</dd></div>
         <div className="rounded-lg p-3 text-white" style={{ backgroundColor: "var(--brand-primary)" }}><dt className="text-xs opacity-80">Total PVP</dt><dd className="font-semibold tabular-nums">{formatMoneda(res.total, res.moneda)}</dd></div>
       </dl>
+
+      {res.proveedor && (
+        <div className="rounded-lg border border-dashed border-gray-300 p-3 text-xs text-gray-600" aria-label="Comisión del proveedor" data-testid="vp-proveedor">
+          <p className="mb-1 font-medium text-gray-700">Precio de venta del proveedor (solo personal autorizado)</p>
+          <p>
+            Monto no comisionable: {res.proveedor.noComisionable == null ? "—" : formatMoneda(res.proveedor.noComisionable, res.moneda)} · Base comisionable: {res.proveedor.baseComisionable == null ? "sin base verificable (la regla guardada no la define para las noches adicionales o para un hotel de otro proveedor)" : formatMoneda(res.proveedor.baseComisionable, res.moneda)}
+          </p>
+          <p>
+            Comisión del proveedor{res.proveedor.pctComision != null ? ` (${res.proveedor.pctComision}%)` : ""}: {res.proveedor.comisionProveedor == null ? "—" : formatMoneda(res.proveedor.comisionProveedor, res.moneda)} · A pagar al proveedor: {formatMoneda(res.proveedor.aPagar, res.moneda)}
+          </p>
+        </div>
+      )}
 
       {res.netos && (
         <div className="rounded-lg border border-dashed border-gray-300 p-3 text-xs text-gray-600" aria-label="Costos del proveedor">

@@ -150,7 +150,7 @@ async function cargarPorSalida(
 ): Promise<ComisionProgramaPortal> {
   const { data: salidasRaw } = await sb
     .from("programa_salidas")
-    .select("id, etiqueta, noches, bajo_solicitud, tarifa_sencilla, tarifa_doble, tarifa_triple, tarifa_multiple, neto_sencilla, neto_doble, neto_triple, neto_multiple, impuesto_sencilla, impuesto_doble, impuesto_triple, impuesto_multiple")
+    .select("id, etiqueta, noches, bajo_solicitud, tarifa_sencilla, tarifa_doble, tarifa_triple, tarifa_multiple, neto_sencilla, neto_doble, neto_triple, neto_multiple, impuesto_sencilla, impuesto_doble, impuesto_triple, impuesto_multiple, pvp_proveedor_sencilla, pvp_proveedor_doble, pvp_proveedor_triple, pvp_proveedor_multiple, pvp_proveedor_nino")
     .eq("programa_id", programaId)
     .order("orden");
   const salidasDisponibles = ((salidasRaw ?? []) as FilaSalida[]).filter((s) => !s.bajo_solicitud);
@@ -162,7 +162,10 @@ async function cargarPorSalida(
   const salidas = salidasDisponibles.map((s) => ({ id: s.id, etiqueta: s.etiqueta, noches: s.noches as number | null }));
 
   const acomodaciones: AcomodacionComisionPortal[] = ACOMODACIONES_SALIDA
-    .filter((a) => a.acomodacion !== "nino" && salidaElegida[a.neto] != null && Number(salidaElegida[a.neto]) > 0)
+    // #461 (364): en «Precio de venta del proveedor» la acomodación se ofrece si trae su precio de venta (no un neto).
+    .filter((a) => a.acomodacion !== "nino" && (cabecera.modo_precio_matriz === "pvp_proveedor"
+      ? Number((salidaElegida as Record<string, unknown>)[`pvp_proveedor_${a.acomodacion}`]) > 0
+      : salidaElegida[a.neto] != null && Number(salidaElegida[a.neto]) > 0))
     .map((a) => ({ acomodacion: a.acomodacion, label: LABEL_ACOM[a.acomodacion] ?? a.acomodacion, pax: paxDeAcomodacion(a.acomodacion) }));
   if (!acomodaciones.length) {
     return { nombre, moneda, modo: "salida", ...SIN_COMISION, salidas, salidaId: salidaElegida.id };

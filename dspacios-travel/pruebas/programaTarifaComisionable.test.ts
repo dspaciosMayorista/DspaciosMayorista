@@ -294,7 +294,7 @@ test("guardarSalidas guarda por el RPC atómico, no por delete+insert suelto", (
 
 test("guardarSalidas manda tanto la regla como las tarifas del proveedor al RPC", () => {
   assert.match(guardarSalidasSrc, /p_regla:\s*\{/, "no arma p_regla para el RPC");
-  assert.match(guardarSalidasSrc, /activa:\s*!!regla\.activa/, "no manda si la regla está activa");
+  assert.match(guardarSalidasSrc, /activa:\s*esPvpProveedor \? false : !!regla\.activa/, "no manda si la regla está activa (en «Precio de venta del proveedor» la casilla histórica va siempre apagada)");
   assert.match(guardarSalidasSrc, /tarifa_sencilla:\s*num\(s\.tarifaSencilla\)/, "no manda tarifa_sencilla al RPC");
   assert.match(guardarSalidasSrc, /tarifa_doble:\s*num\(s\.tarifaDoble\)/, "no manda tarifa_doble al RPC");
   assert.match(guardarSalidasSrc, /tarifa_triple:\s*num\(s\.tarifaTriple\)/, "no manda tarifa_triple al RPC");

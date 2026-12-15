@@ -10,8 +10,10 @@ import { useRef, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { Copy, Pencil, Plus, TriangleAlert } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { parseNumOrNull, type ModoBaseComisionable } from "@/lib/calc/programaPrecio";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
-import { guardarHoteles, leerCatalogoHoteles } from "../actions";
+import { guardarHoteles, leerCatalogoHoteles, type OpcionesPrecioHoteles } from "../actions";
 import type { ProgramaPrecioCabecera } from "@/lib/programas/precioReserva57";
 import type { DiaItinerario } from "@/lib/programas/estanciaHotel88";
 import type { CatalogoHoteles88 } from "@/lib/programas/estanciaHotelDatos88";
@@ -22,11 +24,28 @@ import {
   type HotelState,
 } from "./hotelEstado";
 
+/** #461 (365): modalidad de precio del proveedor y regla comisionable del programa (estado compartido con ProgramaEditor, igual que en categoría y salidas). */
+export type PrecioProveedorHotel = {
+  modo: "neto" | "pvp_proveedor";
+  setModo: (v: "neto" | "pvp_proveedor") => void;
+  reglaModo: ModoBaseComisionable;
+  setReglaModo: (v: ModoBaseComisionable) => void;
+  valor: string;
+  setValor: (v: string) => void;
+  pctComision: string;
+  setPctComision: (v: string) => void;
+};
+
+const lblP = "mb-1 block text-xs font-medium text-gray-600";
+const selP = "rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm";
+
 type Edicion = { indice: number | null; borrador: HotelState; origen: "existente" | "nuevo" | "clon"; foco: string };
 
 export function HotelesVigenciaEditor({
-  programaId, programa, proveedores, catalogo, dias,
+  programaId, programa, proveedores, catalogo, dias, precio,
 }: {
+  /** Modalidad de precio del proveedor (neto | precio de venta) y su regla; sin esto el editor se comporta como siempre (neto). */
+  precio?: PrecioProveedorHotel;
   programaId: number;
   programa: ProgramaPrecioCabecera;
   proveedores: { id: number; nombre: string }[];
@@ -44,6 +63,23 @@ export function HotelesVigenciaEditor({
   const [recarga, setRecarga] = useState<"no" | "cargando" | "fallo">("no");
   const bloqueado = recarga !== "no";
   const raiz = useRef<HTMLDivElement>(null);
+  const esPvp = precio?.modo === "pvp_proveedor";
+  const valorNum = parseNumOrNull(precio?.valor ?? "");
+  const pctNum = parseNumOrNull(precio?.pctComision ?? "");
+  // Misma validación que la RPC 365: % de comisión explícito (0 si no paga), y el valor de la regla según su base.
+  const errorRegla = !esPvp || !precio ? null
+    : pctNum == null || pctNum < 0 || pctNum > 100 ? "Indica el % de comisión del proveedor (0 si no paga comisión), entre 0 y 100."
+    : precio.reglaModo === "pct" && (valorNum == null || valorNum < 0 || valorNum > 100) ? "El % a restar debe estar entre 0 y 100."
+    : precio.reglaModo === "impuesto" && (valorNum == null || valorNum < 0) ? "El monto no comisionable debe ser un número mayor o igual a 0."
+    : null;
+  const opciones: OpcionesPrecioHoteles | undefined = !precio ? undefined : esPvp
+    ? { modoPrecioProveedor: "pvp_proveedor", modo: precio.reglaModo, valor: precio.reglaModo === "ninguno" ? 0 : valorNum, pctComision: pctNum }
+    : { modoPrecioProveedor: "neto" };
+  // La vista previa y el formulario usan la regla del BORRADOR (no la guardada).
+  const programaVista: ProgramaPrecioCabecera = esPvp && precio
+    ? { ...programa, modo_precio_matriz: "pvp_proveedor", regla_comisionable_modo: precio.reglaModo, regla_comisionable_valor: precio.reglaModo === "ninguno" ? 0 : valorNum ?? 0, regla_comisionable_pct_comision: pctNum }
+    // En «Neto del proveedor» la modalidad guardada en la base (que puede ser pvp_proveedor hasta que se guarde el cambio) NO manda: el borrador sí.
+    : precio ? { ...programa, modo_precio_matriz: "neto" } : programa;
 
   const devolverFoco = (id: string) => requestAnimationFrame(() => raiz.current?.querySelector<HTMLElement>(`[data-foco="${id}"]`)?.focus());
 
@@ -70,7 +106,7 @@ export function HotelesVigenciaEditor({
   function persistir(lista: HotelState[], alExito: () => void) {
     setError(null);
     start(async () => {
-      const r = await guardarHoteles(programaId, lista.map(aPayload));
+      const r = await guardarHoteles(programaId, lista.map(aPayload), opciones);
       if (!r.ok) { setError(r.error); return; }
       alExito();
       router.refresh();
@@ -104,10 +140,10 @@ export function HotelesVigenciaEditor({
     });
   }
 
-  const conflictos = edicion ? conflictosDe(edicion.borrador) : [];
+  const conflictos = edicion ? conflictosDe(edicion.borrador, esPvp) : [];
   const repetido = edicion ? nombreRepetido(edicion.borrador.nombre, otrosNombres(edicion)) : false;
   const sinNombre = edicion ? !edicion.borrador.nombre.trim() : false;
-  const puedeGuardar = !!edicion && !pending && conflictos.length === 0 && !repetido && !sinNombre;
+  const puedeGuardar = !!edicion && !pending && conflictos.length === 0 && !repetido && !sinNombre && !errorRegla;
   const titulo = !edicion ? "" : edicion.origen === "existente" ? `Editar ${hoteles[edicion.indice!]?.nombre || "hotel"}` : edicion.origen === "clon" ? "Clonar hotel (borrador sin guardar)" : "Agregar hotel";
 
   return (
@@ -118,6 +154,48 @@ export function HotelesVigenciaEditor({
         Elige siempre si el proveedor cobra la noche por persona o por habitación. Por habitación, los menores ocupantes van incluidos (solo pagan su asistencia);
         por persona, cada menor exige su tarifa. El PVP se calcula con las reglas vigentes del programa ({programa.moneda}).
       </p>
+
+      {precio && (
+        <div className="space-y-3 rounded-lg border border-gray-100 bg-gray-50 p-3" data-testid="precio-proveedor-hotel">
+          <div>
+            <label className={lblP} htmlFor="precio-proveedor-hotel">Precio que da el proveedor</label>
+            <select id="precio-proveedor-hotel" aria-label="Precio que da el proveedor" value={precio.modo} onChange={(e) => precio.setModo(e.target.value as "neto" | "pvp_proveedor")} className={selP + " w-72"} disabled={bloqueado || pending}>
+              <option value="neto">Neto del proveedor (como siempre)</option>
+              <option value="pvp_proveedor">Precio de venta del proveedor</option>
+            </select>
+            {esPvp
+              ? <p className="mt-1 text-xs text-gray-500">El precio que ingresas (estancia incluida y noches adicionales) ES el precio al cliente: sin markup, fee ni asistencia. De él salen la base comisionable, la comisión del proveedor y lo que se le paga. Se guarda al guardar un hotel. Los netos y los precios de venta se conservan por separado: cambiar de modalidad no borra ninguno, y solo se usa el de la modalidad elegida.</p>
+              : <p className="mt-1 text-xs text-gray-500">Neto del proveedor: el PVP se arma con markup, fee y asistencia, como siempre.</p>}
+          </div>
+          {esPvp && (
+            <div className="flex flex-wrap items-end gap-3" data-testid="regla-pvp-hotel">
+              <div>
+                <label className={lblP} htmlFor="regla-pvp-hotel-base">Base comisionable</label>
+                <select id="regla-pvp-hotel-base" aria-label="Base comisionable" value={precio.reglaModo} onChange={(e) => precio.setReglaModo(e.target.value as ModoBaseComisionable)} className={selP + " w-56"}>
+                  <option value="pct">Tarifa − %</option>
+                  <option value="impuesto">Tarifa − monto no comisionable</option>
+                  <option value="ninguno">Tarifa completa</option>
+                </select>
+              </div>
+              {precio.reglaModo !== "ninguno" && (
+                <div>
+                  <label className={lblP} htmlFor="regla-pvp-hotel-valor">{precio.reglaModo === "pct" ? "% a restar" : `Monto no comisionable (${programa.moneda})`}</label>
+                  <Input id="regla-pvp-hotel-valor" aria-label="Valor de la regla" type="number" value={precio.valor} onChange={(e) => precio.setValor(e.target.value)} className="w-32" />
+                </div>
+              )}
+              <div>
+                <label className={lblP} htmlFor="regla-pvp-hotel-pct">% comisión del proveedor</label>
+                <Input id="regla-pvp-hotel-pct" aria-label="% comisión del proveedor" type="number" value={precio.pctComision} onChange={(e) => precio.setPctComision(e.target.value)} className="w-28" />
+              </div>
+              <p className="w-full text-xs text-gray-500">
+                La regla aplica igual a la estancia incluida y a las noches adicionales (por persona o por habitación). «Tarifa − monto no comisionable» tiene un monto por persona de la estancia incluida:
+                no existe un monto por noche, así que con noches adicionales no hay base verificable y la reserva B2B con % &gt; 0 se bloquea. Las noches de un hotel con <em>otro proveedor</em> tampoco se comisionan (no hay un % guardado para ese proveedor).
+              </p>
+              {errorRegla && <p role="alert" className="w-full text-xs font-medium text-red-600">{errorRegla} No se puede guardar hasta corregirlo.</p>}
+            </div>
+          )}
+        </div>
+      )}
 
       {recarga === "cargando" && (
         <p role="status" data-testid="recargando-hoteles" className="rounded-lg border border-sky-200 bg-sky-50 p-3 text-xs text-sky-800">Los cambios se guardaron. Actualizando la lista de hoteles…</p>
@@ -130,8 +208,8 @@ export function HotelesVigenciaEditor({
       )}
       <ul className="grid grid-cols-1 gap-3 md:grid-cols-2" aria-label="Hoteles del programa">
         {hoteles.map((h, i) => {
-          const r = resumenVigencias(h);
-          const conflicto = conflictosDe(h).length > 0;
+          const r = resumenVigencias(h, esPvp);
+          const conflicto = conflictosDe(h, esPvp).length > 0;
           return (
             <li key={h.id ?? `n-${i}`} className="flex flex-col justify-between gap-3 rounded-xl border border-gray-200 bg-white p-4" aria-label={`Hotel ${h.nombre || i + 1}`}>
               <div className="min-w-0">
@@ -166,7 +244,7 @@ export function HotelesVigenciaEditor({
         <Plus size={14} aria-hidden="true" /> Agregar hotel
       </Button>
 
-      <VistaPreviaEstancia programaId={programaId} hoteles={hoteles} dias={dias} moneda={programa.moneda} />
+      <VistaPreviaEstancia programaId={programaId} hoteles={hoteles} dias={dias} moneda={programa.moneda} opciones={opciones} />
 
       <Dialog open={!!edicion} onOpenChange={(o) => { if (!o && !pending) cerrar(); }} disablePointerDismissal>
         <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-4xl" aria-label={titulo}>
@@ -184,9 +262,10 @@ export function HotelesVigenciaEditor({
               <HotelFormulario
                 h={edicion.borrador}
                 onChange={(b) => setEdicion((p) => (p ? { ...p, borrador: b } : p))}
-                programa={programa}
+                programa={programaVista}
                 proveedores={proveedores}
                 nombreRepetido={repetido}
+                modoPvp={esPvp}
               />
 
                 <VistaPreviaEstancia
@@ -195,6 +274,7 @@ export function HotelesVigenciaEditor({
                   hotelInicial={edicion.indice ?? hoteles.length}
                   dias={dias}
                   moneda={programa.moneda}
+                  opciones={opciones}
                 />
 
 

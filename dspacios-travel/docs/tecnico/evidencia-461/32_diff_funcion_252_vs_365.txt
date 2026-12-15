@@ -1,0 +1,11 @@
+líneas 252: 110 líneas 365: 110
+--- solo en 252 (reemplazadas):
+  neto_sencilla, neto_doble, neto_triple, neto_multiple, neto_nino)
+  nullif(x->>'neto_nino', '')::numeric);
+  neto_sencilla, neto_doble, neto_triple, neto_multiple, neto_nino)
+  nullif(x->>'neto_nino', '')::numeric);
+--- solo en 365:
+  neto_sencilla, neto_doble, neto_triple, neto_multiple, neto_nino, pvp_proveedor_sencilla, pvp_proveedor_doble, pvp_proveedor_triple, pvp_proveedor_multiple, pvp_proveedor
+  nullif(x->>'neto_nino', '')::numeric, nullif(x->>'pvp_proveedor_sencilla', '')::numeric, nullif(x->>'pvp_proveedor_doble', '')::numeric, nullif(x->>'pvp_proveedor_triple'
+  neto_sencilla, neto_doble, neto_triple, neto_multiple, neto_nino, pvp_proveedor_sencilla, pvp_proveedor_doble, pvp_proveedor_triple, pvp_proveedor_multiple, pvp_proveedor
+  nullif(x->>'neto_nino', '')::numeric, nullif(x->>'pvp_proveedor_sencilla', '')::numeric, nullif(x->>'pvp_proveedor_doble', '')::numeric, nullif(x->>'pvp_proveedor_triple'

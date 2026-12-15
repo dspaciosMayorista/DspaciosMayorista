@@ -3191,6 +3191,11 @@ export type Database = {
           neto_triple: number | null;
           neto_multiple: number | null;
           neto_nino: number | null;
+          pvp_proveedor_sencilla: number | null;
+          pvp_proveedor_doble: number | null;
+          pvp_proveedor_triple: number | null;
+          pvp_proveedor_multiple: number | null;
+          pvp_proveedor_nino: number | null;
         };
         Insert: {
           id?: number;
@@ -3204,6 +3209,11 @@ export type Database = {
           neto_triple?: number | null;
           neto_multiple?: number | null;
           neto_nino?: number | null;
+          pvp_proveedor_sencilla?: number | null;
+          pvp_proveedor_doble?: number | null;
+          pvp_proveedor_triple?: number | null;
+          pvp_proveedor_multiple?: number | null;
+          pvp_proveedor_nino?: number | null;
         };
         Update: Partial<Database["public"]["Tables"]["programa_hotel_precios"]["Insert"]>;
         Relationships: [];
@@ -3220,6 +3230,11 @@ export type Database = {
           neto_triple: number | null;
           neto_multiple: number | null;
           neto_nino: number | null;
+          pvp_proveedor_sencilla: number | null;
+          pvp_proveedor_doble: number | null;
+          pvp_proveedor_triple: number | null;
+          pvp_proveedor_multiple: number | null;
+          pvp_proveedor_nino: number | null;
         };
         Insert: {
           id?: number;
@@ -3232,6 +3247,11 @@ export type Database = {
           neto_triple?: number | null;
           neto_multiple?: number | null;
           neto_nino?: number | null;
+          pvp_proveedor_sencilla?: number | null;
+          pvp_proveedor_doble?: number | null;
+          pvp_proveedor_triple?: number | null;
+          pvp_proveedor_multiple?: number | null;
+          pvp_proveedor_nino?: number | null;
         };
         Update: Partial<Database["public"]["Tables"]["programa_hotel_noches"]["Insert"]>;
         Relationships: [];
@@ -3342,6 +3362,11 @@ export type Database = {
           impuesto_doble: number | null;
           impuesto_triple: number | null;
           impuesto_multiple: number | null;
+          pvp_proveedor_sencilla: number | null;
+          pvp_proveedor_doble: number | null;
+          pvp_proveedor_triple: number | null;
+          pvp_proveedor_multiple: number | null;
+          pvp_proveedor_nino: number | null;
         };
         Insert: {
           id?: number;
@@ -3366,6 +3391,11 @@ export type Database = {
           impuesto_doble?: number | null;
           impuesto_triple?: number | null;
           impuesto_multiple?: number | null;
+          pvp_proveedor_sencilla?: number | null;
+          pvp_proveedor_doble?: number | null;
+          pvp_proveedor_triple?: number | null;
+          pvp_proveedor_multiple?: number | null;
+          pvp_proveedor_nino?: number | null;
         };
         Update: Partial<Database["public"]["Tables"]["programa_salidas"]["Insert"]>;
         Relationships: [];
@@ -5058,6 +5088,11 @@ export type Database = {
       // programa por hotel y vigencia; rechaza vigencias solapadas.
       guardar_programa_hoteles: {
         Args: { p_programa_id: number; p_hoteles: Json };
+        Returns: undefined;
+      };
+      // Migración 365 (#461). Guarda atómicamente la modalidad de precio del proveedor (neto | pvp_proveedor + regla comisionable) y los hoteles/vigencias/noches.
+      programa_guardar_hoteles_precio_proveedor: {
+        Args: { p_programa_id: number; p_hoteles: Json; p_regla: Json };
         Returns: undefined;
       };
       // Migración 246 (#409). Reemplazo atómico de los blackouts de un programa: valida todo antes de borrar; devuelve cuántos guardó.

@@ -406,6 +406,614 @@ try {
       await captura(`ficha_nino_${a.n}_${ref.numero}`, a);
     }
   }
+  if (MODO === "documento") {
+    // ── DOCUMENTO DEL CLIENTE de una reserva de PROGRAMA: reserva real (formulario) → contrato guardado → documento (/contrato/[numero] y /c/[token]) ──
+    // Regla del dueño: UN ítem «Paquete Turístico …» con adultos, niños y sus tarifas en la misma fila; sin filas técnicas por habitación/categoría ni ítem aparte para el niño; sin «Ajuste por redondeo».
+    const hab = (rotulo, k) => evalJs(`(() => { ${JS_SET} const d = [...document.querySelectorAll('div')].find((x) => x.querySelector('input[type=number]') && new RegExp('^' + ${JSON.stringify(rotulo)}).test((x.firstElementChild?.innerText ?? '').trim())); const el = d && d.querySelector('input[type=number]'); if (!el) return false; setV(el, ${JSON.stringify(String(k))}); return true; })()`);
+    const nacUltimo = (v) => evalJs(`(() => { ${JS_SET} const els = [...document.querySelectorAll('input[aria-label="Fecha de nacimiento"]')]; const el = els[els.length - 1]; if (!el) return 0; el.focus(); setV(el, ${JSON.stringify(v)}); el.dispatchEvent(new Event('blur', { bubbles: true })); const tipos = [...document.querySelectorAll('fieldset select')].filter((x) => [...x.options].some((o) => o.value === 'RC')); const t = tipos[tipos.length - 1]; if (t) setV(t, 'RC'); return els.length; })()`);
+    const num = (t, usd) => (usd ? Number(String(t).replace(/[^0-9.]/g, "")) : Number(String(t).replace(/[^0-9]/g, "")));
+    const filasDoc = () => evalJs(`[...document.querySelectorAll('[data-testid="fila-paquete-turistico"]')].map((tr) => [...tr.querySelectorAll('td')].map((td) => td.textContent.replace(/\\s+/g, ' ').trim()))`);
+    const visible = (sel) => evalJs(`(() => { const e = document.querySelector(${JSON.stringify(sel)}); return !!e && getComputedStyle(e).display !== 'none' && e.getClientRects().length > 0; })()`);
+    const textoDoc = () => evalJs("(document.querySelector('[data-testid=paquete-programa]')?.closest('section,div.max-w-4xl,main') ?? document.body).innerText");
+    async function reservar(c) {
+      await abrir("/dashboard/reservar/programa/" + c.prog);
+      await escribirFechaPorEtiqueta("Fecha de salida", "15/03/2027"); await espera(500);
+      for (const [rotulo, k] of Object.entries(c.habs)) await hab(rotulo, k);
+      if (c.ninos > 0) await ninosCantDoc(c.ninos);
+      await espera(500);
+      await llenarPersonas(String(c.prog) + String(c.clave));
+      if (c.ninos > 0) await nacUltimo("15/06/2018");
+      await espera(400);
+      await elegirRadio(c.aliado === "agencia" ? "Agencia" : "Freelance"); await espera(800); await elegirAliado(c.nombre); await espera(400);
+      await elegirRadio(c.modo); await espera(3500);
+      await clicBoton("Generar reserva");
+      const t1 = Date.now();
+      while (Date.now() - t1 < 40_000 && !(await evalJs("location.pathname")).startsWith("/dashboard/contratos/")) await espera(400);
+      const url = await evalJs("location.pathname");
+      return url.startsWith("/dashboard/contratos/") ? decodeURIComponent(url.split("/").pop()) : null;
+    }
+    const ninosCantDoc = (k) => evalJs(`(() => { ${JS_SET} const d = [...document.querySelectorAll('div')].find((x) => x.querySelector('input[type=number]') && /^Niños/.test((x.firstElementChild?.innerText ?? '').trim())); const el = d && d.querySelector('input[type=number]'); if (!el) return false; setV(el, ${JSON.stringify(String(k))}); return true; })()`);
+
+    const CASOS_D = [
+      { id: "D1", n: "OWNER · NETO COP (freelance): 1 doble + 1 niño", prog: 46110, habs: { Doble: 1 }, ninos: 1, aliado: "freelance", nombre: "Freelance Brisa", modo: "NETO", usd: false, venta: 2400000, filas: [[2, 1, 960000, 480000, 2400000]], completo: true },
+      { id: "D2", n: "PVP COP (agencia): 1 doble + 1 niño", prog: 46110, habs: { Doble: 1 }, ninos: 1, aliado: "agencia", nombre: "Agencia Aurora", modo: "PVP", usd: false, venta: 2500000, filas: [[2, 1, 1000000, 500000, 2500000]] },
+      { id: "D3", n: "NETO USD (agencia): 1 doble + 1 niño", prog: 46111, habs: { Doble: 1 }, ninos: 1, aliado: "agencia", nombre: "Agencia Aurora", modo: "NETO", usd: true, venta: 2400, filas: [[2, 1, 960, 480, 2400]] },
+      { id: "D4", n: "PVP COP: solo adultos (1 doble, sin niños)", prog: 46110, habs: { Doble: 1 }, ninos: 0, aliado: "agencia", nombre: "Agencia Aurora", modo: "PVP", usd: false, venta: 2000000, filas: [[2, 0, 1000000, 0, 2000000]] },
+      { id: "D5", n: "PVP COP: 2 habitaciones dobles (4 adultos) + 1 niño", prog: 46110, habs: { Doble: 2 }, ninos: 1, aliado: "agencia", nombre: "Agencia Aurora", modo: "PVP", usd: false, venta: 4500000, filas: [[4, 1, 1000000, 500000, 4500000]] },
+      { id: "D6", n: "PVP COP: doble + sencilla (tarifas distintas) + 1 niño", prog: 46114, habs: { Doble: 1, Sencilla: 1 }, ninos: 1, aliado: "agencia", nombre: "Agencia Aurora", modo: "PVP", usd: false, venta: 3800000, filas: [[3, 1, null, 500000, 3800000]], desgloseA: [[2, 1000000], [1, 1300000]] },
+      { id: "D7", n: "NETO COP: doble + sencilla (tarifas distintas) + 1 niño", prog: 46114, habs: { Doble: 1, Sencilla: 1 }, ninos: 1, aliado: "freelance", nombre: "Freelance Brisa", modo: "NETO", usd: false, venta: 3648000, filas: [[3, 1, null, 480000, 3648000]], desgloseA: [[2, 960000], [1, 1248000]] },
+      { id: "D8", n: "NETO COP con MONTO FIJO no comisionable (100.000 por persona): comisión por BASE, no proporcional al PVP", prog: 46127, habs: { Doble: 1 }, ninos: 1, aliado: "freelance", nombre: "Freelance Brisa", modo: "NETO", usd: false, venta: 2390000, filas: [[2, 1, 955000, 480000, 2390000]], comision: 110000 },
+    ];
+    const creadosD = [];
+    for (const [idx, c] of CASOS_D.entries()) {
+      c.clave = idx + 1;
+      console.log(`\n### ${c.id} · ${c.n}`);
+      await fijarAncho(ANCHOS[0]);
+      const numero = await reservar(c);
+      if (!numero) { ok(false, `${c.id}: la reserva no llegó al contrato`); continue; }
+      await espera(1500);
+      // — lo guardado NO se reescribe: sigue con sus líneas técnicas y el total exacto —
+      const v = sql(`select precio_venta||'|'||tipo_paquete||'|'||coalesce(share_token::text,'') from public.ventas where numero_contrato = '${numero}'`).split("|");
+      ok(Number(v[0]) === c.venta && v[1] === "programa", `guardado: precio_venta ${dinero(c.venta, c.usd)}, tipo_paquete=programa`);
+      const items = sql(`select string_agg(descripcion, ' // ' order by orden) from public.contrato_items where numero_contrato = '${numero}'`);
+      ok(/ hab /.test(items) && (c.ninos === 0 || /niño\(s\)/.test(items)), `guardado: contrato_items conserva sus líneas técnicas (${items.slice(0, 120)})`);
+      c.token = v[2];
+      creadosD.push({ ...c, numero });
+      // — documento del cliente (/contrato/[numero]) en escritorio —
+      await abrir(`/contrato/${encodeURIComponent(numero)}`); await espera(1500);
+      const filas = await filasDoc();
+      ok(filas.length === c.filas.length, `${c.id}: documento con ${c.filas.length} fila(s) «Paquete Turístico» (${filas.length})`);
+      c.filas.forEach((esp, i) => {
+        const f = filas[i] ?? [];
+        const tarifaAdultoOk = c.desgloseA ? c.desgloseA.every(([n, t]) => new RegExp(n + "\\s*×\\D*" + t.toLocaleString("es-CO").replace(/\./g, "\\.")).test(f[3] ?? "")) : num(f[3], c.usd) === esp[2];
+        ok(/^Paquete Turístico/.test(f[0] ?? "") && Number(f[1]) === esp[0] && Number(f[2]) === esp[1] && tarifaAdultoOk && num(f[4], c.usd) === esp[3] && num(f[5], c.usd) === esp[4],
+          `${c.id} fila ${i + 1}: «${f[0]}» · adultos ${f[1]} · niños ${f[2]} · tarifa adulto ${f[3]} · tarifa niño ${f[4]} · total ${f[5]}  (esperado ${esp.join(" / ")})`);
+      });
+      const todo = await evalJs("document.body.innerText");
+      ok(!/\d+ hab /.test(todo) && !/niño\(s\)/.test(todo) && !/Ajuste por redondeo/.test(todo) && !/\[461\] Estándar\s*\(/.test(todo), `${c.id}: sin filas técnicas, sin ítem de niño aparte y sin «Ajuste por redondeo»`);
+      ok(/Servicio \/ Plan\s*\n?\s*\[461\] Estándar/i.test(todo) || /Servicio \/ Plan[\s\S]{0,40}\[461\] Estándar/i.test(todo), `${c.id}: la categoría guardada sigue en «Servicio / Plan»`);
+      const totalDoc = (todo.match(/Total del contrato\s*\n?\s*([^\n]+)/i) ?? [])[1]; // innerText aplica el «uppercase» de la etiqueta
+      ok(num(totalDoc, c.usd) === c.venta, `${c.id}: «Total del contrato» = ${dinero(c.venta, c.usd)} exacto (${totalDoc})`);
+      const d = await desborda(); ok(d <= 1, `${c.id}: sin desborde horizontal en escritorio (${d} px)`);
+    }
+
+    // ── Inspección completa del caso del dueño (D1): 3 anchos, enlace público, impresión y PDF ──
+    const d1 = creadosD.find((x) => x.id === "D1");
+    if (d1) {
+      console.log("\n### D1 · inspección completa del documento (3 anchos, /c/[token], impresión y PDF)");
+      for (const ruta of [`/contrato/${encodeURIComponent(d1.numero)}`, `/c/${d1.token}`]) {
+        for (const a of ANCHOS) {
+          await fijarAncho(a); await abrir(ruta); await espera(1500);
+          const etiqueta = ruta.startsWith("/c/") ? "enlace" : "contrato";
+          const tablaVisible = await visible('[data-testid="paquete-programa"] table');
+          const tarjetaVisible = await visible('[data-testid="paquete-movil"]');
+          ok(a.mobile ? (!tablaVisible && tarjetaVisible) : (tablaVisible && !tarjetaVisible), `[${etiqueta} · ${a.n}] ${a.mobile ? "tarjeta móvil visible y tabla oculta" : "tabla visible y tarjeta oculta"}`);
+          const t = await textoDoc();
+          ok(/Paquete Turístico/.test(t) && /Adultos/.test(t) && /Niños/.test(t), `[${etiqueta} · ${a.n}] «Paquete Turístico», adultos y niños en el mismo ítem`);
+          if (a.mobile) {
+            const m = await evalJs("document.querySelector('[data-testid=paquete-movil]').innerText.replace(/\\s+/g, ' ')");
+            ok(/Adultos \(2\).*960\.000/.test(m) && /Niños \(1\).*480\.000/.test(m) && /Valor total.*2\.400\.000/.test(m), `[${etiqueta} · movil] tarjeta: ${m.slice(0, 150)}`);
+          } else {
+            const f = await filasDoc(); ok(f.length === 1 && Number(f[0][1]) === 2 && Number(f[0][2]) === 1 && num(f[0][3], false) === 960000 && num(f[0][4], false) === 480000 && num(f[0][5], false) === 2400000, `[${etiqueta} · ${a.n}] fila: ${(f[0] ?? []).join(" | ")}`);
+          }
+          const dd = await desborda(); ok(dd <= 1, `[${etiqueta} · ${a.n}] sin desborde horizontal (${dd} px)`);
+          await captura(`documento_${etiqueta}_${a.n}`, a);
+        }
+      }
+      // Impresión / PDF: medios de impresión emulados (la tabla de siempre, no la tarjeta) y PDF real generado por el navegador.
+      await fijarAncho(ANCHOS[0]); await abrir(`/contrato/${encodeURIComponent(d1.numero)}`); await espera(1500);
+      await cmd("Emulation.setEmulatedMedia", { media: "print" }); await espera(500);
+      ok((await visible('[data-testid="paquete-programa"] table')) && !(await visible('[data-testid="paquete-movil"]')), "[impresión] medio «print»: tabla visible, tarjeta móvil oculta");
+      const pdf = await cmd("Page.printToPDF", { printBackground: true, preferCSSPageSize: true });
+      const buf = Buffer.from(pdf.result.data, "base64");
+      fs.writeFileSync(path.join(EVID, `documento_${d1.numero}.pdf`), buf);
+      const paginas = (buf.toString("latin1").match(/\/Type\s*\/Page[^s]/g) ?? []).length;
+      ok(buf.slice(0, 5).toString() === "%PDF-" && buf.length > 20_000 && paginas >= 1, `[PDF] generado por el navegador: ${(buf.length / 1024).toFixed(0)} KiB, ${paginas} página(s)`);
+      await cmd("Emulation.setEmulatedMedia", { media: "" });
+    }
+  }
+  if (MODO === "estructuras" || MODO === "editores") {
+    // ── RONDA 6: «Precio de venta del proveedor» en SALIDAS y en HOTEL + VIGENCIA (estancia incluida y noches adicionales), con su regresión de NETO. Reserva REAL por el formulario. ──
+    const ninosCant = (k) => evalJs(`(() => { ${JS_SET} const d = [...document.querySelectorAll('div')].find((x) => x.querySelector('input[type=number]') && /^Niños/.test((x.firstElementChild?.innerText ?? '').trim())); const el = d && d.querySelector('input[type=number]'); if (!el) return false; setV(el, ${JSON.stringify(String(k))}); return true; })()`);
+    const nacUltimo = (v) => evalJs(`(() => { ${JS_SET} const els = [...document.querySelectorAll('input[aria-label="Fecha de nacimiento"]')]; const el = els[els.length - 1]; if (!el) return 0; el.focus(); setV(el, ${JSON.stringify(v)}); el.dispatchEvent(new Event('blur', { bubbles: true })); const tipos = [...document.querySelectorAll('fieldset select')].filter((x) => [...x.options].some((o) => o.value === 'RC')); const t = tipos[tipos.length - 1]; if (t) setV(t, 'RC'); return els.length; })()`); // un menor no puede tener CC: registro civil
+    const habRot = (rotulo, k) => evalJs(`(() => { ${JS_SET} const d = [...document.querySelectorAll('div')].find((x) => x.querySelector('input[type=number]') && new RegExp('^' + ${JSON.stringify(rotulo)}).test((x.firstElementChild?.innerText ?? '').trim())); const el = d && d.querySelector('input[type=number]'); if (!el) return false; setV(el, ${JSON.stringify(String(k))}); return true; })()`);
+    const habDoble = (k) => evalJs(`(() => { ${JS_SET} const d = [...document.querySelectorAll('div')].find((x) => x.querySelector('input[type=number]') && /^Doble/.test((x.firstElementChild?.innerText ?? '').trim())); const el = d && d.querySelector('input[type=number]'); if (!el) return false; setV(el, ${JSON.stringify(String(k))}); return true; })()`);
+    const porAria = (aria, valor) => evalJs(`(() => { ${JS_SET} const el = document.querySelector('input[aria-label=${JSON.stringify(aria)}]'); if (!el) return false; setV(el, ${JSON.stringify(String(valor))}); return true; })()`);
+    const digitos = (s) => Number(String(s ?? "").replace(/[^0-9]/g, ""));
+    const lineaDe = (t, etiqueta) => { const i = t.indexOf(etiqueta); return i < 0 ? null : (t.slice(i + etiqueta.length).split("\n").map((x) => x.trim()).filter(Boolean)[0] ?? null); };
+    async function preparar(c, sufijo) {
+      await abrir("/dashboard/reservar/programa/" + c.prog);
+      if (c.hotel) {
+        await escribirFechaPorEtiqueta("Fecha de entrada al hotel", c.entrada ?? "10/03/2027"); await espera(500);
+        if (c.extra) { await porAria("Noches adicionales", c.extra); await espera(400); }
+        if (c.usd) { await porAria("TRM de costos", "4100"); await espera(300); }
+      } else {
+        await escribirFechaPorEtiqueta("Fecha de salida", "15/03/2027"); await espera(500);
+      }
+      if (c.habs) { for (const [rot, k] of Object.entries(c.habs)) await habRot(rot, k); } else if (!(await habDoble(1))) await habitacionDoble(1);
+      await ninosCant(1); await espera(500);
+      await llenarPersonas(sufijo);
+      await nacUltimo("15/06/2018"); await espera(400);
+      if (c.aliado) { await elegirRadio(c.aliado === "agencia" ? "Agencia" : "Freelance"); await espera(800); await elegirAliado(c.nombre); await espera(400); await elegirRadio(c.modo); }
+      await espera(3500);
+    }
+    // fila = [adultos, niños, tarifa adulto, tarifa niño, total] que debe mostrar el DOCUMENTO del cliente (tarifas por persona demostradas con lo guardado).
+    const CASOS_E = [
+      { n: "E1 SALIDA precio de venta · agencia · NETO", prog: 46120, aliado: "agencia", nombre: "Agencia Aurora", modo: "NETO", venta: 2400000, com: 100000, base: 2000000, cxp: 2300000, noCom: 500000, fila: [2, 1, 960000, 480000, 2400000] },
+      { n: "E1 SALIDA precio de venta · freelance · PVP", prog: 46120, aliado: "freelance", nombre: "Freelance Brisa", modo: "PVP", venta: 2500000, com: 100000, base: 2000000, cxp: 2300000, noCom: 500000, fila: [2, 1, 1000000, 500000, 2500000] },
+      { n: "E3 HOTEL precio de venta · sin noches adicionales · freelance · PVP", prog: 46122, hotel: true, aliado: "freelance", nombre: "Freelance Brisa", modo: "PVP", venta: 2500000, com: 100000, base: 2000000, cxp: 2300000, noCom: 500000, extra: 0, precioNoches: 0, fila: [2, 1, 1000000, 500000, 2500000] },
+      { n: "E3 HOTEL precio de venta · 2 noches adicionales por PERSONA · agencia · NETO", prog: 46122, hotel: true, aliado: "agencia", nombre: "Agencia Aurora", modo: "NETO", venta: 2880000, com: 120000, base: 2400000, cxp: 2760000, noCom: 600000, extra: 2, precioNoches: 500000, fila: [2, 1, 1152000, 576000, 2880000], inspeccion: true },
+      { n: "E3 HOTEL precio de venta · 2 noches en OTRA vigencia (entrada 31/03; noches 03 y 04/04 a tarifa de abril) · agencia · PVP", prog: 46122, hotel: true, aliado: "agencia", nombre: "Agencia Aurora", modo: "PVP", venta: 3100000, com: 124000, base: 2480000, cxp: 2852000, noCom: 620000, extra: 2, precioNoches: 600000, entrada: "31/03/2027", fila: [2, 1, 1240000, 620000, 3100000] },
+      { n: "E4 HOTEL precio de venta · 2 noches adicionales por HABITACIÓN · agencia · NETO", prog: 46123, hotel: true, aliado: "agencia", nombre: "Agencia Aurora", modo: "NETO", venta: 2976000, com: 124000, base: 2480000, cxp: 2852000, noCom: 620000, extra: 2, precioNoches: 600000, fila: [2, 1, 1248000, 480000, 2976000] },
+      { n: "E7 HOTEL precio de venta · doble + sencilla (tarifas de adulto DISTINTAS) + niño + 2 noches · agencia · PVP", prog: 46122, hotel: true, habs: { Doble: 1, Sencilla: 1 }, pax: 4, aliado: "agencia", nombre: "Agencia Aurora", modo: "PVP", venta: 4560000, com: 182400, base: 3648000, cxp: 4195200, noCom: 912000, extra: 2, precioNoches: 760000, fila: [3, 1, null, null, 4560000], filaTotal: true },
+      { n: "E7 HOTEL precio de venta · doble + sencilla + niño + 2 noches · agencia · NETO", prog: 46122, hotel: true, habs: { Doble: 1, Sencilla: 1 }, pax: 4, aliado: "agencia", nombre: "Agencia Aurora", modo: "NETO", venta: 4377600, com: 182400, base: 3648000, cxp: 4195200, noCom: 912000, extra: 2, precioNoches: 760000, fila: [3, 1, null, null, 4377600], filaTotal: true, inspeccion: true },
+      { n: "E6 HOTEL USD precio de venta · 2 noches adicionales · agencia · NETO", prog: 46125, hotel: true, aliado: "agencia", nombre: "Agencia Aurora", modo: "NETO", venta: 2880, com: 120, base: 2400, cxp: 2760, noCom: 600, extra: 2, precioNoches: 500, usd: true, fila: [2, 1, 1152, 576, 2880] },
+    ];
+    // Documento del CLIENTE de un contrato recién creado: UNA fila «Paquete Turístico», sin filas técnicas, sin noches ni servicios con precio propio, total exacto.
+    const filasDoc = () => evalJs(`[...document.querySelectorAll('[data-testid="fila-paquete-turistico"]')].map((tr) => [...tr.querySelectorAll('td')].map((td) => td.textContent.replace(/\\s+/g, ' ').trim()))`);
+    const visibleSel = (sel) => evalJs(`(() => { const e = document.querySelector(${JSON.stringify(sel)}); return !!e && getComputedStyle(e).display !== 'none' && e.getClientRects().length > 0; })()`);
+    async function verDocumento(c, numero, completo) {
+      const token = sql(`select share_token from public.ventas where numero_contrato = '${numero}'`);
+      for (const [ruta, nombre] of [[`/contrato/${encodeURIComponent(numero)}`, "contrato"], [`/c/${token}`, "enlace"]]) {
+        for (const a of completo ? ANCHOS : [ANCHOS[0]]) {
+          await fijarAncho(a); await abrir(ruta);
+          const filas = await filasDoc(); const t = await texto();
+          const esp = c.fila.map((x) => (x == null ? null : Number(x)));
+          const dig = (x) => Number(String(x).replace(/[^0-9.]/g, ""));
+          const f = filas[0] ?? [];
+          ok(filas.length === 1 && /^Paquete Turístico/.test(f[0] ?? "") && Number(f[1]) === esp[0] && Number(f[2]) === esp[1], `[${nombre} · ${a.n}] ${c.n}: UNA fila «Paquete Turístico» con ${esp[0]} adultos y ${esp[1]} niño (${JSON.stringify(f)})`);
+          ok(c.filaTotal ? f[3] === "—" && f[4] === "—" && digitosDoc(f[5]) === esp[4] && /no se detallan tarifas por persona/.test(t) : c.usd ? dig(String(f[3]).replace(/,/g, "")) === esp[2] && dig(String(f[4]).replace(/,/g, "")) === esp[3] : digitosDoc(f[3]) === esp[2] && digitosDoc(f[4]) === esp[3] && digitosDoc(f[5]) === esp[4], `[${nombre} · ${a.n}] tarifas por persona y total exactos (${f.slice(3).join(" · ")})`);
+          ok(!/\d+ hab |niño\(s\)|Ajuste por redondeo|Noches adicionales ·|Total noches adicionales|Precio base vigente/.test(t), `[${nombre} · ${a.n}] sin filas técnicas, sin líneas de noches y sin precios de noches ni de servicios`);
+          const d = await desborda(); ok(d <= 1 || a.mobile, `[${nombre} · ${a.n}] sin desborde horizontal (${d} px)`);
+          if (completo) await captura(`doc_${c.prog}_${nombre}_${a.n}`, a);
+        }
+      }
+      if (completo) {
+        await fijarAncho(ANCHOS[0]); await abrir(`/contrato/${encodeURIComponent(numero)}`); await espera(1000);
+        await cmd("Emulation.setEmulatedMedia", { media: "print" }); await espera(500);
+        ok((await visibleSel('[data-testid="paquete-programa"] table')) && !(await visibleSel('[data-testid="paquete-movil"]')), "[impresión] medio «print»: tabla visible, tarjeta móvil oculta");
+        const pdf = await cmd("Page.printToPDF", { printBackground: true, preferCSSPageSize: true });
+        const buf = Buffer.from(pdf.result.data, "base64"); fs.writeFileSync(path.join(EVID, `documento_${numero}.pdf`), buf);
+        ok(buf.slice(0, 5).toString() === "%PDF-" && buf.length > 20_000, `[PDF] generado por el navegador: ${(buf.length / 1024).toFixed(0)} KiB`);
+        await cmd("Emulation.setEmulatedMedia", { media: "" }); await fijarAncho(ANCHOS[0]);
+      }
+    }
+    const digitosDoc = (x) => Number(String(x ?? "").replace(/[^0-9]/g, ""));
+    if (MODO === "estructuras") {
+    // ── a) Pantalla del caso del dueño (salida y hotel) a los tres anchos, sin enviar ──
+    for (const a of ANCHOS) {
+      await fijarAncho(a);
+      for (const c of [CASOS_E[0], CASOS_E.find((x) => /2 noches adicionales por PERSONA/.test(x.n))]) {
+        await preparar(c, "20");
+        const t = await texto();
+        const pvpTxt = await evalJs("document.querySelector('[data-testid=b2b-pvp]')?.innerText ?? ''");
+        ok(digitos(pvpTxt) === c.venta + c.com, `[${a.n}] ${c.n}: PVP = ${dinero(c.venta + c.com, c.usd)} (${pvpTxt})`);
+        ok(digitos(lineaDe(t, "Monto no comisionable (todos los pasajeros)")) === c.noCom, `[${a.n}] ${c.n}: monto no comisionable = ${dinero(c.noCom, c.usd)} (${lineaDe(t, "Monto no comisionable (todos los pasajeros)")})`);
+        ok(digitos(lineaDe(t, "Base comisionable")) === c.base, `[${a.n}] ${c.n}: base comisionable = ${dinero(c.base, c.usd)} (${lineaDe(t, "Base comisionable")})`);
+        ok(digitos(lineaDe(t, "Total exigible (NETO)")) === c.venta, `[${a.n}] ${c.n}: total NETO = ${dinero(c.venta, c.usd)} (${lineaDe(t, "Total exigible (NETO)")})`);
+        const d = await desborda(); ok(d <= 1, `[${a.n}] ${c.n}: sin desborde horizontal (${d} px)`);
+        await captura(`${a.n}_estructuras_${c.prog}_pantalla`, a);
+      }
+    }
+    // ── b) Envíos reales: lo PERSISTIDO debe coincidir con la pantalla ──
+    await fijarAncho(ANCHOS[0]);
+    const numerosE = [];
+    const TABLAS = ["ventas", "aliados_b2b", "cuentas_por_pagar", "contrato_items", "contrato_pasajeros", "contrato_programa_estancia", "contrato_programa_estancia_costo"];
+    const huella = () => TABLAS.map((t) => `${t}=${sql(`select count(*) from public.${t}`)}`).join(" ");
+    for (const c of CASOS_E) {
+      console.log(`\n### Envío real · ${c.n}`);
+      const ventasAntes = Number(sql("select count(*) from public.ventas")); const t0 = performance.now(); const m0 = { ...red };
+      await preparar(c, String(c.prog) + String(CASOS_E.indexOf(c)));
+      const antes = await texto();
+      ok(digitos(lineaDe(antes, "Base comisionable")) === c.base && digitos(lineaDe(antes, "Monto no comisionable (todos los pasajeros)")) === c.noCom, `pantalla antes de enviar: no comisionable ${dinero(c.noCom, c.usd)} y base ${dinero(c.base, c.usd)}`);
+      await clicBoton("Generar reserva");
+      const t1 = Date.now();
+      while (Date.now() - t1 < 45_000 && !(await evalJs("location.pathname")).startsWith("/dashboard/contratos/")) await espera(400);
+      const url = await evalJs("location.pathname"); const numero = decodeURIComponent(url.split("/").pop());
+      if (!url.startsWith("/dashboard/contratos/")) {
+        ok(false, `el envío no llegó al contrato; mensaje: ${(await evalJs("[...document.querySelectorAll('p.text-red-600,p.text-amber-700,[role=alert]')].map((e) => e.innerText).join(' / ')")) || "(sin mensaje)"}`);
+        console.log("--- log del servidor (cola) ---\n" + logApp.slice(-2500)); await captura(`estructuras_${c.prog}_fallo`, ANCHOS[0]); continue;
+      }
+      await espera(2000);
+      ok(Number(sql("select count(*) from public.ventas")) === ventasAntes + 1, `se creó UN contrato (${numero})`);
+      const v = sql(`select precio_venta||'|'||coalesce(comision_b2b,0)||'|'||pax||'|'||moneda||'|'||tipo_paquete from public.ventas where numero_contrato = '${numero}'`).split("|");
+      ok(Number(v[0]) === c.venta && Number(v[1]) === c.com && Number(v[2]) === (c.pax ?? 3) && v[3] === (c.usd ? "USD" : "COP") && v[4] === "programa", `ventas: precio ${dinero(c.venta, c.usd)} · comisión B2B ${dinero(c.com, c.usd)} · 3 pax · ${v[3]} (${v.join(" · ")})`);
+      const a = sql(`select base_comision||'|'||comision_valor||'|'||precio_venta from public.aliados_b2b where numero_contrato = '${numero}'`).split("|");
+      ok(Number(a[0]) === c.base && Number(a[1]) === c.com, `aliados_b2b: base ${dinero(c.base, c.usd)} (incluye el niño y las noches) · comisión ${dinero(c.com, c.usd)} (${a.join(" · ")})`);
+      const cxp = Number(sql(`select (select coalesce(sum(valor_total),0) from public.cuentas_por_pagar where numero_contrato = '${numero}') + (select coalesce(sum((payload->>'valor_total')::numeric),0) from public.contrato_obligaciones_previstas where numero_contrato = '${numero}' and clase = 'cxp')`));
+      ok(Math.abs(cxp - c.cxp) < 0.005, `obligación con el proveedor ${dinero(cxp, c.usd)} (esperado ${dinero(c.cxp, c.usd)} = precio ${dinero(c.venta + (c.modo === "NETO" ? c.com : 0), c.usd)} − comisión del proveedor)`);
+      ok(Number(sql(`select count(*) from public.contrato_pasajeros where numero_contrato = '${numero}'`)) === (c.pax ?? 3), `${c.pax ?? 3} pasajeros guardados`);
+      if (c.hotel) {
+        const e = sql(`select noches_adicionales||'|'||precio_noches||'|'||precio_base from public.contrato_programa_estancia where numero_contrato = '${numero}'`).split("|");
+        ok(Number(e[0]) === c.extra && Number(e[1]) === c.precioNoches, `foto de la estancia: ${e[0]} noche(s) adicional(es) por ${dinero(c.precioNoches, c.usd)}, base ${dinero(Number(e[2]), c.usd)}`);
+        const k = sql(`select coalesce(neto_noches,0)||'|'||coalesce(asistencia_noches,0) from public.contrato_programa_estancia_costo where numero_contrato = '${numero}'`).split("|");
+        ok(Number(k[1]) === 0, `sin costo de asistencia aparte en «Precio de venta del proveedor» (${k[1]})`);
+      }
+      console.log(`  recursos: ${red.reqs - m0.reqs} peticiones, ${((red.bytes - m0.bytes) / 1024).toFixed(0)} KiB, ${Math.round(performance.now() - t0)} ms`);
+      await captura(`estructuras_${c.prog}_${CASOS_E.indexOf(c)}_contrato`, ANCHOS[0]);
+      await verDocumento(c, numero, !!c.inspeccion);
+      numerosE.push(numero);
+    }
+    // ── b2) DATOS INVÁLIDOS en un contrato ya guardado: el documento muestra un aviso accionable; NUNCA filas técnicas, noches ni servicios con precio propio ──
+    {
+      const numero = numerosE[numerosE.length - 1]; // el último contrato creado (E6 USD con noches)
+      console.log(`\n### Datos inválidos · ${numero} (pasajeros en cero con importes)`);
+      sql(`update public.contrato_items set adultos = 0, ninos = 0 where numero_contrato = '${numero}' and modo_precio is distinct from 'total'`);
+      const token = sql(`select share_token from public.ventas where numero_contrato = '${numero}'`);
+      for (const [ruta, nombre] of [[`/contrato/${encodeURIComponent(numero)}`, "contrato"], [`/c/${token}`, "enlace"]]) {
+        for (const a of ANCHOS) {
+          await fijarAncho(a); await abrir(ruta);
+          const t = await texto();
+          ok(await evalJs("!!document.querySelector('[data-testid=paquete-error]') && document.querySelectorAll('[data-testid=fila-paquete-turistico]').length === 0"), `[${nombre} · ${a.n}] aviso accionable en lugar del ítem (sin fila de paquete)`);
+          ok(/No se pudo presentar el detalle del paquete/.test(t) && /Revise el contrato/.test(t), `[${nombre} · ${a.n}] el aviso dice qué hacer`);
+          ok(!/\d+ hab |niño\(s\)|Noches adicionales ·|Total noches adicionales|Precio base vigente|Servicio ·/.test(t), `[${nombre} · ${a.n}] sin filas técnicas, sin líneas de noches ni servicios con precio`);
+          ok(/Total del contrato/i.test(t), `[${nombre} · ${a.n}] el total del contrato sigue visible`);
+          const d = await desborda(); ok(d <= 1 || a.mobile, `[${nombre} · ${a.n}] sin desborde horizontal (${d} px)`);
+          await captura(`doc_invalido_${nombre}_${a.n}`, a);
+        }
+      }
+      await fijarAncho(ANCHOS[0]); await abrir(`/contrato/${encodeURIComponent(numero)}`); await cmd("Emulation.setEmulatedMedia", { media: "print" }); await espera(500);
+      const pdfI = await cmd("Page.printToPDF", { printBackground: true, preferCSSPageSize: true });
+      const bufI = Buffer.from(pdfI.result.data, "base64"); fs.writeFileSync(path.join(EVID, `documento_invalido_${numero}.pdf`), bufI);
+      ok(bufI.slice(0, 5).toString() === "%PDF-" && bufI.length > 10_000, `[PDF] del documento con datos inválidos: ${(bufI.length / 1024).toFixed(0)} KiB`);
+      await cmd("Emulation.setEmulatedMedia", { media: "" }); await fijarAncho(ANCHOS[0]);
+    }
+    // ── c) Regresión NETO del hotel (como siempre): reserva interna sin aliado; el precio sale con markup y la obligación es el neto exacto ──
+    {
+      console.log("\n### Envío real · E5 HOTEL neto (como siempre) · venta directa, 2 noches adicionales");
+      const antes = Number(sql("select count(*) from public.ventas"));
+      await preparar({ prog: 46124, hotel: true, extra: 2 }, "465");
+      const textoAntes = await texto();
+      await clicBoton("Generar reserva");
+      const t1 = Date.now();
+      while (Date.now() - t1 < 45_000 && !(await evalJs("location.pathname")).startsWith("/dashboard/contratos/")) await espera(400);
+      const url = await evalJs("location.pathname"); const numero = decodeURIComponent(url.split("/").pop());
+      ok(url.startsWith("/dashboard/contratos/") && Number(sql("select count(*) from public.ventas")) === antes + 1, `se creó UN contrato (${numero})`);
+      const venta = Number(sql(`select precio_venta from public.ventas where numero_contrato = '${numero}'`));
+      ok(venta > 2000000 && textoAntes.replace(/\s/g, "").includes(venta.toLocaleString("es-CO")), `precio con markup sobre el neto (${dinero(venta)}), igual al de la pantalla`);
+      const cxp = Number(sql(`select (select coalesce(sum(valor_total),0) from public.cuentas_por_pagar where numero_contrato = '${numero}') + (select coalesce(sum((payload->>'valor_total')::numeric),0) from public.contrato_obligaciones_previstas where numero_contrato = '${numero}' and clase = 'cxp')`));
+      ok(Math.abs(cxp - 2000000) < 0.005, `obligación = neto exacto 2.000.000 (base 1.500.000 + noches 500.000): ${dinero(cxp)}`);
+      ok(Number(sql(`select count(*) from public.aliados_b2b where numero_contrato = '${numero}'`)) === 0, "venta directa: sin comisión B2B");
+    }
+    // ── d) Bordes de vigencia: entrada fuera de toda vigencia base, y noches que salen de la vigencia de noches → bloqueo claro y sin contrato ──
+    for (const [titulo, entrada, extra, esperado] of [["entrada 01/05/2027 (fuera de toda vigencia base)", "01/05/2027", 0, /vigencia|precio base|no hay/i], ["entrada 29/04/2027 + 1 noche adicional (02/05 sin tarifa de noche)", "29/04/2027", 1, /No hay tarifa de noche adicional/]]) {
+      console.log(`\n### Borde · ${titulo}`);
+      const antes = Number(sql("select count(*) from public.ventas")), sec = sql("select last_value::text || '/' || is_called::text from public.contrato_seq_mayorista");
+      await preparar({ prog: 46122, hotel: true, entrada, extra }, "466");
+      const t = await texto();
+      ok(esperado.test(t), "la pantalla avisa el bloqueo (" + (t.match(/No hay[^\n]*/i)?.[0] ?? "sin texto").slice(0, 120) + ")");
+      await clicBoton("Generar reserva"); await espera(4000);
+      ok(Number(sql("select count(*) from public.ventas")) === antes, "no se creó ningún contrato");
+      ok(sql("select last_value::text || '/' || is_called::text from public.contrato_seq_mayorista") === sec, `la numeración no se consumió (${sec})`);
+    }
+    // ── e) Regresión NETO de la salida con tarifa comisionable histórica: venta directa ──
+    {
+      console.log("\n### Envío real · E2 SALIDA neto histórico (tarifa comisionable) · venta directa");
+      const antes = Number(sql("select count(*) from public.ventas"));
+      await preparar({ prog: 46121 }, "467");
+      await clicBoton("Generar reserva");
+      const t1 = Date.now();
+      while (Date.now() - t1 < 45_000 && !(await evalJs("location.pathname")).startsWith("/dashboard/contratos/")) await espera(400);
+      const url = await evalJs("location.pathname"); const numero = decodeURIComponent(url.split("/").pop());
+      ok(url.startsWith("/dashboard/contratos/") && Number(sql("select count(*) from public.ventas")) === antes + 1, `se creó UN contrato (${numero})`);
+      ok(Number(sql(`select precio_venta from public.ventas where numero_contrato = '${numero}'`)) === 2800000, "precio = 2 × 1.150.000 (neto 920.000 con markup 20 %) + niño 500.000 = 2.800.000, como siempre");
+      const cxp = Number(sql(`select (select coalesce(sum(valor_total),0) from public.cuentas_por_pagar where numero_contrato = '${numero}') + (select coalesce(sum((payload->>'valor_total')::numeric),0) from public.contrato_obligaciones_previstas where numero_contrato = '${numero}' and clase = 'cxp')`));
+      ok(Math.abs(cxp - 2240000) < 0.005, `obligación = neto exacto 2 × 920.000 + 400.000 = 2.240.000: ${dinero(cxp)}`);
+    }
+    }
+    if (MODO === "editores") {
+      // ── RONDA 6 · EDITORES EN EL NAVEGADOR: programa NUEVO y EXISTENTE en las TRES estructuras (categoría, salida, hotel + vigencia): elegir «Precio de venta del proveedor»,
+      //    cargar precios, guardar, REABRIR (recarga completa), vista previa, y luego una RESERVA REAL del programa guardado con lo persistido verificado.
+      // Los clics esperan (hasta 12 s) a que el control exista: la pantalla puede seguir cargando tras el evento «load».
+      const clicUna = (tag, t, nth = 0) => evalJs(`(() => { const l = [...document.querySelectorAll(${JSON.stringify(tag)})].filter((x) => x.innerText.trim().startsWith(${JSON.stringify(t)}) && x.getClientRects().length > 0); const e = l[${nth}]; if (!e) return false; e.click(); return true; })()`);
+      const clicT = async (tag, t, nth = 0) => { const t0 = Date.now(); while (Date.now() - t0 < 12_000) { if (await clicUna(tag, t, nth)) return true; await espera(300); } return false; };
+      const clicAriaUna = (aria) => evalJs(`(() => { const e = document.querySelector('[aria-label=${JSON.stringify(aria)}]'); if (!e || e.getClientRects().length === 0) return false; e.click(); return true; })()`);
+      const clicAria = async (aria) => { const t0 = Date.now(); while (Date.now() - t0 < 12_000) { if (await clicAriaUna(aria)) return true; await espera(300); } return false; };
+      // Diálogo VISIBLE (un diálogo cerrado puede seguir en el DOM): el de arriba.
+      const JS_DLG = "[...document.querySelectorAll('[role=dialog]')].filter((e) => e.getClientRects().length > 0 && getComputedStyle(e).visibility !== 'hidden')";
+      const clicDlg = (t) => evalJs(`(() => { const d = ${JS_DLG}.pop(); const b = d && [...d.querySelectorAll('button')].find((x) => x.innerText.trim() === ${JSON.stringify(t)}); if (!b) return false; b.click(); return true; })()`);
+      const textoDlg = () => evalJs(`${JS_DLG}.map((e) => e.innerText).join(' ')`);
+      const selAria = (aria, txt) => evalJs(`(() => { ${JS_SET} const el = document.querySelector('select[aria-label=${JSON.stringify(aria)}]'); if (!el) return false; const o = [...el.options].find((x) => x.text.includes(${JSON.stringify(txt)})); if (!o) return false; setV(el, o.value); return true; })()`);
+      const selEtiqueta = (etiqueta, valor, exacta = false) => evalJs(`(() => { ${JS_SET} const l = [...document.querySelectorAll('label')].find((x) => ${exacta ? `x.innerText.trim() === ${JSON.stringify(etiqueta)}` : `x.innerText.trim().startsWith(${JSON.stringify(etiqueta)})`}); const el = l && l.parentElement.querySelector('select'); if (!el) return false; const o = [...el.options].find((x) => x.value === ${JSON.stringify(valor)}) ?? [...el.options].find((x) => x.text.includes(${JSON.stringify(valor)})); if (!o) return false; setV(el, o.value); return true; })()`);
+      const inpEtiqueta = (etiqueta, valor) => evalJs(`(() => { ${JS_SET} const l = [...document.querySelectorAll('label')].find((x) => x.innerText.trim().startsWith(${JSON.stringify(etiqueta)})); const el = l && l.parentElement.querySelector('input'); if (!el) return false; setV(el, ${JSON.stringify(String(valor))}); return true; })()`);
+      // Campos del editor de categorías/salidas que no traen aria-label: el control que sigue a un rótulo corto.
+      const selSig = (rotulo, valor) => evalJs(`(() => { ${JS_SET} const d = [...document.querySelectorAll('div')].find((x) => x.children.length === 0 && x.innerText.trim() === ${JSON.stringify(rotulo)}); const el = d && d.parentElement.querySelector('select'); if (!el) return false; const o = [...el.options].find((x) => x.value === ${JSON.stringify(valor)}) ?? [...el.options].find((x) => x.text.includes(${JSON.stringify(valor)})); if (!o) return false; setV(el, o.value); return true; })()`);
+      const inpSig = (rotulo, valor) => evalJs(`(() => { ${JS_SET} const d = [...document.querySelectorAll('div')].find((x) => x.children.length === 0 && x.innerText.trim().startsWith(${JSON.stringify(rotulo)})); const el = d && d.parentElement.querySelector('input'); if (!el) return false; setV(el, ${JSON.stringify(String(valor))}); return true; })()`);
+      const setEn = (aria, idx, v) => evalJs(`(() => { ${JS_SET} const c = document.querySelector('[aria-label=${JSON.stringify(aria)}]'); const els = c ? [...c.querySelectorAll('input[inputmode=decimal]')] : []; const el = els[${idx}]; if (!el) return false; setV(el, ${JSON.stringify(String(v))}); return true; })()`);
+      const valEn = (aria, idx) => evalJs(`(() => { const c = document.querySelector('[aria-label=${JSON.stringify(aria)}]'); const els = c ? [...c.querySelectorAll('input[inputmode=decimal]')] : []; return els[${idx}]?.value ?? null; })()`);
+      const setPorId = (id, v) => evalJs(`(() => { ${JS_SET} const el = document.getElementById(${JSON.stringify(id)}); if (!el) return false; setV(el, ${JSON.stringify(String(v))}); return true; })()`);
+      const esperarCond = async (js, ms = 25_000) => { const t = Date.now(); while (Date.now() - t < ms) { if (await evalJs(js)) return true; await espera(300); } return false; };
+      const sinDialogo = () => esperarCond("![...document.querySelectorAll('[role=dialog]')].some((e) => e.getClientRects().length > 0 && getComputedStyle(e).visibility !== 'hidden')");
+      const num = (x) => Number(String(x ?? "").replace(/[^0-9.\-]/g, ""));
+      const vals = (q) => sql(q).split("|").map((x) => (x === "" ? null : x));
+      const NOM = "Hotel Sintético 461";
+      // Entradas numéricas de la grilla de la matriz de categoría (por el rótulo de cada acomodación dentro de la tarjeta).
+      const precioCat = (rotulo, v) => evalJs(`(() => { ${JS_SET} const d = [...document.querySelectorAll('div')].find((x) => x.children.length >= 2 && x.children[0].innerText.trim() === ${JSON.stringify(rotulo)} && x.querySelector('input[type=number]')); const el = d && d.querySelector('input[type=number]'); if (!el) return false; setV(el, ${JSON.stringify(String(v))}); return true; })()`);
+      const inputPorLabelAria = (aria, v) => evalJs(`(() => { ${JS_SET} const el = document.querySelector('input[aria-label=${JSON.stringify(aria)}]'); if (!el) return false; setV(el, ${JSON.stringify(String(v))}); return true; })()`);
+      const B1 = `Vigencia base 1 de ${NOM}`, N1 = `Vigencia de noche adicional 1 de ${NOM}`;
+      const esperarContrato = async () => {
+        const t1 = Date.now(); while (Date.now() - t1 < 45_000 && !(await evalJs("location.pathname")).startsWith("/dashboard/contratos/")) await espera(400);
+        if (!(await evalJs("location.pathname")).startsWith("/dashboard/contratos/")) console.log("  (la reserva no llegó al contrato) mensaje: " + ((await evalJs("[...document.querySelectorAll('p.text-red-600,p.text-amber-700,[role=alert]')].map((e) => e.innerText).join(' / ')")) || "(sin mensaje)") + "\n  pantalla: " + (await texto()).replace(/\s+/g, " ").slice(0, 600));
+        return decodeURIComponent((await evalJs("location.pathname")).split("/").pop());
+      };
+      const persistido = (numero) => vals(`select precio_venta||'|'||coalesce(comision_b2b,0)||'|'||(select base_comision from public.aliados_b2b where numero_contrato = '${numero}') from public.ventas where numero_contrato = '${numero}'`);
+
+      console.log("\n### Inicio de sesión (operaciones) para el editor");
+      ok((await iniciarSesionPorFormulario(CUENTAS[0], "Prueba461!")).startsWith("/dashboard"), "operaciones.461 entra por la pantalla");
+
+      // ═════════ HOTEL + VIGENCIA · programa EXISTENTE (46124, neto de siempre) ═════════
+      console.log("\n### H-EXISTENTE · programa 46124 por hotel y vigencia: neto → precio de venta del proveedor");
+      await abrir("/dashboard/producto/programas/46124");
+      ok(await clicT("button", "Hoteles y vigencias"), "pestaña «Hoteles y vigencias»"); await espera(800);
+      ok(!(await evalJs("!!document.querySelector('[data-testid=regla-pvp-hotel]')")), "en neto (de siempre) no hay regla de precio de venta");
+      ok(await selAria("Precio que da el proveedor", "Precio de venta"), "se elige «Precio de venta del proveedor»"); await espera(400);
+      ok(await evalJs("!!document.querySelector('[data-testid=regla-pvp-hotel]')"), "aparece la regla comisionable");
+      await inputPorLabelAria("Valor de la regla", 20); await inputPorLabelAria("% comisión del proveedor", 10); await espera(300);
+      await clicAria(`Editar ${NOM}`); await espera(900);
+      ok((await textoDlg()).includes("precio de venta del proveedor"), "el diálogo habla de precio de venta del proveedor (no de neto)");
+      ok((await valEn(B1, 1)) === "", "los precios de venta nacen vacíos (los netos guardados no se reinterpretan)");
+      await setEn(B1, 1, 1000000); await setEn(B1, 4, 500000); await setEn(N1, 1, 120000); await setEn(N1, 4, 60000); await espera(500);
+      const tB = await evalJs(`document.querySelector('[aria-label=${JSON.stringify(B1)}]')?.innerText ?? ''`);
+      ok(/PVP \$\s*1\.000\.000 · A pagar \$\s*920\.000/.test(tB), `desglose en vivo del precio base: PVP = lo ingresado, a pagar 920.000 (${tB.replace(/\s+/g, " ").slice(-90)})`);
+      await captura("editor_hotel_existente_dialogo", ANCHOS[0]);
+      await clicDlg("Guardar"); ok(await sinDialogo(), "guardar cierra el diálogo");
+      const m1 = vals("select modo_precio_matriz||'|'||regla_comisionable||'|'||regla_comisionable_modo||'|'||regla_comisionable_valor||'|'||regla_comisionable_pct_comision from public.programas where id = 46124");
+      ok(m1[0] === "pvp_proveedor" && m1[1] === "false" && m1[2] === "pct" && num(m1[3]) === 20 && num(m1[4]) === 10, `programa guardado: modalidad pvp_proveedor, regla pct 20, comisión 10 % (${m1.join(" · ")})`);
+      const h1 = vals("select coalesce(pvp_proveedor_doble::text,'')||'|'||coalesce(pvp_proveedor_nino::text,'')||'|'||coalesce(neto_doble::text,'') from public.programa_hotel_precios where hotel_id = 46124");
+      ok(num(h1[0]) === 1000000 && num(h1[1]) === 500000 && num(h1[2]) === 600000, `estancia: precio de venta guardado Y el NETO de siempre CONSERVADO (${h1.join(" · ")})`);
+      const n1 = vals("select coalesce(pvp_proveedor_doble::text,'')||'|'||coalesce(pvp_proveedor_nino::text,'')||'|'||coalesce(neto_doble::text,'') from public.programa_hotel_noches where hotel_id = 46124");
+      ok(num(n1[0]) === 120000 && num(n1[1]) === 60000 && num(n1[2]) === 100000, `noche adicional: precio de venta guardado Y el neto CONSERVADO (${n1.join(" · ")})`);
+      // Vista previa (calculadora de solo lectura) con lo guardado.
+      await clicT("button", "Calculadora de precio"); await espera(500);
+      await escribirFechaPorEtiqueta("Fecha de entrada", "10/03/2027"); await setPorId("vp-doble-46124", 1); await setPorId("vp-ninos-46124", 1); await setPorId("vp-noches-46124", 2);
+      await clicT("button", "Calcular vista previa"); await esperarCond("!!document.querySelector('[data-testid=vp-proveedor]')");
+      const vp = (await evalJs("document.querySelector('[data-testid=vp-proveedor]')?.innerText ?? ''")).replace(/\s+/g, " ");
+      ok(/no comisionable: \$\s*620\.000/i.test(vp) && /Base comisionable: \$\s*2\.480\.000/i.test(vp) && /Comisión del proveedor \(10%\): \$\s*248\.000/.test(vp) && /A pagar al proveedor: \$\s*2\.852\.000/.test(vp), `vista previa de la estancia con 2 noches: ${vp}`);
+      await captura("editor_hotel_existente_vista_previa", ANCHOS[0]);
+      // REABRIR (recarga completa).
+      await abrir("/dashboard/producto/programas/46124"); await clicT("button", "Hoteles y vigencias"); await espera(800);
+      ok((await evalJs("document.querySelector('select[aria-label=\"Precio que da el proveedor\"]')?.value")) === "pvp_proveedor", "al reabrir la modalidad sigue en «Precio de venta del proveedor»");
+      ok((await evalJs("document.querySelector('input[aria-label=\"% comisión del proveedor\"]')?.value")) === "10" && (await evalJs("document.querySelector('input[aria-label=\"Valor de la regla\"]')?.value")) === "20", "la regla guardada vuelve a su sitio (20 / 10 %)");
+      await clicAria(`Editar ${NOM}`); await espera(900);
+      ok((await valEn(B1, 1)) === "1000000" && (await valEn(B1, 4)) === "500000" && (await valEn(N1, 1)) === "120000" && (await valEn(N1, 4)) === "60000", "reabierto: se leen los precios de venta guardados (estancia y noche)");
+      await clicDlg("Cancelar"); await sinDialogo();
+      // ═══ CICLO NETO → precio de venta → NETO → precio de venta: AMBOS juegos (estancia y noche) se conservan tras recargar ═══
+      const ambosOk = (r, modo, nd, nn, pd, pn, nnd, nnn, npd, npn) => r[0] === modo && [nd, nn, pd, pn, nnd, nnn, npd, npn].every((v, i) => num(r[i + 1]) === v);
+      const ambos46124 = () => vals(`select p.modo_precio_matriz||'|'||coalesce(h.neto_doble::text,'')||'|'||coalesce(h.neto_nino::text,'')||'|'||coalesce(h.pvp_proveedor_doble::text,'')||'|'||coalesce(h.pvp_proveedor_nino::text,'')||'|'||coalesce(n.neto_doble::text,'')||'|'||coalesce(n.neto_nino::text,'')||'|'||coalesce(n.pvp_proveedor_doble::text,'')||'|'||coalesce(n.pvp_proveedor_nino::text,'') from public.programas p join public.programa_hoteles ph on ph.programa_id = p.id join public.programa_hotel_precios h on h.hotel_id = ph.id join public.programa_hotel_noches n on n.hotel_id = ph.id where p.id = 46124 and h.desde = date '2027-03-01' and n.desde = date '2027-03-01'`);
+      ok(ambosOk(ambos46124(), "pvp_proveedor", 600000, 300000, 1000000, 500000, 100000, 50000, 120000, 60000), `NETO → precio de venta: estancia y noche conservan AMBOS juegos (${ambos46124().join(" · ")})`);
+      ok(await selAria("Precio que da el proveedor", "Neto del proveedor"), "se vuelve a «Neto del proveedor»"); await espera(400);
+      await clicAria(`Editar ${NOM}`); await espera(900);
+      ok((await valEn(B1, 1)) === "600000" && (await valEn(B1, 4)) === "300000" && (await valEn(N1, 1)) === "100000" && (await valEn(N1, 4)) === "50000", "tras RECARGAR, los NETOS originales siguen ahí (guardar en precio de venta no los borró)");
+      const tNeto = (await evalJs(`document.querySelector('[aria-label=${JSON.stringify(B1)}]')?.innerText ?? ''`)).replace(/\s+/g, " ");
+      ok(/PVP \$\s*750\.000/.test(tNeto), `en neto el PVP sale con el markup del programa (750.000 = 600.000 / 0,8), como siempre (${tNeto.slice(-80)})`);
+      await clicDlg("Guardar"); ok(await sinDialogo(), "guardar en neto cierra el diálogo");
+      ok(ambosOk(ambos46124(), "neto", 600000, 300000, 1000000, 500000, 100000, 50000, 120000, 60000), `precio de venta → NETO: los precios de venta siguen guardados (${ambos46124().join(" · ")})`);
+      await captura("editor_hotel_existente_vuelta_a_neto", ANCHOS[0]);
+      await abrir("/dashboard/producto/programas/46124"); await clicT("button", "Hoteles y vigencias"); await espera(800);
+      ok((await evalJs("document.querySelector('select[aria-label=\"Precio que da el proveedor\"]')?.value")) === "neto", "tras recargar la modalidad guardada es «Neto»");
+      ok(await selAria("Precio que da el proveedor", "Precio de venta"), "se vuelve a «Precio de venta del proveedor»"); await espera(400);
+      await clicAria(`Editar ${NOM}`); await espera(900);
+      ok((await valEn(B1, 1)) === "1000000" && (await valEn(B1, 4)) === "500000" && (await valEn(N1, 1)) === "120000" && (await valEn(N1, 4)) === "60000", "NETO → precio de venta (otra vez): los precios de venta de la estancia y de la noche siguen ahí");
+      await clicDlg("Guardar"); ok(await sinDialogo(), "guardar de nuevo en precio de venta");
+      ok(ambosOk(ambos46124(), "pvp_proveedor", 600000, 300000, 1000000, 500000, 100000, 50000, 120000, 60000), `ciclo completo: ambos juegos íntegros (${ambos46124().join(" · ")})`);
+
+      // ═══ REVERSO: programa 46122 que NACIÓ en precio de venta → NETO → precio de venta ═══
+      console.log("\n### H-REVERSO · programa 46122 (precio de venta primero): venta → NETO → venta");
+      await abrir("/dashboard/producto/programas/46122"); ok(await clicT("button", "Hoteles y vigencias"), "pestaña «Hoteles y vigencias»"); await espera(800);
+      ok((await evalJs("document.querySelector('select[aria-label=\"Precio que da el proveedor\"]')?.value")) === "pvp_proveedor", "el programa 46122 está en precio de venta");
+      ok(await selAria("Precio que da el proveedor", "Neto del proveedor"), "se cambia a «Neto del proveedor»"); await espera(400);
+      await clicAria(`Editar ${NOM}`); await espera(900);
+      ok((await valEn(B1, 1)) === "" && (await valEn(N1, 1)) === "", "en neto los campos de neto parten vacíos (nunca se reinterpretan los precios de venta como netos)");
+      await setEn(B1, 1, 600000); await setEn(B1, 4, 300000); await setEn(N1, 1, 90000); await setEn(N1, 4, 45000);
+      const B2 = `Vigencia base 2 de ${NOM}`, N2 = `Vigencia de noche adicional 2 de ${NOM}`;
+      // sin netos en la 2.ª vigencia (abril) NO se puede guardar en NETO: falla cerrado y el diálogo sigue abierto (comportamiento esperado, se comprueba)
+      await clicDlg("Guardar"); await espera(1500);
+      ok(!(await sinDialogo()), "guardar en NETO con la vigencia de abril SIN netos NO se permite (el diálogo sigue abierto)");
+      await setEn(B2, 1, 700000); await setEn(B2, 4, 350000); await setEn(N2, 1, 95000); await setEn(N2, 4, 47500); await espera(400);
+      await clicDlg("Guardar"); ok(await sinDialogo(), "guardar en neto cierra el diálogo (con netos en las dos vigencias)");
+      const rev = () => vals(`select p.modo_precio_matriz||'|'||coalesce(h.neto_doble::text,'')||'|'||coalesce(h.neto_nino::text,'')||'|'||coalesce(h.pvp_proveedor_doble::text,'')||'|'||coalesce(h.pvp_proveedor_nino::text,'')||'|'||coalesce(n.neto_doble::text,'')||'|'||coalesce(n.neto_nino::text,'')||'|'||coalesce(n.pvp_proveedor_doble::text,'')||'|'||coalesce(n.pvp_proveedor_nino::text,'') from public.programas p join public.programa_hoteles ph on ph.programa_id = p.id join public.programa_hotel_precios h on h.hotel_id = ph.id join public.programa_hotel_noches n on n.hotel_id = ph.id where p.id = 46122 and h.desde = date '2027-03-01' and n.desde = date '2027-03-01'`);
+      ok(ambosOk(rev(), "neto", 600000, 300000, 1000000, 500000, 90000, 45000, 100000, 50000), `precio de venta → NETO: los precios de venta de la estancia y de la noche se conservan (${rev().join(" · ")})`);
+      await abrir("/dashboard/producto/programas/46122"); await clicT("button", "Hoteles y vigencias"); await espera(800);
+      ok(await selAria("Precio que da el proveedor", "Precio de venta"), "se vuelve a «Precio de venta del proveedor»"); await espera(400);
+      await clicAria(`Editar ${NOM}`); await espera(900);
+      ok((await valEn(B1, 1)) === "1000000" && (await valEn(N1, 1)) === "100000" && (await valEn(N1, 4)) === "50000", "NETO → precio de venta: los precios de venta originales siguen ahí tras recargar");
+      await clicDlg("Guardar"); ok(await sinDialogo(), "guardar de nuevo en precio de venta");
+      ok(ambosOk(rev(), "pvp_proveedor", 600000, 300000, 1000000, 500000, 90000, 45000, 100000, 50000), `reverso completo: ambos juegos íntegros (${rev().join(" · ")})`);
+      {
+        const antes = Number(sql("select count(*) from public.ventas"));
+        await preparar({ prog: 46122, hotel: true, aliado: "agencia", nombre: "Agencia Aurora", modo: "NETO", extra: 2 }, "468");
+        await clicBoton("Generar reserva");
+        const numero = await esperarContrato();
+        ok(Number(sql("select count(*) from public.ventas")) === antes + 1, `reserva sobre 46122 después de los ciclos: se creó UN contrato (${numero})`);
+        const v = persistido(numero);
+        ok(num(v[0]) === 2880000 && num(v[1]) === 120000 && num(v[2]) === 2400000, `los cálculos no cambiaron tras los ciclos: NETO 2.880.000 · comisión 120.000 · base 2.400.000 (${v.join(" · ")})`);
+      }
+
+
+      // ═════════ SALIDA · programa EXISTENTE (46121, neto histórico con tarifa comisionable) ═════════
+      console.log("\n### S-EXISTENTE · programa 46121 por salida: neto histórico → precio de venta del proveedor");
+      await abrir("/dashboard/producto/programas/46121");
+      ok(await clicT("button", "Salidas y precios"), "pestaña «Salidas y precios»"); await espera(800);
+      ok(await selAria("Precio que da el proveedor", "Precio de venta"), "se elige «Precio de venta del proveedor»"); await espera(400);
+      ok(await evalJs("!!document.querySelector('[data-testid=regla-pvp-salidas]')"), "aparece la regla");
+      await inputPorLabelAria("Valor de la regla", 20); await inputPorLabelAria("% comisión del proveedor", 10);
+      await inputPorLabelAria("Precio de venta Doble", 1000000); await inputPorLabelAria("Precio de venta Niño", 500000); await espera(500);
+      const tS = await evalJs("[...document.querySelectorAll('[data-testid=desglose-pvp-salida]')].map((e) => e.innerText.replace(/\\s+/g, ' ')).join(' | ')");
+      ok(/No comisionable \$\s*200\.000 · Base \$\s*800\.000 · Com\. proveedor \$\s*80\.000 · A pagar \$\s*920\.000/.test(tS), `desglose en vivo de la Doble: ${tS.slice(0, 140)}`);
+      await clicT("button", "Guardar"); await espera(6000);
+      const s1 = vals("select p.modo_precio_matriz||'|'||p.regla_comisionable||'|'||coalesce(s.pvp_proveedor_doble::text,'')||'|'||coalesce(s.pvp_proveedor_nino::text,'')||'|'||coalesce(s.neto_doble::text,'')||'|'||coalesce(s.tarifa_doble::text,'')||'|'||coalesce(s.neto_nino::text,'')||'|'||coalesce(s.impuesto_doble::text,'') from public.programas p join public.programa_salidas s on s.programa_id = p.id where p.id = 46121");
+      ok(s1[0] === "pvp_proveedor" && s1[1] === "false" && num(s1[2]) === 1000000 && num(s1[3]) === 500000 && num(s1[4]) === 920000 && num(s1[5]) === 1000000 && num(s1[6]) === 400000, `salida: precio de venta guardado Y el neto, la tarifa del proveedor y el neto del niño CONSERVADOS; la casilla histórica queda apagada (${s1.join(" · ")})`);
+      await abrir("/dashboard/producto/programas/46121"); await clicT("button", "Salidas y precios"); await espera(800);
+      ok((await evalJs("document.querySelector('select[aria-label=\"Precio que da el proveedor\"]')?.value")) === "pvp_proveedor", "al reabrir: modalidad precio de venta");
+      ok((await evalJs("document.querySelector('input[aria-label=\"Precio de venta Doble\"]')?.value")) === "1000000" && (await evalJs("document.querySelector('input[aria-label=\"Precio de venta Niño\"]')?.value")) === "500000", "al reabrir: precios de venta guardados");
+      await captura("editor_salida_existente_reabierto", ANCHOS[0]);
+      // CICLO: precio de venta → NETO → precio de venta con la salida ya guardada; ambos juegos se conservan.
+      const salidaAmbos = () => vals("select p.modo_precio_matriz||'|'||coalesce(s.neto_doble::text,'')||'|'||coalesce(s.tarifa_doble::text,'')||'|'||coalesce(s.neto_nino::text,'')||'|'||coalesce(s.pvp_proveedor_doble::text,'')||'|'||coalesce(s.pvp_proveedor_nino::text,'') from public.programas p join public.programa_salidas s on s.programa_id = p.id where p.id = 46121");
+      ok(await selAria("Precio que da el proveedor", "Neto del proveedor"), "se vuelve a «Neto del proveedor»"); await espera(500);
+      const netoVisible = await evalJs("(() => { const d = [...document.querySelectorAll('div.w-32')].find((x) => (x.firstElementChild?.innerText ?? '').trim() === 'Doble'); return d ? [...d.querySelectorAll('input')].map((i) => i.value).join(',') : null; })()");
+      ok(String(netoVisible).split(",").includes("920000"), `en neto reaparece el NETO guardado de la salida en la celda Doble (${netoVisible})`);
+      await clicT("button", "Guardar"); await espera(6000);
+      const sa = salidaAmbos();
+      ok(sa[0] === "neto" && num(sa[1]) === 920000 && num(sa[2]) === 1000000 && num(sa[3]) === 400000 && num(sa[4]) === 1000000 && num(sa[5]) === 500000, `precio de venta → NETO: los precios de venta siguen guardados (${sa.join(" · ")})`);
+      await abrir("/dashboard/producto/programas/46121"); await clicT("button", "Salidas y precios"); await espera(800);
+      ok(await selAria("Precio que da el proveedor", "Precio de venta"), "se vuelve a «Precio de venta del proveedor»"); await espera(500);
+      ok((await evalJs("document.querySelector('input[aria-label=\"Precio de venta Doble\"]')?.value")) === "1000000" && (await evalJs("document.querySelector('input[aria-label=\"Precio de venta Niño\"]')?.value")) === "500000", "NETO → precio de venta: los precios de venta originales siguen ahí tras recargar");
+      await clicT("button", "Guardar"); await espera(6000);
+      const sb2 = salidaAmbos();
+      ok(sb2[0] === "pvp_proveedor" && num(sb2[1]) === 920000 && num(sb2[2]) === 1000000 && num(sb2[3]) === 400000 && num(sb2[4]) === 1000000 && num(sb2[5]) === 500000, `ciclo completo de la salida: ambos juegos íntegros (${sb2.join(" · ")})`);
+      {
+        console.log("\n### Reserva real sobre 46121 recién editado (precio de venta · freelance · PVP)");
+        const antes = Number(sql("select count(*) from public.ventas"));
+        await preparar({ prog: 46121, aliado: "freelance", nombre: "Freelance Brisa", modo: "PVP" }, "471");
+        await clicBoton("Generar reserva");
+        const numero = await esperarContrato();
+        ok(Number(sql("select count(*) from public.ventas")) === antes + 1, `se creó UN contrato (${numero})`);
+        const v = persistido(numero);
+        ok(num(v[0]) === 2500000 && num(v[1]) === 100000 && num(v[2]) === 2000000, `persistido: PVP 2.500.000 · comisión B2B 100.000 · base 2.000.000 (${v.join(" · ")})`);
+      }
+
+      // ═════════ CATEGORÍA · programa EXISTENTE (46126, neto de siempre) ═════════
+      console.log("\n### C-EXISTENTE · programa 46126 por categoría: neto → precio de venta del proveedor");
+      await abrir("/dashboard/producto/programas/46126");
+      ok(await clicT("button", "Hoteles y precios"), "pestaña «Hoteles y precios»"); await espera(800);
+      ok(await selSig("Modalidad de matriz", "Precio de venta"), "se elige «Precio de venta del proveedor»"); await espera(400);
+      ok(await selSig("Base comisionable", "pct"), "base comisionable: tarifa − %"); await espera(200);
+      await inpSig("% a restar", 20); await inpSig("% de comisión sobre esa base", 10);
+      ok(await precioCat("Doble", 1000000), "precio de venta Doble"); ok(await precioCat("Niño", 500000), "precio de venta Niño"); await espera(400);
+      await clicT("button", "Guardar"); await espera(6000);
+      const c1 = vals("select p.modo_precio_matriz||'|'||coalesce(p.regla_comisionable_pct_comision::text,'')||'|'||coalesce((select pr.pvp_proveedor::text from public.programa_precios pr join public.programa_categorias c on c.id = pr.categoria_id where c.programa_id = 46126 and pr.acomodacion = 'doble'),'')||'|'||coalesce((select pr.neto::text from public.programa_precios pr join public.programa_categorias c on c.id = pr.categoria_id where c.programa_id = 46126 and pr.acomodacion = 'doble'),'') from public.programas p where p.id = 46126");
+      ok(c1[0] === "pvp_proveedor" && num(c1[1]) === 10 && num(c1[2]) === 1000000 && num(c1[3]) === 800000, `categoría: precio de venta guardado Y el NETO de la categoría CONSERVADO (${c1.join(" · ")})`);
+      await abrir("/dashboard/producto/programas/46126"); await clicT("button", "Hoteles y precios"); await espera(800);
+      ok((await evalJs("[...document.querySelectorAll('select')].find((s) => [...s.options].some((o) => o.value === 'pvp_proveedor'))?.value")) === "pvp_proveedor", "al reabrir: modalidad precio de venta");
+      await captura("editor_categoria_existente_reabierto", ANCHOS[0]);
+      // CICLO: precio de venta → NETO → precio de venta con la categoría ya guardada.
+      const catAmbos = () => vals("select p.modo_precio_matriz||'|'||coalesce((select pr.neto::text from public.programa_precios pr join public.programa_categorias c on c.id = pr.categoria_id where c.programa_id = 46126 and pr.acomodacion = 'doble'),'')||'|'||coalesce((select pr.pvp_proveedor::text from public.programa_precios pr join public.programa_categorias c on c.id = pr.categoria_id where c.programa_id = 46126 and pr.acomodacion = 'doble'),'')||'|'||coalesce((select pr.neto::text from public.programa_precios pr join public.programa_categorias c on c.id = pr.categoria_id where c.programa_id = 46126 and pr.acomodacion = 'nino'),'')||'|'||coalesce((select pr.pvp_proveedor::text from public.programa_precios pr join public.programa_categorias c on c.id = pr.categoria_id where c.programa_id = 46126 and pr.acomodacion = 'nino'),'') from public.programas p where p.id = 46126");
+      ok(await selSig("Modalidad de matriz", "Neto del proveedor"), "se vuelve a «Neto del proveedor»"); await espera(500);
+      const catNeto = await evalJs("(() => { const d = [...document.querySelectorAll('div')].find((x) => x.children.length >= 2 && x.children[0].innerText.trim() === 'Doble' && x.querySelector('input[type=number]')); return d?.querySelector('input[type=number]')?.value ?? null; })()");
+      ok(catNeto === "800000", `en neto reaparece el NETO guardado de la categoría (${catNeto})`);
+      await clicT("button", "Guardar"); await espera(6000);
+      const ca = catAmbos();
+      ok(ca[0] === "neto" && num(ca[1]) === 800000 && num(ca[2]) === 1000000 && num(ca[3]) === 400000 && num(ca[4]) === 500000, `precio de venta → NETO: los precios de venta siguen guardados (${ca.join(" · ")})`);
+      await abrir("/dashboard/producto/programas/46126"); await clicT("button", "Hoteles y precios"); await espera(800);
+      ok(await selSig("Modalidad de matriz", "Precio de venta"), "se vuelve a «Precio de venta del proveedor»"); await espera(500);
+      const catPvp = await evalJs("(() => { const d = [...document.querySelectorAll('div')].find((x) => x.children.length >= 2 && x.children[0].innerText.trim() === 'Doble' && x.querySelector('input[type=number]')); return d?.querySelector('input[type=number]')?.value ?? null; })()");
+      ok(catPvp === "1000000", `NETO → precio de venta: el precio de venta de la categoría sigue ahí tras recargar (${catPvp})`);
+      await clicT("button", "Guardar"); await espera(6000);
+      const cb = catAmbos();
+      ok(cb[0] === "pvp_proveedor" && num(cb[1]) === 800000 && num(cb[2]) === 1000000 && num(cb[3]) === 400000 && num(cb[4]) === 500000, `ciclo completo de la categoría: ambos juegos íntegros (${cb.join(" · ")})`);
+      {
+        console.log("\n### Reserva real sobre 46126 recién editado (precio de venta · agencia · NETO)");
+        const antes = Number(sql("select count(*) from public.ventas"));
+        await preparar({ prog: 46126, aliado: "agencia", nombre: "Agencia Aurora", modo: "NETO" }, "472");
+        await clicBoton("Generar reserva");
+        const numero = await esperarContrato();
+        ok(Number(sql("select count(*) from public.ventas")) === antes + 1, `se creó UN contrato (${numero})`);
+        const v = persistido(numero);
+        ok(num(v[0]) === 2400000 && num(v[1]) === 100000 && num(v[2]) === 2000000, `persistido: NETO 2.400.000 · comisión 100.000 · base 2.000.000 (${v.join(" · ")})`);
+      }
+
+      // ═════════ Programas NUEVOS (creación por la pantalla) en las tres estructuras ═════════
+      async function crearPrograma(nombre, estructura) {
+        await abrir("/dashboard/producto/programas/nuevo");
+        await inpEtiqueta("Nombre del programa", nombre); await inpEtiqueta("Días", 4); await inpEtiqueta("Noches", 3);
+        ok(await selEtiqueta("Moneda", "COP", true), "moneda COP");
+        ok(await selEtiqueta("Estructura de precio", estructura, true), `estructura de precio: ${estructura}`);
+        await selEtiqueta("Proveedor", "461", true);
+        await inpEtiqueta("Markup proveedor %", 20); await inpEtiqueta("Participación B2B %", 50);
+        await escribirFechaPorEtiqueta("Vigencia desde", "01/01/2027"); await escribirFechaPorEtiqueta("Vigencia hasta", "31/12/2027"); await espera(400);
+        await clicT("button", "Crear y continuar");
+        await esperarCond("/\\/dashboard\\/producto\\/programas\\/\\d+$/.test(location.pathname)", 30_000);
+        const id = Number((await evalJs("location.pathname")).split("/").pop());
+        ok(Number.isInteger(id) && id > 0, `programa «${nombre}» creado por la pantalla (id ${id})`);
+        ok(sql(`select modo_precio from public.programas where id = ${id}`) === estructura, `el programa se creó con la estructura «${estructura}»`);
+        // Itinerario 1..4 (lo exige la reserva; no es parte de este cambio): se carga como precondición.
+        sql(`insert into public.programa_dias (programa_id, dia, titulo, tipo_tramo, desayuno, almuerzo, cena, descripcion) select ${id}, d, 'Día ' || d, 'dia', true, false, false, 'Itinerario sintético 461.' from generate_series(1, 4) d`);
+        return id;
+      }
+
+      console.log("\n### H-NUEVO · programa por hotel y vigencia creado por la pantalla");
+      const idH = await crearPrograma("[461] Nuevo HOTEL por la pantalla", "hotel");
+      await abrir(`/dashboard/producto/programas/${idH}`); ok(await clicT("button", "Hoteles y vigencias"), "pestaña «Hoteles y vigencias»"); await espera(800);
+      ok(await selAria("Precio que da el proveedor", "Precio de venta"), "se elige precio de venta del proveedor"); await espera(300);
+      await inputPorLabelAria("Valor de la regla", 20); await inputPorLabelAria("% comisión del proveedor", 10);
+      ok(await clicT("button", "Agregar hotel"), "Agregar hotel"); await espera(700);
+      await setPorId("hotel-nombre", NOM); await setPorId("hotel-maxpax", 4); await setPorId("hotel-maxmen", 2);
+      ok(await clicT("button", "Agregar vigencia de precio base"), "vigencia base"); await espera(400);
+      await escribirFechaPorEtiqueta("Entrada desde", "01/03/2027"); await escribirFechaPorEtiqueta("Entrada hasta", "31/03/2027");
+      await evalJs(`(() => { ${JS_SET} const c = document.querySelector('[aria-label=${JSON.stringify(B1)}]'); const s = c && c.querySelector('select'); if (!s) return false; setV(s, 'privado'); return true; })()`);
+      await setEn(B1, 1, 1000000); await setEn(B1, 4, 500000);
+      ok(await clicT("button", "Agregar tarifa de noche adicional"), "noche adicional"); await espera(400);
+      await evalJs(`(() => { ${JS_SET} const c = document.querySelector('[aria-label=${JSON.stringify(N1)}]'); const ss = c ? [...c.querySelectorAll('select')] : []; if (ss.length < 2) return false; setV(ss[0], [...ss[0].options].find((o) => o.value)?.value ?? ''); setV(ss[1], 'persona'); return true; })()`);
+      await setEn(N1, 1, 100000); await setEn(N1, 4, 50000); await espera(400);
+      await clicDlg("Guardar"); ok(await sinDialogo(), "guardar cierra el diálogo");
+      const hn = vals(`select p.modo_precio_matriz||'|'||p.regla_comisionable_pct_comision||'|'||(select pvp_proveedor_doble from public.programa_hotel_precios x join public.programa_hoteles h on h.id = x.hotel_id where h.programa_id = ${idH})||'|'||(select pvp_proveedor_doble from public.programa_hotel_noches x join public.programa_hoteles h on h.id = x.hotel_id where h.programa_id = ${idH}) from public.programas p where p.id = ${idH}`);
+      ok(hn[0] === "pvp_proveedor" && num(hn[1]) === 10 && num(hn[2]) === 1000000 && num(hn[3]) === 100000, `programa NUEVO guardado: modalidad, % 10, base 1.000.000, noche 100.000 (${hn.join(" · ")})`);
+      await abrir(`/dashboard/producto/programas/${idH}`); await clicT("button", "Hoteles y vigencias"); await espera(800);
+      await clicAria(`Editar ${NOM}`); await espera(900);
+      ok((await valEn(B1, 1)) === "1000000" && (await valEn(N1, 1)) === "100000", "reabierto: se leen los precios de venta guardados");
+      await clicDlg("Cancelar"); await sinDialogo();
+      {
+        console.log(`\n### Reserva real sobre el programa NUEVO ${idH} (hotel · 2 noches · agencia · NETO)`);
+        const antes = Number(sql("select count(*) from public.ventas"));
+        await preparar({ prog: idH, hotel: true, aliado: "agencia", nombre: "Agencia Aurora", modo: "NETO", extra: 2 }, "473");
+        await clicBoton("Generar reserva");
+        const numero = await esperarContrato();
+        ok(Number(sql("select count(*) from public.ventas")) === antes + 1, `se creó UN contrato (${numero})`);
+        const v = vals(`select precio_venta||'|'||coalesce(comision_b2b,0)||'|'||(select base_comision from public.aliados_b2b where numero_contrato = '${numero}')||'|'||(select noches_adicionales||':'||precio_noches from public.contrato_programa_estancia where numero_contrato = '${numero}') from public.ventas where numero_contrato = '${numero}'`);
+        ok(num(v[0]) === 2880000 && num(v[1]) === 120000 && num(v[2]) === 2400000 && v[3].startsWith("2:") && num(v[3].split(":")[1]) === 500000, `persistido: NETO 2.880.000 · comisión 120.000 · base 2.400.000 · 2 noches por 500.000 (${v.join(" · ")})`);
+      }
+
+      console.log("\n### S-NUEVO · programa por salida creado por la pantalla");
+      const idS = await crearPrograma("[461] Nuevo SALIDA por la pantalla", "salida");
+      await abrir(`/dashboard/producto/programas/${idS}`); ok(await clicT("button", "Salidas y precios"), "pestaña «Salidas y precios»"); await espera(800);
+      ok(await selAria("Precio que da el proveedor", "Precio de venta"), "se elige precio de venta del proveedor"); await espera(300);
+      await inputPorLabelAria("Valor de la regla", 20); await inputPorLabelAria("% comisión del proveedor", 10);
+      ok(await clicT("button", "+ Agregar salida"), "+ Agregar salida"); await espera(400);
+      await evalJs(`(() => { ${JS_SET} const e = document.querySelector('input[placeholder^="Etiqueta"]'); if (!e) return false; setV(e, 'Salida marzo nueva'); const n = document.querySelector('input[placeholder="Noches"]'); setV(n, '3'); return true; })()`);
+      await escribirFechaPorEtiqueta("Fecha desde", "15/03/2027"); await escribirFechaPorEtiqueta("Fecha hasta", "31/03/2027");
+      await inputPorLabelAria("Precio de venta Doble", 1000000); await inputPorLabelAria("Precio de venta Niño", 500000); await espera(400);
+      await clicT("button", "Guardar"); await espera(6000);
+      const sn = vals(`select p.modo_precio_matriz||'|'||p.regla_comisionable_pct_comision||'|'||s.pvp_proveedor_doble||'|'||s.pvp_proveedor_nino||'|'||s.noches from public.programas p join public.programa_salidas s on s.programa_id = p.id where p.id = ${idS}`);
+      ok(sn[0] === "pvp_proveedor" && num(sn[1]) === 10 && num(sn[2]) === 1000000 && num(sn[3]) === 500000 && num(sn[4]) === 3, `programa NUEVO guardado (${sn.join(" · ")})`);
+      await abrir(`/dashboard/producto/programas/${idS}`); await clicT("button", "Salidas y precios"); await espera(800);
+      ok((await evalJs("document.querySelector('input[aria-label=\"Precio de venta Doble\"]')?.value")) === "1000000", "reabierto: precio de venta guardado");
+      {
+        console.log(`\n### Reserva real sobre el programa NUEVO ${idS} (salida · agencia · NETO)`);
+        const antes = Number(sql("select count(*) from public.ventas"));
+        await preparar({ prog: idS, aliado: "agencia", nombre: "Agencia Aurora", modo: "NETO" }, "474");
+        await clicBoton("Generar reserva");
+        const numero = await esperarContrato();
+        ok(Number(sql("select count(*) from public.ventas")) === antes + 1, `se creó UN contrato (${numero})`);
+        const v = persistido(numero);
+        ok(num(v[0]) === 2400000 && num(v[1]) === 100000 && num(v[2]) === 2000000, `persistido: NETO 2.400.000 · comisión 100.000 · base 2.000.000 (${v.join(" · ")})`);
+      }
+
+      console.log("\n### C-NUEVO · programa por categoría creado por la pantalla");
+      const idC = await crearPrograma("[461] Nuevo CATEGORIA por la pantalla", "categoria");
+      sql(`insert into public.programa_ciudades (programa_id, orden, nombre, noches) values (${idC}, 0, 'Cartagena', 3)`); // la Ruta es un paso previo, ajeno a este cambio
+      await abrir(`/dashboard/producto/programas/${idC}`); ok(await clicT("button", "Hoteles y precios"), "pestaña «Hoteles y precios»"); await espera(800);
+      ok(await selSig("Modalidad de matriz", "Precio de venta"), "se elige precio de venta del proveedor"); await espera(300);
+      await selSig("Base comisionable", "pct"); await inpSig("% a restar", 20); await inpSig("% de comisión sobre esa base", 10);
+      ok(await clicT("button", "+ Agregar categoría"), "+ Agregar categoría"); await espera(400);
+      await evalJs(`(() => { ${JS_SET} const n = document.querySelector('input[placeholder^="Categoría 1"]'); if (n) setV(n, 'Estándar nueva'); const h = document.querySelector('input[placeholder="Hotel"]'); if (h) setV(h, 'Hotel Cat Nuevo'); return !!n && !!h; })()`);
+      await precioCat("Doble", 1000000); await precioCat("Niño", 500000); await espera(400);
+      await clicT("button", "Guardar"); await espera(6000);
+      const cn = vals(`select p.modo_precio_matriz||'|'||p.regla_comisionable_pct_comision||'|'||(select pr.pvp_proveedor from public.programa_precios pr join public.programa_categorias c on c.id = pr.categoria_id where c.programa_id = ${idC} and pr.acomodacion = 'doble') from public.programas p where p.id = ${idC}`);
+      ok(cn[0] === "pvp_proveedor" && num(cn[1]) === 10 && num(cn[2]) === 1000000, `programa NUEVO guardado (${cn.join(" · ")})`);
+      await abrir(`/dashboard/producto/programas/${idC}`); await clicT("button", "Hoteles y precios"); await espera(800);
+      ok((await evalJs("[...document.querySelectorAll('select')].find((s) => [...s.options].some((o) => o.value === 'pvp_proveedor'))?.value")) === "pvp_proveedor", "reabierto: modalidad precio de venta");
+      {
+        console.log(`\n### Reserva real sobre el programa NUEVO ${idC} (categoría · agencia · NETO)`);
+        const antes = Number(sql("select count(*) from public.ventas"));
+        await preparar({ prog: idC, aliado: "agencia", nombre: "Agencia Aurora", modo: "NETO" }, "475");
+        await clicBoton("Generar reserva");
+        const numero = await esperarContrato();
+        ok(Number(sql("select count(*) from public.ventas")) === antes + 1, `se creó UN contrato (${numero})`);
+        const v = persistido(numero);
+        ok(num(v[0]) === 2400000 && num(v[1]) === 100000 && num(v[2]) === 2000000, `persistido: NETO 2.400.000 · comisión 100.000 · base 2.000.000 (${v.join(" · ")})`);
+      }
+    }
+  }
 } catch (e) {
   console.log("ERROR:", e.stack ?? e); fallos++;
   console.log("--- log de la app (cola) ---\n" + logApp.slice(-1500));

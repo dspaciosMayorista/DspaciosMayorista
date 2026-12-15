@@ -10,10 +10,10 @@ const netos = (o: Record<string, string> = {}) => ({ ...netosVacios(), ...o });
 const hotel = (over: Partial<HotelState> = {}): HotelState => ({
   id: 7, nombre: "Hotel Centro", zona: "Centro", tipoHabitacion: "Estándar", maxPax: "4", maxMenores: "2", proveedorId: 9,
   base: [
-    { desde: "2027-03-01", hasta: "2027-03-31", modalidad: "privado", bajoSolicitud: false, neto: netos({ doble: "600", triple: "520" }) },
-    { desde: "2027-03-01", hasta: "2027-03-31", modalidad: "regular", bajoSolicitud: false, neto: netos({ doble: "450", triple: "400" }) },
+    { desde: "2027-03-01", hasta: "2027-03-31", modalidad: "privado", bajoSolicitud: false, neto: netos({ doble: "600", triple: "520" }), pvp: netos() },
+    { desde: "2027-03-01", hasta: "2027-03-31", modalidad: "regular", bajoSolicitud: false, neto: netos({ doble: "450", triple: "400" }), pvp: netos() },
   ],
-  noches: [{ desde: "2027-03-01", hasta: "2027-03-31", unidad: "persona", neto: netos({ doble: "100", triple: "90", nino: "50" }) }],
+  noches: [{ desde: "2027-03-01", hasta: "2027-03-31", unidad: "persona", neto: netos({ doble: "100", triple: "90", nino: "50" }), pvp: netos() }],
   ...over,
 });
 
@@ -54,12 +54,12 @@ test("bajar el máximo a 2 deja las tarifas Triple a la vista como conflicto, si
 });
 
 test("una noche por habitación no se marca incompatible por el campo de menor (va incluido y no se guarda)", () => {
-  const h = hotel({ maxMenores: "0", noches: [{ desde: "2027-03-01", hasta: "2027-03-31", unidad: "habitacion", neto: netos({ doble: "180", nino: "40" }) }] });
+  const h = hotel({ maxMenores: "0", noches: [{ desde: "2027-03-01", hasta: "2027-03-31", unidad: "habitacion", neto: netos({ doble: "180", nino: "40" }), pvp: netos() }] });
   assert.deepEqual(incompatiblesDe(h).filter((i) => i.donde === "noche"), []);
 });
 
 test("noches ligadas: una tarifa con fechas que no son de ninguna vigencia base es conflicto; elegir la vigencia lo resuelve", () => {
-  const h = hotel({ noches: [{ desde: "2027-03-05", hasta: "2027-03-20", unidad: "persona", neto: netos({ doble: "100" }) }] });
+  const h = hotel({ noches: [{ desde: "2027-03-05", hasta: "2027-03-20", unidad: "persona", neto: netos({ doble: "100" }), pvp: netos() }] });
   assert.match(conflictosDe(h).join(" "), /vigencia base/);
   const ligado = { ...h, noches: [{ ...h.noches[0], desde: "2027-03-01", hasta: "2027-03-31" }] };
   assert.deepEqual(conflictosDe(ligado), []);

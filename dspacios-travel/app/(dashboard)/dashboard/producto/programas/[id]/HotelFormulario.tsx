@@ -21,11 +21,12 @@ import {
   claveCompatible,
   fechaLegible,
   opcionesVigenciaBase,
+  nocheTarifaConPvpProveedor,
   pvpNocheUnidad,
   type ClaveTarifa,
   type UnidadCobro,
 } from "@/lib/programas/estanciaHotel88";
-import { precioUnitarioSalida, salidaPrecioDesdeBase, type ProgramaPrecioCabecera } from "@/lib/programas/precioReserva57";
+import { precioUnitarioSalida, reglaDe, salidaPrecioDesdeBase, type ProgramaPrecioCabecera } from "@/lib/programas/precioReserva57";
 import { aPorAcom, conflictosDe, incompatiblesDe, netosVacios, paraValidar, quitarIncompatibles, type BaseState, type HotelState, type NocheState } from "./hotelEstado";
 
 const lbl = "mb-1 block text-xs font-medium text-gray-600";
@@ -33,7 +34,7 @@ const sel = "w-full rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm
 const clave = (desde: string, hasta: string) => `${desde}|${hasta}`;
 
 export function HotelFormulario({
-  h, onChange, programa, proveedores, nombreRepetido,
+  h, onChange, programa, proveedores, nombreRepetido, modoPvp = false,
 }: {
   h: HotelState;
   onChange: (next: HotelState) => void;
@@ -41,13 +42,16 @@ export function HotelFormulario({
   proveedores: { id: number; nombre: string }[];
   /** Otro hotel ya usa este nombre. */
   nombreRepetido: boolean;
+  /** #461 (365): el programa usa «Precio de venta del proveedor»: los campos de precio son el precio de venta (no el neto) y `programa` trae la regla del borrador. */
+  modoPvp?: boolean;
 }) {
   const moneda = programa.moneda;
   const opt = { pctMk: programa.pct_mk, asistenciaDia: programa.asistencia_medica_dia, pctFee: programa.pct_fee_tarjeta, moneda };
-  const v = paraValidar(h);
+  const v = paraValidar(h, modoPvp);
+  const campo = modoPvp ? "pvp" : "neto";
   const claves = CLAVES_TARIFA.filter((k) => claveCompatible(v, k));
-  const incompatibles = incompatiblesDe(h);
-  const conflictos = conflictosDe(h);
+  const incompatibles = incompatiblesDe(h, modoPvp);
+  const conflictos = conflictosDe(h, modoPvp);
   const { opciones, conflictos: conflictosBase } = opcionesVigenciaBase(v.base);
   const usadas = new Set(h.noches.map((n) => clave(n.desde, n.hasta)));
 
@@ -56,16 +60,29 @@ export function HotelFormulario({
   const setNoche = (r: number, patch: Partial<NocheState>) => set({ noches: h.noches.map((t, j) => (j === r ? { ...t, ...patch } : t)) });
 
   const pvpBase = (b: BaseState, k: ClaveTarifa) =>
-    precioUnitarioSalida(programa, salidaPrecioDesdeBase({ bajoSolicitud: b.bajoSolicitud, neto: aPorAcom(b.neto) }), k)?.pvp ?? null;
+    precioUnitarioSalida(programa, salidaPrecioDesdeBase({ bajoSolicitud: b.bajoSolicitud, neto: aPorAcom(b.neto), pvp: aPorAcom(b.pvp) }), k)?.pvp ?? null;
+  // «Precio de venta del proveedor»: lo que se deduce del precio ingresado con la regla guardada (el mismo cálculo de la reserva).
+  const regla = reglaDe(programa);
+  const pctCom = programa.regla_comisionable_pct_comision != null ? Number(programa.regla_comisionable_pct_comision) || 0 : 0;
+  const resumenPvpBase = (b: BaseState, k: ClaveTarifa) => {
+    const u = precioUnitarioSalida(programa, salidaPrecioDesdeBase({ bajoSolicitud: b.bajoSolicitud, neto: aPorAcom(b.neto), pvp: aPorAcom(b.pvp) }), k);
+    return u ? `A pagar ${formatMoneda(u.neto, moneda)}` : "—";
+  };
+  const resumenPvpNoche = (t: NocheState, k: ClaveTarifa) => {
+    if (!(UNIDADES_COBRO as readonly string[]).includes(t.unidad)) return "—";
+    const r = nocheTarifaConPvpProveedor({ id: 0, hotelId: 0, desde: t.desde, hasta: t.hasta, unidad: t.unidad as UnidadCobro, neto: aPorAcom(t.neto), pvp: aPorAcom(t.pvp) }, { modo: regla.modo, valor: regla.valor, pctComision: pctCom }, h.proveedorId == null || h.proveedorId === programa.proveedor_id);
+    return r.neto?.[k] != null ? `A pagar ${formatMoneda(r.neto[k]!, moneda)}${r.base?.[k] == null ? " · sin base comisionable" : ""}` : "—";
+  };
   const pvpNoche = (t: NocheState, k: ClaveTarifa) => {
-    const n = parseNumOrNull(t.neto[k]);
+    const n = parseNumOrNull(t[campo][k]);
     if (n == null || !(UNIDADES_COBRO as readonly string[]).includes(t.unidad)) return null;
-    return pvpNocheUnidad(n, t.unidad as UnidadCobro, k, opt);
+    // Con precio de venta del proveedor el precio ingresado ES el PVP de esa unidad (sin markup, fee ni asistencia).
+    return modoPvp ? n : pvpNocheUnidad(n, t.unidad as UnidadCobro, k, opt);
   };
 
   const agregarNoche = () => {
     const libre = opciones.find((o) => !usadas.has(clave(o.desde, o.hasta)));
-    if (libre) set({ noches: [...h.noches, { desde: libre.desde, hasta: libre.hasta, unidad: "", neto: netosVacios() }] });
+    if (libre) set({ noches: [...h.noches, { desde: libre.desde, hasta: libre.hasta, unidad: "", neto: netosVacios(), pvp: netosVacios() }] });
   };
   const hayLibres = opciones.some((o) => !usadas.has(clave(o.desde, o.hasta)));
 
@@ -105,7 +122,7 @@ export function HotelFormulario({
           <p className="font-semibold">Resuelve estos conflictos para poder guardar:</p>
           <ul className="list-disc space-y-0.5 pl-5">{conflictos.map((c) => <li key={c}>{c}</li>)}</ul>
           {incompatibles.length > 0 && (
-            <button type="button" onClick={() => onChange(quitarIncompatibles(h))} className="rounded border border-amber-400 bg-white px-2 py-1 font-medium hover:bg-amber-100">
+            <button type="button" onClick={() => onChange(quitarIncompatibles(h, modoPvp))} className="rounded border border-amber-400 bg-white px-2 py-1 font-medium hover:bg-amber-100">
               Quitar las tarifas que el hotel no admite
             </button>
           )}
@@ -114,7 +131,7 @@ export function HotelFormulario({
 
       {/* Precio base */}
       <div>
-        <h3 className="mb-2 text-sm font-semibold text-gray-700">Precio base · neto por persona, estancia incluida</h3>
+        <h3 className="mb-2 text-sm font-semibold text-gray-700">{modoPvp ? "Precio base · precio de venta del proveedor por persona, estancia incluida" : "Precio base · neto por persona, estancia incluida"}</h3>
         <div className="space-y-2">
           {h.base.map((b, r) => (
             <div key={r} className="rounded-lg border border-gray-100 bg-gray-50 p-3" aria-label={`Vigencia base ${r + 1} de ${h.nombre || "hotel"}`}>
@@ -136,8 +153,8 @@ export function HotelFormulario({
                 {claves.map((k) => (
                   <div key={k}>
                     <label className={lbl}>{ETIQUETA_ACOM[k]}</label>
-                    <Input inputMode="decimal" value={b.neto[k]} onChange={(e) => setBase(r, { neto: { ...b.neto, [k]: e.target.value } })} />
-                    <div className="mt-0.5 text-[11px] text-gray-400">{pvpBase(b, k) != null ? `PVP ${formatMoneda(pvpBase(b, k)!, moneda)}` : "—"}</div>
+                    <Input inputMode="decimal" value={b[campo][k]} onChange={(e) => setBase(r, { [campo]: { ...b[campo], [k]: e.target.value } })} />
+                    <div className="mt-0.5 text-[11px] text-gray-400">{pvpBase(b, k) != null ? `PVP ${formatMoneda(pvpBase(b, k)!, moneda)}${modoPvp ? ` · ${resumenPvpBase(b, k)}` : ""}` : "—"}</div>
                   </div>
                 ))}
               </div>
@@ -147,14 +164,14 @@ export function HotelFormulario({
             </div>
           ))}
         </div>
-        <button type="button" onClick={() => set({ base: [...h.base, { desde: "", hasta: "", modalidad: "", bajoSolicitud: false, neto: netosVacios() }] })} className="mt-2 inline-flex items-center gap-1 text-sm font-medium text-[#1D7C9A] hover:underline">
+        <button type="button" onClick={() => set({ base: [...h.base, { desde: "", hasta: "", modalidad: "", bajoSolicitud: false, neto: netosVacios(), pvp: netosVacios() }] })} className="mt-2 inline-flex items-center gap-1 text-sm font-medium text-[#1D7C9A] hover:underline">
           <Plus size={14} aria-hidden="true" /> Agregar vigencia de precio base
         </button>
       </div>
 
       {/* Noche adicional ligada a una vigencia base */}
       <div>
-        <h3 className="mb-1 text-sm font-semibold text-gray-700">Noche adicional · tarifa neta ligada a una vigencia base</h3>
+        <h3 className="mb-1 text-sm font-semibold text-gray-700">{modoPvp ? "Noche adicional · precio de venta del proveedor ligado a una vigencia base" : "Noche adicional · tarifa neta ligada a una vigencia base"}</h3>
         <p className="mb-2 text-xs text-gray-500">
           Elige una vigencia base ya creada; no se escriben fechas. Privados y regulares con las mismas fechas son una sola opción y comparten la tarifa de noche.
           Cada noche extra usa la tarifa de la vigencia que cubre su propia fecha.
@@ -209,9 +226,9 @@ export function HotelFormulario({
                     ) : (
                       <div key={k}>
                         <label className={lbl}>{k === "nino" ? "Menor (por persona)" : ETIQUETA_ACOM[k]}</label>
-                        <Input inputMode="decimal" value={t.neto[k]} onChange={(e) => setNoche(r, { neto: { ...t.neto, [k]: e.target.value } })} />
+                        <Input inputMode="decimal" value={t[campo][k]} onChange={(e) => setNoche(r, { [campo]: { ...t[campo], [k]: e.target.value } })} />
                         <div className="mt-0.5 text-[11px] text-gray-400">
-                          {pvpNoche(t, k) != null ? `PVP ${formatMoneda(pvpNoche(t, k)!, moneda)} ${k === "nino" || t.unidad === "persona" ? "por persona" : "por habitación"}` : "—"}
+                          {pvpNoche(t, k) != null ? `PVP ${formatMoneda(pvpNoche(t, k)!, moneda)} ${k === "nino" || t.unidad === "persona" ? "por persona" : "por habitación"}${modoPvp ? ` · ${resumenPvpNoche(t, k)}` : ""}` : "—"}
                         </div>
                       </div>
                     ),

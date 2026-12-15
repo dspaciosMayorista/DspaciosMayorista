@@ -5,6 +5,8 @@ Status: implemented on branch `claude/461-comision-evidencia` (worktree `dspacio
 shared-TEST data was read or copied.** Spanish owner walkthrough (Netlify / shared TEST): [`guia-dueno-461-comision-programas.md`](./guia-dueno-461-comision-programas.md).
 Raw run outputs: `evidencia-461/` (round 4: files 05b, 10–13 and `capturas_nino/`; round 5: 05c–05d, 14–23, `capturas_bloqueo/`).
 
+**Round 6 (§12, owner-expanded scope): «Supplier selling price» in ALL THREE Program pricing structures (category, departure, hotel + validity incl. additional nights) + the customer-document correction — migrations 364/365, one final build `9gDX7K0yC_Syz8ZsrNqQT`, 657 real-browser checks, 0 failures.**
+
 **Round 4 (a NEW owner-confirmed defect, §10): the child was omitted from the commissionable base on the «Precio de venta del proveedor» matrix.**
 
 Round history: round 1 fixed the silent $0 commission and the actor/tenant hole (migration 361). Round 2 fixed the rendered percentage/date, made the real-flow evidence (GoTrue login, submitted form) and replaced the destructive seed. **Round 3** restores migration 355 unchanged and gives an additive bootstrap/upgrade path for the notice types (§3), and removes name-based ownership inference from the cleanup (§4).
@@ -219,3 +221,146 @@ Application inputs changed twice this round. Final build **`GhlFyqSKcf3uVL8ftPg-
 **Final source fingerprint** recomputed after all runs: `110cbd7d375b1a3d207333bf5d92785e6e06327aea0bad53f11411a3c2f0741e`, **identical to the one taken when the build was made** (`05d_…`); `.next/BUILD_ID` = `GhlFyqSKcf3uVL8ftPg-I`.
 
 **Remaining limits (unchanged, honest):** the injected failure stands in for downstream causes the pre-check cannot foresee (the original CC case is now rejected before numbering); only the local GoTrue login was exercised, not hosted Supabase Auth; the ally portal preview composes rooms only (no child line); at 390 px the shared terms panel wraps «5 %» and «−$ 100.000» onto two lines (cosmetic, shared panel); a failed attempt still skips its contract number (`nextval` is not transactional). `programaEstancia88.react.ts`: all 16 tests pass; its two stale assertions are explained and corrected above. Nothing was staged, committed, pushed, run against remote SQL or deployed; migrations 355 (blob `63c2dbff…`), 360, 361 and 362 are untouched and 363 is the only migration added this round.
+
+## 12. Round 6 — owner-expanded scope: «Supplier selling price» in ALL THREE Program pricing structures, plus the customer-document correction
+
+Status: implemented locally, **not staged, committed, pushed, deployed, and no remote SQL was run**. Delivered for Codex audit **before** any new corrective Preview. Raw evidence: `evidencia-461/24…35` and `evidencia-461/previas_build_rkukDMn/` (the same runs on the previous candidate build, kept for the record). Spanish owner walkthrough updated: [`guia-dueno-461-comision-programas.md`](./guia-dueno-461-comision-programas.md) (migration steps 6–7, the three structures, the document, channels, limits).
+
+### 12.1 What was built (one modality flag, three structures)
+
+`programas.modo_precio_matriz` (`'neto'` default | `'pvp_proveedor'`, migration 360) is the **single** program-level flag for all three pricing structures. In `pvp_proveedor` the entered price **is** the selling price: **no markup, no bank fee, no assistance** is added; the commissionable base comes from the saved rule (full tariff / tariff − % / tariff − fixed non-commissionable amount) and **every applicable passenger tariff, children included**, enters it; supplier commission = base × supplier % (an **explicit** %, `0` allowed and preserved; a missing % is rejected at save); supplier obligation = selling price − supplier commission; B2B commission = base × supplier % × B2B participation; PVP = full price; NETO = price − B2B commission; the complete non-commissionable amount is shown. It is **independent of** the departure checkbox «El proveedor da tarifa comisionable» (historical semantics untouched; the checkbox is saved off while the modality is on).
+
+| Structure | Where | Migration / save path | Engine |
+|---|---|---|---|
+| Hotel category × accommodation | `programa_precios.pvp_proveedor` (round 4/5, migration 360) | `guardarMatriz` | `unidadPvpProveedor` |
+| **Departure / date** (`salida`) | `programa_salidas.pvp_proveedor_{sencilla,doble,triple,multiple,nino}` | **364** + `guardar_programa_salidas` reads `modoPrecioProveedor` | `precioUnitarioSalida` → `unidadPvpProveedor` (same helper as the category matrix) |
+| **Hotel + validity** incl. additional nights | `programa_hotel_precios.pvp_proveedor_*` (stay) and `programa_hotel_noches.pvp_proveedor_*` (night price **per unit**: person or room) | **365** + atomic `programa_guardar_hoteles_precio_proveedor(bigint,jsonb,jsonb)` (modality + rule + hotels in ONE transaction); `guardar_programa_hoteles(bigint,jsonb)` keeps its signature (only the two INSERT column lists differ from 252: `evidencia-461/32_diff_funcion_252_vs_365.txt`) | `nocheTarifaConPvpProveedor` (night PVP = entered price; per-unit base through the same `calcularNetoPrograma`); `baseComisionableProveedor` adds the night base |
+
+Rules for hotel + validity (nothing invented): the stay uses the vigencia of the **entry** date (extremes inclusive); **each additional night uses the night tariff of its own date** (it may fall in another vigencia); per-person nights need an explicit child price; **per-room nights include the child in the room price** (child PVP 0, no base of its own); assistance is excluded (0) in this modality; an entry or a night with no saved tariff is rejected before numbering.
+
+### 12.2 Migrations 364 and 365 (additive; lifecycle verified)
+
+`preflight_364/365` (single read-only query with a status column) → apply → `postcheck_364/365` → code. Each has a `rollback_…` that **refuses to run** if any program already uses the modality. `evidencia-461/31_ciclo_migraciones_364_365.txt` shows, on a disposable copy of the template: preflight «LISTA PARA APLICAR» → both applied with `ON_ERROR_STOP` → postchecks «364/365 CORRECTA» → SQL tests (`test_364_salidas_pvp.sql` 10/10, `test_365_hotel_pvp.sql` 11/11) → **re-applied** without error (preflight then says «YA APLICADA») → both rollbacks → 0 residual columns → rollback **refused** with a program in the new modality. Owner order: **364 → 365 → deploy** (360 must already be applied).
+
+### 12.3 Customer document (gates answered)
+
+Rule: a Program customer document shows **ONE «Paquete Turístico …» row** (round 7 enforces it also for MIXED adult tariffs — §13.2; the round-6 presenter returned one row per adult tariff group plus one child row) with adult and child counts and tariffs on that row; **no** technical room/category rows, **no** separate child item, **no** price of included services, **no** price of additional nights, **no** «Ajuste por redondeo»; the saved total is exact. Implementation: pure `presentarPaquetePrograma` (+ `PaqueteProgramaCliente`), `netoPrograma.ts`, server loader `evidenciaNetoPrograma.server.ts`. Stored `contrato_items` are never rewritten.
+
+* **Gate 1 — the fallback no longer exposes technical rows or priced services.** Per-person tariffs are shown only when every amount is attributable (tariff groups by saved tariff; nights from the saved stay snapshot and only with ONE adult tariff group). Otherwise the document shows **one row with adult/child counts and the exact total, tariffs «—», and a note** (`NOTA_TOTAL_PAQUETE`) — never averages, never an invented split. Services, flights, free-child lines and non-night total lines fall into this row (their own price is not shown; the total includes them). ~~It returns `null` (document unchanged) when the data itself is invalid~~ — **SUPERSEDED (§13.2)**: invalid data now renders an explicit, actionable error box and never restores technical rows or separately priced included services.
+* **Gate 2 — additional nights are part of the package.** They are folded into the row (or into the total row) and the customer-facing «Estancia y noches adicionales» block no longer prints the per-night value, the «Total noches adicionales» or the base price (`mostrarImportes={false}`; the internal contract page keeps them).
+* **Gate 3 — NETO allocation is proven against what was saved, not proportional to PVP.** In NETO the buyer pays PVP − B2B commission, and the commission exists only on the commissionable part. Each class (adult tariff group, child, nights) receives the share of the **saved** commission that corresponds to **its own commissionable base**; the allocation is accepted **only if** the base rebuilt with the program rule (same `calcularNetoPrograma`, same per-unit rounding as `baseComisionableProveedor`) **equals `aliados_b2b.base_comision` exactly** and base × effective % reproduces `ventas.comision_b2b` (within one currency unit), and no class would owe more than its PVP. Evidence: unit `paqueteProgramaDocumento461.test.ts` (14), React `documentoProgramaPaquete461.react.ts` (13) and the browser case **D8** — fixed non-commissionable amount of 100.000 per person: commission **90.000 / 20.000** by base (a PVP-proportional split would give 88.000 / 22.000) → NETO tariffs 955.000 / 480.000. Different adult tariffs: one row per tariff, each with the commission of its own base. If the base is not reconstructible (rule changed later, historical matrix, fixed amount per night that was never saved, other-supplier nights) the document shows the **total row**, not tariffs.
+
+### 12.4 Reservation channels (what this delivery supports)
+
+**Supported and verified:** the internal reservation form **Reservar → Programas** (`/dashboard/reservar/programa/[id]`, action `reservarPrograma`, internal roles with sales write access), including «assisted» contracts in the name of an agency/freelance, in **PVP and NETO**, **COP and USD**, adults and children, for the three structures; the B2B terms preview of that form; the customer document at `/contrato/[numero]` (session) and `/c/[token]` (public link), print and PDF; the program editors (new and existing). **Outside scope / not accepted as covered:** the **ally portal preview** `/portal/b2b/programas/[id]` (`cargarComisionProgramaPortal`) — it supports category and departure but **returns nothing for hotel + validity** (unchanged, pre-existing; the allies do not reserve programs themselves); the cart/checkout and manual quotes do not process Programs; the public tarifario sheet shows PVP only (verified by the hotel loader tests, not by a dedicated browser run).
+
+### 12.5 Unresolved business configurations (explicit; nothing invented)
+
+1. **Fixed non-commissionable amount with additional nights.** The saved amount is per person of the **included stay**; no amount per night exists. The night base is therefore undefined → no verifiable base → a B2B reservation with supplier % > 0 is **rejected** (`sin_base`); with an explicit 0 % it passes and the commission is 0. Needs an owner decision (a per-night amount field) before it can be accepted.
+2. **Nights sold by a different supplier than the program's.** There is **one** saved commission % per program (the program supplier's); none for the hotel's own supplier. Those nights are **not** commissioned, have no base, reject a B2B reservation with % > 0, and their supplier payable is the full night price (separate payable via `planObligacionesPrograma`, unchanged).
+3. **Document with several adult tariffs plus additional nights** → total row (the snapshot does not say which room each night belongs to).
+4. **Programs saved in a historical modality with B2B commission** → NETO shows the total row (the per-line tariff is a PVP with markup, not the supplier tariff the rule operates on).
+5. ~~Modality switch discards the other price set~~ — **SUPERSEDED by round 7 (§13.1, migration 366)**: both tariff sets are now preserved independently; only the selected modality decides which one is used.
+6. **Category matrix** still allows saving without a supplier % (existing behaviour, approved earlier); the reservation then blocks (`sin_porcentaje`). The two new structures require the % at save time.
+
+### 12.6 Defects found by the browser runs and fixed (all with a regression)
+
+* **`/contrato/[numero]` could not reproduce the NETO proof**: its `venta` comes from `ventas_basica`, which has no commission fields by design. The evidence loader now reads the sale itself with the service role (fails closed: `null` → total row).
+* **Hotel editor, stale modality**: after saving in «precio de venta» and going back to «Neto» on screen, the breakdown used the saved modality. Fixed (`programaVista` uses the draft); `hotelPvpEditor461.react.ts` fails without the fix (verified by removing it).
+* **Editor text** claimed nets «come back» after switching modality; false after a reload with migrations 360/364/365 (nets were replaced on save). **Round 7 made the statement true** (migration 366, §13.1) and the text now says that both sets are kept separately.
+* **`identidadPropagacion.wiring`** failed on an existing unannotated `createAdminClient()` in the B2B program creation; annotated (`identidad:n/a`). **`programaModalidadMk`** gate regex widened to `regla.activa && !esPvpProveedor`. **`suitesPruebas`**: the new React files are registered in `test:react:461`.
+* Harness-only problems found and fixed (not product defects): child document type (RC), room input in the hotel form, selection of the structure option, currency of new programs (COP), token column, case-insensitive text (`uppercase` labels), and a synthetic fiscal identity (see limits).
+
+### 12.7 Verification
+
+**Static and unit.** `tsc --noEmit` 0 errors. Full unit suite: **10.955 tests, 31 failed → after fixing the 3 that were mine, 28 remain and they are the same 28 as on a pristine `HEAD` worktree** (19 files, run on both trees: 521 tests / 28 fail each; subject files untouched). Full React suites run directly with `node` (the `npm run test:react` line exceeds the 8191-character `cmd` limit on this machine, pre-existing): 2.357 tests, **39 failures, identical by name on a pristine `HEAD`** (8 files: `comisionReservaFlujo`, `cotizacionCobro235`, `dinamicoEnPaquetes`, `documentoHija75` ×2, `empaquetadosUsd230Reserva`, `tarifaPaquete75`, `tarjetaCombosProductor439`, `tipoDocumentoConversion40`); they need Supabase placeholder env vars (`evidencia-461/33…34`). New/changed tests: `hotelPvpProveedor461` (10), `salidaPvpProveedor461` (8), `hotelPvpWiring461` (4), `paqueteProgramaDocumento461` (14), React `hotelPvpEditor461` (4), `documentoProgramaPaquete461` (13) registered in `test:react:461` (17/17), plus the existing program/estancia/hotel suites (315 unit in the targeted sweep, all green). **Not run:** `programaHoteles252.pg.ts` / `programaHotel245.pg.ts` need a 001–243 template that was not prepared; the 252 function body is identical to 365's except the two INSERT column lists, and its legacy path is exercised by `test_365_hotel_pvp.sql` and by the real editor runs.
+
+**Final build and source correspondence.** Build **`9gDX7K0yC_Syz8ZsrNqQT`**, source fingerprint **`5add9051dcd2905309316aacf5f8162e91651444e79c12b513a37e69baf2f9fd`** (`huella_fuente_461.mjs`, 1057 input files), recorded **before** the browser series (`35_huella_antes_de_la_serie.txt`) and recomputed **after** it (`36_huella_despues_de_la_serie.txt`): identical. Earlier candidate builds (`rkukDMnaAkPYtOA2eAwyN`, fingerprint `01fbdda5…`) are not the delivered build: the source changed after them by a comment on one line of `reservar/actions.ts` and the `package.json` test script, so every run below was **repeated** on the final build.
+
+**Browser runs on the final build** (real GoTrue v2.197 + PostgREST + PostgreSQL + `next start` + headless Edge via CDP; sequential; synthetic data in disposable databases; logs `evidencia-461/24…30`):
+
+| # | Run (mode) | What it covers | Result | Log |
+|---|---|---|---|---|
+| 1 | `editores` | the three program editors, **new and existing**: choose the modality, rule, prices, save, **reload**, calculator preview, switch back to NET, and a real reservation of each saved program | **84/84** | `25_final_editores_84-84.txt` |
+| 2 | `estructuras` | real reservations on departure and hotel + validity (E1, E3, E4, E6), PVP/NETO, COP/USD, per-person and per-room nights, nights crossing into another vigencia, rejected boundaries (entry 01/05, night 02/05), NET regressions (E2 departure with the historical checkbox, E5 hotel NET), and the customer document of every created contract (`/contrato` and `/c/[token]`, full inspection + print + PDF for the 2-night NETO case) | **178/178** | `24_final_estructuras_178-178.txt` |
+| 3 | `documento` | document of D1–D8 (owner NETO case, PVP, USD, adults only, 2 rooms, distinct tariffs, fixed non-commissionable amount) at 3 widths on both routes, print, PDF | **103/103** | `26_final_documento_103-103.txt` |
+| 4 | `nino` | child commission scenario (rounds 4/5) | **94/94** | `27_final_nino_94-94.txt` |
+| 5 | `recorrer` | previous modalities (departure COP/USD, 0 %, missing base, matrices, 3 widths) | **80/80** | `28_final_recorrer_80-80.txt` |
+| 6 | A | injected passenger-write failure **with 363** | **57/57** | `29_final_A_fallo_inyectado_57-57.txt` |
+| 7 | B | same failure **without 363** (rollback fails: incomplete-contract block) | **61/61** | `30_final_B_sin_363_61-61.txt` |
+
+Total **657 checks, 0 failures**, one build, one fingerprint.
+
+Inspected at **desktop 1440, intermediate 820 and true mobile 390 (`mobile` emulation)** for the customer document at `/contrato/[numero]` **and** `/c/[token]` (full-page screenshots in the evidence folders), print media (table visible, mobile card hidden) and a PDF generated by the browser (`documento_*.pdf`).
+
+**Resource evidence.** Runs were strictly sequential (Docker `pg461b` only; no other container, WSL or process was stopped; the system once reaped only my waiting shell — the runs themselves continued). Free memory before each heavy step: 3.0–4.7 GB; a cold build needs ≥ 3 GB (heap 3584 MB). Per-case browser cost is printed in each log (`recursos: N peticiones, KiB, ms`; typical reservation 50–70 requests, < 100 KiB, 5–14 s). Durations of the final series: `series 13:35:47 → 14:08:33 (32 min 46 s) on one Docker container and one app instance` (`37_recursos_serie_final.txt`).
+
+### 12.8 Acceptance matrix
+
+| # | Structure | Scenario | Evidence |
+|---|---|---|---|
+| A1 | Category | existing program: NET → selling price, save, reload, reserve (agency NETO) | `editores` (C-EXISTENTE) |
+| A2 | Category | new program created on screen, save, reload, reserve | `editores` (C-NUEVO) |
+| B1 | Departure | existing program: historical NET with checkbox → selling price, save, reload, reserve (freelance PVP) | `editores` (S-EXISTENTE) |
+| B2 | Departure | new program, save, reload, reserve (agency NETO) | `editores` (S-NUEVO) |
+| C1 | Hotel + validity | existing: NET → selling price (stay + night), live breakdown, preview, save, reload, back to NET (nets re-entered) | `editores` (H-EXISTENTE) |
+| C2 | Hotel + validity | new program, hotel, vigencia, night tariff, save, reload, reserve with 2 nights (agency NETO) | `editores` (H-NUEVO) |
+| D | All | PVP and NETO · COP and USD · adults and child · persisted totals, base, commission, supplier payable, 3 passengers, stay snapshot | `estructuras` E1, E3, E4, E6 |
+| E | Hotel | validity boundaries: first/last entry day; nights **crossing into another vigencia** (entry 31/03, April tariff); entry outside every vigencia; night with no tariff (02/05) → rejected, no contract, sequence not consumed | `estructuras` |
+| F | Hotel | nights per person and per room | `estructuras` E3 / E4 |
+| G | NET regressions | hotel NET (E5, payable = exact net 2.000.000), departure with historical checkbox (E2, 2.800.000 / 2.240.000), previous modalities, child scenario, injected failure with/without 363 | `estructuras`, `recorrer`, `nino`, A, B |
+| H | Document | owner case NETO 960.000 / 480.000; fixed amount D8 (955.000 / 480.000); different adult tariffs; nights without price; PVP/NETO/USD; 3 widths; link and session routes; print; PDF | `documento`, `estructuras`, React/unit |
+| I | Fail-closed | missing %, missing base, no night tariff, other supplier, fixed amount per night | unit + SQL + UI messages |
+
+### 12.9 Limits (honest)
+
+* Local verification only: no hosted Supabase Auth, no TEST/production data (owner TEST catalogs, accounts and review progress were not touched; no reseed).
+* The synthetic **agency fiscal identity** (company name, NIT, **RNT**) was filled **only in the disposable copy** (`real_461_estructuras.sql`): in the template the mayorista agency has **no RNT**, and the customer document refuses to render without it (#49, not part of this work). The owner must have RNT loaded in «Datos de la agencia» in the environment where the document is reviewed.
+* The ally portal preview for hotel + validity (§12.4) and the business cases of §12.5 are **not** implemented/accepted; they are explicitly out of this delivery.
+* `programaHoteles252.pg.ts` / `programaHotel245.pg.ts` were not run (no 001–243 template).
+
+## 13. Round 7 — audit corrections to round 6 (preserve both tariff sets; ONE customer item)
+
+Scope: two audit findings on round 6. No staging, commit, push, remote SQL or deployment. Migrations 354–365 are untouched (immutable); the correction is the new **366**.
+
+### 13.1 Both tariff sets are preserved when the modality changes (migration 366)
+
+**Defect.** Round 6 (364/365, and the category RPC 360) cleared the `neto_*` columns when saving «Precio de venta» and cleared `pvp_proveedor_*` when saving «Neto». Switching modality therefore destroyed saved tariffs; an editor warning was not an acceptable remedy.
+
+**Fix.** `20260601000366_programa_pvp_proveedor_conserva_tarifas.sql` redefines, with the SAME signatures, `programa_guardar_matriz_atomica` (category), `guardar_programa_salidas` (departure) and `programa_guardar_hoteles_precio_proveedor` (hotel + validity, stay and additional nights). Each stores **both** sets exactly as sent (a category row is kept if either set is > 0 or it is «bajo solicitud»; both sets are nulled only for «bajo solicitud»). Only the saved modality (`programas.modo_precio_matriz`) decides which set the engine, the preview and the reservation use. Unchanged by design: the shared commissionable rule (program-level configuration), and the historical checkbox `regla_comisionable` / `impuesto_por_acomodacion` being forced off in selling-price mode (visible fail-closed exclusion; per-row `tarifa_*` are now preserved too).
+
+Application side: `actions.ts` (`prepararHoteles`, `guardarHoteles`, `calcularVistaPreviaPrograma`) validates the ACTIVE set strictly and the other set only as non-negative/finite, and always sends both sets; `hotelEstado.ts` `aPayload` / `HotelesVigenciaEditor.tsx` / `VistaPreviaEstancia.tsx` carry `{neto, pvp}`; the editor text now says that nets and selling prices are kept separately. The category and departure editors already sent both sets — only the RPCs discarded them.
+
+**Proof that the regression fails on the previous code.** `supabase/scripts/test_366_conserva_tarifas.sql` (10 checks: stay H1–H3, departure S1–S2, category C1–C3, view V1–V2): on a database with 360+364+365 only it reports **«TEST 366: 8 FALLO(S)»** (`evidencia-461/38_test_366_sin_la_366_FALLA.txt`); after applying 366 it reports **«TODO OK»** (`38_test_366_con_la_366_PASA.txt`); 366 re-applied is idempotent. `test_364_salidas_pvp.sql` and `test_365_hotel_pvp.sql` were updated to the preserving semantics and pass («TODO OK»). Lifecycle scripts written: `preflight_366…`, `postcheck_366…` (single-query verdict, `postcheck_364` check 5 and `postcheck_365` check 7 relaxed to INFO because mixed rows are now by design), `rollback_366…`.
+
+### 13.2 ONE customer package item, including mixed adult tariffs
+
+**Defect.** `presentarPaquetePrograma` produced one row per adult tariff group plus one row for children, so mixed tariffs (e.g. 2 adults × 1.000.000 + 1 adult × 1.300.000 + 1 child) printed several «Paquete Turístico» items and repeated passenger counts.
+
+**Fix.** `lib/contrato/paqueteProgramaDocumento.ts` now returns exactly one of: `null` (not a Program / historical contract with no lines); `{tipo:"paquete", fila, nota}` with **one** row whose adults and children are counted **once** and whose `tarifasAdulto` / `tarifasNino` list every attributable tariff with its passenger count (`2 × $1.000.000`, `1 × $1.300.000`); or `{tipo:"error", mensaje}`. When one tariff cannot represent the sale (services, flights, free-child lines, NETO without commission evidence, additional nights across several adult tariff groups, snapshot mismatch) the row keeps counts and the **exact saved total** with tariffs «—» and the documented note — no averages, no invented split. **Invalid data** (non-integer counts, zero passengers, total not an integer number of cents, priced lines but no per-person items) now renders an explicit alert box (`data-testid="paquete-error"`, «No se pudo presentar el detalle del paquete… Revise el contrato…») and **never** restores technical rows, separately priced included services or night prices; the contract total stays visible. `PaqueteProgramaCliente.tsx` renders the single table row / mobile card and the breakdown list (`data-testid="desglose-tarifas"`).
+
+### 13.3 Verification (OBSERVED results, round-7 build only)
+
+Build `DXt0wEMEV3S8K0iJJNvui`; source fingerprint **before** the build, **after** the build and **after** the whole series are identical: `f6b81d9ec21cc0e93eb39a7467e6dce74fcca74b964f434539f41a411970c76a` (1057 files) — `evidencia-461/39`, `40`, `43`. The round-6 build `9gDX7K0yC_Syz8ZsrNqQT` / fingerprint `5add9051…` and its 657 browser checks are superseded and are **not** evidence for this round. Browser runs: real GoTrue + PostgREST + `next start` + Edge CDP on a disposable copy (`pg461b`); owner TEST data untouched.
+
+| Check | Observed result |
+|---|---|
+| `tsc --noEmit` | exit 0 |
+| Affected unit set (503 tests incl. `paqueteProgramaDocumento461` 15, hotel/estancia/program/wiring suites) | 503/503 |
+| React `documentoProgramaPaquete461` / `hotelPvpEditor461` | 16/16 · 5/5 |
+| Migration 366 lifecycle on a fresh DB from `plantilla461n` + 364 + 365 (`evidencia-461/41_ciclo_migracion_366.txt`) | preflight «LISTA PARA APLICAR» → SQL test without 366: **8 FALLO(S)** → apply (ON_ERROR_STOP) → postchecks 364/365/366 «CORRECTA» → tests 366/364/365 «TODO OK» → preflight «YA APLICADA» → re-apply OK → **rollback** (postcheck «366 CON FALLAS», test back to 8 FALLO(S)) → re-apply → «CORRECTA» / «TODO OK» |
+| Browser `editores` (`r7-25-editores`) | **115/115, 0 failures** (second run; see note) |
+| Browser `estructuras` (`r7-24-estructuras`) | **259/259, 0 failures** |
+| Browser `documento` (`r7-26-documento`) | **99/99, 0 failures** |
+| Browser `nino` / `recorrer` | **94/94** · **80/80** |
+| Failure injection A (`r7-29`) / without migration 363 B (`r7-30`) | **57/57** · **61/61** |
+
+Note on `editores`: the first run reported 114 checks with 4 failures, **all in the harness, none in the product**: (a) the reverse hotel case (program 46122, which has a second validity in April without nets) was rejected when saving in NETO — correct fail-closed behaviour, the harness now asserts the rejection, then fills the April nets and saves; (b) the departure editor's neto cell was read with a wrong selector (the DB already showed `neto_doble 920000` preserved). The corrected harness was re-run in full.
+
+Persisted modality switching, observed (DB checked after reload, both sets, stay AND night rows): hotel 46124 NETO → selling price → NETO → selling price: `600000/300000` nets and `1000000/500000` prices (stay), `100000/50000` nets and `120000/60000` prices (night) intact after every step; reverse on hotel 46122 (selling price → NETO → selling price) intact; departure 46121 and category 46126 likewise (nets 920000/400000 and 800000 vs selling prices 1000000/500000 survive both directions). Calculations after the cycles are unchanged (46122 reservation: NETO 2.880.000 · commission 120.000 · base 2.400.000).
+
+Customer documents, observed at 1440 / 820 / 390 and PDF, `/contrato/[numero]` and `/c/[token]`: **ONE** «Paquete Turístico» row for mixed adult tariffs — `documento` D6 (PVP: 3 adults, 1 child, «2 × $1.000.000 / 1 × $1.300.000», child $500.000, total $3.800.000) and D7 (NETO: «2 × $960.000 / 1 × $1.248.000», child $480.000, total $3.648.000); `estructuras` E7 (double + single + child + 2 additional nights): PVP total **$4.560.000**, NETO total **$4.377.600**, tariffs «—», no night price, no technical rows — equal to the **expected** values stated before the run (stay 3.800.000 + nights 760.000; base 3.648.000; provider commission 364.800; B2B commission 182.400). Invalid data (contract items set to 0 passengers on a disposable copy): the alert box replaces the item at all three widths and in PDF; no technical rows, no night or service prices, contract total still shown. Screenshots/PDFs: `evidencia-461/r7-24-estructuras`, `r7-26-documento`.
+
+Resources: `evidencia-461/44_recursos_serie_ronda7.txt`; run log `42_estado_serie_ronda7.txt`; each mode's log is `registro.log` inside its `r7-*` directory.
+
+Limits unchanged from §12.9 (fixed amount per night, other-supplier nights, ally portal not covering hotel + validity, the template agency's missing RNT replaced by a synthetic identity on the disposable copy). Round 7 adds none. Existing tests that cannot run here (`programaHoteles252.pg.ts`, `programaHotel245.pg.ts`) still need the 001–243 template.

@@ -22,8 +22,10 @@ import {
   type UnidadCobro,
 } from "./estanciaHotel88.ts";
 import {
+  baseComisionableProveedor,
   diasAsistencia,
   liquidarSeleccion,
+  montoNoComisionablePrograma,
   opcionesPvp,
   resolverBaseHotel,
   salidaPrecioDesdeBase,
@@ -80,6 +82,8 @@ export type VistaPrevia =
       itinerario: { dias: DiaConFecha[]; recogida: string | null } | null;
       /** Solo con `verNetos`. */
       netos?: { costoNeto: number; costoNetoNoches: number; costoAsistencia: number };
+      /** #461 (365): solo con «Precio de venta del proveedor» (y `verNetos`): lo que el motor de la reserva deduce del precio ingresado. `baseComisionable` null = sin base verificable. */
+      proveedor?: { precioVenta: number; baseComisionable: number | null; noComisionable: number | null; comisionProveedor: number | null; aPagar: number; pctComision: number | null };
     }
   | { ok: false; causa: string };
 
@@ -105,7 +109,7 @@ export function calcularVistaPrevia(e: EntradaVistaPrevia): VistaPrevia {
     infantes: nInfantes,
     estancia: {
       hotel,
-      tarifasNoche: tarifasNocheConPvp(programa, e.noches.filter((n) => n.hotelId === hotel.id)),
+      tarifasNoche: tarifasNocheConPvp(programa, e.noches.filter((n) => n.hotelId === hotel.id), hotel.proveedorId),
       fechaEntrada: sel.fechaEntrada,
       nochesIncluidas: e.nochesIncluidas,
       nochesAdicionales: sel.nochesAdicionales,
@@ -114,7 +118,9 @@ export function calcularVistaPrevia(e: EntradaVistaPrevia): VistaPrevia {
   if (!liq.ok) return { ok: false, causa: liq.error };
 
   const optBase = opcionesPvp(programa, diasAsistencia(programa, null));
-  const conPasos = (neto: number | null | undefined, hacer: (n: number) => DesglosePvp) => (e.verNetos && neto != null ? hacer(neto) : undefined);
+  const esPvpProveedor = programa.modo_precio_matriz === "pvp_proveedor";
+  // Con «Precio de venta del proveedor» el precio NO se arma con markup/fee/asistencia: no hay fórmula de PVP que mostrar.
+  const conPasos = (neto: number | null | undefined, hacer: (n: number) => DesglosePvp) => (e.verNetos && !esPvpProveedor && neto != null ? hacer(neto) : undefined);
 
   const lineasBase: LineaPrevia[] = liq.lineas.map((l) => ({
     acomodacion: l.acomodacion,
@@ -168,6 +174,13 @@ export function calcularVistaPrevia(e: EntradaVistaPrevia): VistaPrevia {
     asistencia: { total: liq.costoAsistencia, dias: liq.diasAsistencia, pax: liq.totalPax - nInfantes },
     itinerario,
     ...(e.verNetos ? { netos: { costoNeto: liq.costoNeto, costoNetoNoches: liq.estancia?.costoNetoNoches ?? 0, costoAsistencia: liq.costoAsistencia } } : {}),
+    ...(e.verNetos && esPvpProveedor
+      ? (() => {
+          const base = baseComisionableProveedor(liq);
+          const pct = programa.regla_comisionable_pct_comision != null ? Number(programa.regla_comisionable_pct_comision) : null;
+          return { proveedor: { precioVenta: liq.precioVenta, baseComisionable: base, noComisionable: montoNoComisionablePrograma(liq), comisionProveedor: base == null || pct == null ? null : Math.round(base * pct) / 100, aPagar: liq.costoNeto, pctComision: pct } };
+        })()
+      : {}),
   };
 }
 

@@ -12,7 +12,7 @@ import {
 // reservar (lib/programas/precioReserva57.ts, módulo puro de la "regla
 // única" de #57), para que la ficha pública/el resumen nunca puedan mostrar
 // un PVP distinto al que de verdad cobra `reservarProgramaInterno`.
-import { precioUnitarioCategoria, type ProgramaPrecioCabecera } from "./programas/precioReserva57.ts";
+import { precioUnitarioCategoria, precioUnitarioSalida, type ProgramaPrecioCabecera, type SalidaPrecio } from "./programas/precioReserva57.ts";
 // `pvpPrograma`/`PvpOpciones` viven en lib/calc/programaPrecio.ts (revisión de
 // PR #277, defecto 5: ese módulo no tiene imports con alias `@/`, así que
 // node:test lo puede importar directo y ejecutar el MOTOR REAL en vez de una
@@ -119,7 +119,7 @@ export async function getProgramasResumen(sb: SB, soloPublicados = true): Promis
   ] = await Promise.all([
     sb.from("programa_categorias").select("id, programa_id").in("programa_id", ids),
     sb.from("programa_ciudades").select("programa_id, nombre, orden").in("programa_id", ids).order("orden"),
-    sb.from("programa_salidas").select("programa_id, noches, neto_sencilla, neto_doble, neto_triple, neto_multiple, neto_nino, bajo_solicitud, tarifa_sencilla, tarifa_doble, tarifa_triple, tarifa_multiple, impuesto_sencilla, impuesto_doble, impuesto_triple, impuesto_multiple").in("programa_id", ids),
+    sb.from("programa_salidas").select("programa_id, noches, neto_sencilla, neto_doble, neto_triple, neto_multiple, neto_nino, bajo_solicitud, tarifa_sencilla, tarifa_doble, tarifa_triple, tarifa_multiple, impuesto_sencilla, impuesto_doble, impuesto_triple, impuesto_multiple, pvp_proveedor_sencilla, pvp_proveedor_doble, pvp_proveedor_triple, pvp_proveedor_multiple, pvp_proveedor_nino").in("programa_id", ids),
   ]);
 
   const catToProg = new Map<number, number>();
@@ -186,6 +186,12 @@ export async function getProgramasResumen(sb: SB, soloPublicados = true): Promis
     if (s.bajo_solicitud) continue;
     const p = programaById.get(s.programa_id);
     if (!p) continue;
+    // #461 (364): «Precio de venta del proveedor» — el «Desde» es la tarifa DOBLE tal cual (sin markup/fee/asistencia), decidida por la MISMA función que la reserva.
+    if (p.modo_precio_matriz === "pvp_proveedor") {
+      const u = precioUnitarioSalida(p as ProgramaPrecioCabecera, s as SalidaPrecio, "doble");
+      if (u) setMinPvp(s.programa_id, u.pvp);
+      continue;
+    }
     const reglaActiva = p.regla_comisionable === true;
     const modalidadMk: ModalidadMk = p.regla_comisionable_modalidad_mk === "base_neta_impuestos_al_final" ? "base_neta_impuestos_al_final" : "historica";
     const reglaModo = (p.regla_comisionable_modo as ModoBaseComisionable) || "pct";
@@ -314,7 +320,7 @@ export async function getProgramaDetalle(sb: SB, id: number): Promise<ProgramaDe
       sb.from("programa_categorias").select("id, nombre, orden").eq("programa_id", id).order("orden"),
       sb.from("programa_categoria_hoteles").select("categoria_id, ciudad, hotel, orden").order("orden"),
       sb.from("programa_precios").select("categoria_id, acomodacion, neto, bajo_solicitud, pvp_proveedor"),
-      sb.from("programa_salidas").select("id, etiqueta, fecha_desde, fecha_hasta, noches, columna, neto_sencilla, neto_doble, neto_triple, neto_multiple, neto_nino, bajo_solicitud, tarifa_sencilla, tarifa_doble, tarifa_triple, tarifa_multiple, impuesto_sencilla, impuesto_doble, impuesto_triple, impuesto_multiple").eq("programa_id", id).order("orden"),
+      sb.from("programa_salidas").select("id, etiqueta, fecha_desde, fecha_hasta, noches, columna, neto_sencilla, neto_doble, neto_triple, neto_multiple, neto_nino, bajo_solicitud, tarifa_sencilla, tarifa_doble, tarifa_triple, tarifa_multiple, impuesto_sencilla, impuesto_doble, impuesto_triple, impuesto_multiple, pvp_proveedor_sencilla, pvp_proveedor_doble, pvp_proveedor_triple, pvp_proveedor_multiple, pvp_proveedor_nino").eq("programa_id", id).order("orden"),
       sb.from("programa_inclusiones").select("ciudad, tipo, texto").eq("programa_id", id).order("orden"),
       sb.from("programa_tours").select("ciudad, nombre, precio, min_pax, dias_operacion, descripcion").eq("programa_id", id).order("orden"),
       sb.from("programa_blackouts").select("fecha_inicio, fecha_fin, motivo, ciudad, alcance").eq("programa_id", id).order("fecha_inicio"),
@@ -426,7 +432,13 @@ export async function getProgramaDetalle(sb: SB, id: number): Promise<ProgramaDe
       noches: s.noches,
       columna: s.columna,
       bajo_solicitud: s.bajo_solicitud,
-      precios: ACOM_SALIDA.map(([acom, col, tarifaCol, impuestoCol]) => {
+      // #461 (364): con «Precio de venta del proveedor» el PVP es la celda ingresada (niño incluido) y `neto` el neto a pagar al proveedor; lo decide `precioUnitarioSalida` (la misma función que la reserva).
+      precios: prow.modo_precio_matriz === "pvp_proveedor"
+        ? ACOM_SALIDA.flatMap(([acom]) => {
+            const u = s.bajo_solicitud ? null : precioUnitarioSalida(prow as ProgramaPrecioCabecera, s as SalidaPrecio, acom);
+            return u ? [{ acomodacion: acom, neto: u.neto, pvp: u.pvp }] : [];
+          })
+        : ACOM_SALIDA.map(([acom, col, tarifaCol, impuestoCol]) => {
         const neto = s[col] as number | null;
         return {
           acomodacion: acom,

@@ -1,0 +1,78 @@
+== 1. PREFLIGHT sobre la plantilla (sin 364/365) ==
+-- preflight_364_programa_salidas_pvp_proveedor
+1|programas.modo_precio_matriz existe (migración 360)|presente|presente|OK
+2|guardar_programa_salidas(bigint,jsonb,jsonb) existe (migración 163)|presente|presente|OK
+3|HISTORIAL: ¿la 364 ya está aplicada? (columnas pvp_proveedor_* en programa_salidas)|no aplicada|no aplicada|OK
+4|INFO: programas por salida que ya usan la modalidad de precio de venta (deben ser 0 antes de la 364)|0|0|OK
+99|VEREDICTO GLOBAL|0 control(es) bloqueante(s) fallan|0|LISTA PARA APLICAR
+-- preflight_365_programa_hotel_vigencia_pvp_proveedor
+1|programas.modo_precio_matriz existe (migración 360)|presente|presente|OK
+2|guardar_programa_hoteles(bigint,jsonb) existe (migraciones 244/252)|presente|presente|OK
+3|las tablas de hotel y de noches existen|2|2|OK
+4|HISTORIAL: ¿la 365 ya está aplicada?|no aplicada|no aplicada|OK
+5|INFO: programas por hotel que ya usan la modalidad de precio de venta (deben ser 0 antes de la 365)|0|0|OK
+6|INFO: noches adicionales guardadas con TODOS sus netos en null (la 365 relaja el CHECK; hoy deben ser 0)|0|0|OK
+99|VEREDICTO GLOBAL|0 control(es) bloqueante(s) fallan|0|LISTA PARA APLICAR
+
+== 2. APLICAR 364 y 365 (ON_ERROR_STOP) ==
+20260601000364_programa_salidas_pvp_proveedor: aplicada sin errores
+20260601000365_programa_hotel_vigencia_pvp_proveedor: aplicada sin errores
+
+== 3. POSTCHECK ==
+-- postcheck_364_programa_salidas_pvp_proveedor
+1|las 5 columnas pvp_proveedor_* existen en programa_salidas (numeric(15,2))|5|5|OK
+2|existe el CHECK de no negativos|presente|presente|OK
+3|la función conserva su firma y entiende modoPrecioProveedor|sí|sí|OK
+4|permisos: authenticated ejecuta; anon y public no|authenticated=true anon=false|authenticated=true anon=false|OK
+5|ningún programa por salida mezcla neto y precio de venta en una misma salida|0|0|OK
+99|VEREDICTO GLOBAL|0 control(es) fallan|0|364 CORRECTA
+-- postcheck_365_programa_hotel_vigencia_pvp_proveedor
+1|las 5 columnas pvp_proveedor_* existen en CADA tabla (hotel y noches), numeric(15,2)|10|10|OK
+2|existen los CHECK de no negativos de ambas tablas|2|2|OK
+3|el CHECK de noches admite precio de venta (alguno de los 10 valores)|sí|sí|OK
+4|guardar_programa_hoteles conserva su firma y guarda pvp_proveedor_*|sí|sí|OK
+5|existe la envoltura atómica con la regla (% explícito obligatorio)|sí|sí|OK
+6|permisos: authenticated ejecuta ambas; anon no|authenticated=true anon=false|authenticated=true anon=false|OK
+7|ninguna fila mezcla neto y precio de venta (hotel y noches)|0|0|OK
+99|VEREDICTO GLOBAL|0 control(es) fallan|0|365 CORRECTA
+
+== 4. PRUEBAS SQL (transacción con ROLLBACK) ==
+OK    1: sin la clave = comportamiento de siempre (neto, tarifa comisionable activa, modo_precio_matriz=neto)
+OK    2: pvp_proveedor guarda precios de venta (niño incluido), anula neto/tarifa/impuesto, apaga la casilla histórica y guarda regla y %
+OK    3a: sin % de comisión se rechaza (Indica el porcentaje de comision del proveedor (0 si el proveedor no paga comision); debe estar entre 0 y 100.)
+OK    3b: 0 % EXPLÍCITO se acepta y se guarda
+OK    3c: monto no comisionable > precio de venta se rechaza
+OK    3d: % a restar fuera de rango se rechaza
+OK    3e: precio de venta negativo se rechaza
+OK    3f: modalidad inválida se rechaza
+OK    4: volver a neto restablece el modo y NO guarda precios de venta
+OK    5: ningún otro programa cambió de modalidad
+TEST 364: TODO OK
+OK    1a: guardar_programa_hoteles (histórica) sigue guardando netos
+OK    1b: envoltura en neto = comportamiento de siempre
+OK    2: pvp_proveedor guarda base y noches (solo precio de venta), anula netos y guarda modalidad + regla + % en el programa
+OK    3a: sin % de comisión se rechaza
+OK    3b: 0 % EXPLÍCITO se acepta
+OK    3c: monto no comisionable mayor que el precio base se rechaza
+OK    3d: modalidad inválida se rechaza
+OK    3e: una tarifa de noche sin neto ni precio de venta se rechaza
+OK    3f: precio de venta negativo se rechaza
+OK    4: volver a neto restablece la modalidad y deja los precios de venta en null
+OK    5: otro programa intacto
+TEST 365: TODO OK
+
+== 5. REAPLICAR 364 y 365 (idempotencia) ==
+20260601000364_programa_salidas_pvp_proveedor: reaplicada sin errores
+20260601000365_programa_hotel_vigencia_pvp_proveedor: reaplicada sin errores
+-- preflight tras aplicar (debe decir YA APLICADA)
+99|VEREDICTO GLOBAL|0 control(es) bloqueante(s) fallan|0|YA APLICADA (no repetir)
+99|VEREDICTO GLOBAL|0 control(es) bloqueante(s) fallan|0|YA APLICADA (no repetir)
+
+== 6. ROLLBACK 365 y 364 (sin programas que usen la modalidad) ==
+rollback 365: OK
+rollback 364: OK
+columnas pvp_proveedor_* restantes en hotel/noches/salidas (debe ser 0):
+0
+
+== 7. EL ROLLBACK SE NIEGA si un programa ya usa la modalidad nueva ==
+ERROR:  ROLLBACK 365 ABORTADO: hay programas o filas con precio de venta del proveedor. Vuelve a neto y reingresa los netos antes.

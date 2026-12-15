@@ -34,6 +34,12 @@ export type SalidaContenido = {
   impuestoDoble?: number | null;
   impuestoTriple?: number | null;
   impuestoMultiple?: number | null;
+  /** #461 (364): precio de venta del proveedor por acomodación — una fila con SOLO esto también es contenido. */
+  pvpProveedorSencilla?: number | null;
+  pvpProveedorDoble?: number | null;
+  pvpProveedorTriple?: number | null;
+  pvpProveedorMultiple?: number | null;
+  pvpProveedorNino?: number | null;
 };
 
 // Un campo de texto solo cuenta como contenido si tiene algo además de
@@ -62,11 +68,16 @@ export type TarifasFilaDb = {
   impuesto_doble?: number | null;
   impuesto_triple?: number | null;
   impuesto_multiple?: number | null;
+  pvp_proveedor_sencilla?: number | null;
+  pvp_proveedor_doble?: number | null;
+  pvp_proveedor_triple?: number | null;
+  pvp_proveedor_multiple?: number | null;
+  pvp_proveedor_nino?: number | null;
 };
 
 export function tieneTarifaNegativa(filas: TarifasFilaDb[]): boolean {
   return filas.some((f) =>
-    [f.tarifa_sencilla, f.tarifa_doble, f.tarifa_triple, f.tarifa_multiple].some((n) => n != null && n < 0)
+    [f.tarifa_sencilla, f.tarifa_doble, f.tarifa_triple, f.tarifa_multiple, f.pvp_proveedor_sencilla, f.pvp_proveedor_doble, f.pvp_proveedor_triple, f.pvp_proveedor_multiple, f.pvp_proveedor_nino].some((n) => n != null && n < 0)
   );
 }
 
@@ -96,6 +107,11 @@ export function salidaTieneContenido(s: SalidaContenido): boolean {
     numeroConContenido(s.impuestoDoble) ||
     numeroConContenido(s.impuestoTriple) ||
     numeroConContenido(s.impuestoMultiple) ||
+    numeroConContenido(s.pvpProveedorSencilla) ||
+    numeroConContenido(s.pvpProveedorDoble) ||
+    numeroConContenido(s.pvpProveedorTriple) ||
+    numeroConContenido(s.pvpProveedorMultiple) ||
+    numeroConContenido(s.pvpProveedorNino) ||
     // Un booleano en su valor por defecto (false) no es "contenido" — solo
     // marcarlo true (a solicitud, sin precio) lo es.
     s.bajoSolicitud === true

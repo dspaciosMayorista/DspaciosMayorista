@@ -4243,7 +4243,7 @@ async function reservarProgramaInterno(
     if (!input.salidaId) return _rechazarValidacionPrograma({ ok: false, error: "Elige una salida." });
     const { data: sal, error: salError } = await sb
       .from("programa_salidas")
-      .select("etiqueta, columna, fecha_desde, fecha_hasta, noches, neto_sencilla, neto_doble, neto_triple, neto_multiple, neto_nino, bajo_solicitud, tarifa_sencilla, tarifa_doble, tarifa_triple, tarifa_multiple, impuesto_sencilla, impuesto_doble, impuesto_triple, impuesto_multiple")
+      .select("etiqueta, columna, fecha_desde, fecha_hasta, noches, neto_sencilla, neto_doble, neto_triple, neto_multiple, neto_nino, bajo_solicitud, tarifa_sencilla, tarifa_doble, tarifa_triple, tarifa_multiple, impuesto_sencilla, impuesto_doble, impuesto_triple, impuesto_multiple, pvp_proveedor_sencilla, pvp_proveedor_doble, pvp_proveedor_triple, pvp_proveedor_multiple, pvp_proveedor_nino")
       .eq("id", input.salidaId)
       .eq("programa_id", input.programaId)
       .maybeSingle();
@@ -4313,7 +4313,7 @@ async function reservarProgramaInterno(
     baseHotel = { desde: base.fila.desde, hasta: base.fila.hasta };
     estanciaEntrada = {
       hotel,
-      tarifasNoche: tarifasNocheConPvp(prog, cat.catalogo.noches.filter((t) => t.hotelId === hotel.id)),
+      tarifasNoche: tarifasNocheConPvp(prog, cat.catalogo.noches.filter((t) => t.hotelId === hotel.id), hotel.proveedorId),
       fechaEntrada: input.fechaIda,
       nochesIncluidas,
       nochesAdicionales: est.nochesAdicionales,
@@ -4587,7 +4587,8 @@ async function reservarProgramaInterno(
     };
   }
   if (vistaPrevia) {
-    const noComisionablePantalla = prog.modo_precio === "categoria" && prog.modo_precio_matriz === "pvp_proveedor" ? montoNoComisionablePrograma(liq) : null;
+    // «Precio de venta del proveedor» en cualquiera de las tres estructuras (categoría, salidas, hotel + vigencia): el PVP ES la tarifa del proveedor.
+    const noComisionablePantalla = prog.modo_precio_matriz === "pvp_proveedor" ? montoNoComisionablePrograma(liq) : null;
     if (!aliadoPrograma || !planB2B) return _rechazarValidacionPrograma({ ok: false, error: "Los términos B2B solo aplican a ventas de agencia o freelance." });
     vistaPrevia.terminos = {
       aliado_nombre: aliadoPrograma.nombre,
@@ -4681,7 +4682,7 @@ async function reservarProgramaInterno(
     const _tVenta0 = performance.now();
     const creado = await medir(
       "numero_contrato",
-      () => crearVentaB2BProgramaAtomica(createAdminClient(), {
+      () => crearVentaB2BProgramaAtomica(createAdminClient(), { // identidad:n/a — el actor viaja explícito (actorId) a la RPC atómica, que lo valida; el cliente de servicio solo la ejecuta
         tenant,
         actorId: actorPrograma.id,
         programaId: input.programaId,

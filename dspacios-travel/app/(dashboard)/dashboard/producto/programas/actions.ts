@@ -469,6 +469,12 @@ export type SalidaInput = {
   impuestoDoble: number | null;
   impuestoTriple: number | null;
   impuestoMultiple: number | null;
+  // #461 (migración 364): precio de venta del proveedor por acomodación (y niño); solo con `modoPrecioProveedor = 'pvp_proveedor'`.
+  pvpProveedorSencilla: number | null;
+  pvpProveedorDoble: number | null;
+  pvpProveedorTriple: number | null;
+  pvpProveedorMultiple: number | null;
+  pvpProveedorNino: number | null;
 };
 
 // Configuración de la regla "el proveedor da tarifa comisionable" — vive a
@@ -484,6 +490,8 @@ export type ReglaComisionableInput = {
   // nivel de programa, igual que modo/valor/pctComision de arriba.
   modalidadMk: ModalidadMk;
   impuestoPorAcomodacion: boolean;
+  /** #461 (364): 'neto' (por defecto, histórica) | 'pvp_proveedor' (excluyente con la casilla «tarifa comisionable»). Ausente = 'neto'. */
+  modoPrecioProveedor?: "neto" | "pvp_proveedor";
 };
 
 // Guarda la regla comisionable del programa y reemplaza sus salidas en una
@@ -514,13 +522,26 @@ export async function guardarSalidas(
   if (impuestoPorAcomodacionRaw && regla.modo !== "impuesto") {
     return { ok: false, error: "El impuesto por acomodacion solo aplica a Tarifa - impuesto." };
   }
+  const modoPrecioProveedorRaw: unknown = (regla as { modoPrecioProveedor?: unknown })?.modoPrecioProveedor ?? "neto";
+  if (modoPrecioProveedorRaw !== "neto" && modoPrecioProveedorRaw !== "pvp_proveedor") {
+    return { ok: false, error: "La modalidad de precio del proveedor no es válida." };
+  }
+  const esPvpProveedor = modoPrecioProveedorRaw === "pvp_proveedor";
+  if (esPvpProveedor) {
+    // «Precio de venta del proveedor»: regla del PROGRAMA (tarifa completa / − % / − monto fijo); el % de comisión es obligatorio (0 explícito si no paga).
+    if (impuestoPorAcomodacionRaw) return { ok: false, error: "El impuesto distinto por acomodación no aplica al precio de venta del proveedor." };
+    const v = num(regla.valor), p = num(regla.pctComision);
+    if (p == null || p < 0 || p > 100) return { ok: false, error: "Indica el % de comisión del proveedor (0 si no paga comisión), entre 0 y 100." };
+    if (regla.modo === "pct" && (v == null || v < 0 || v > 100)) return { ok: false, error: "El % a restar debe estar entre 0 y 100." };
+    if (regla.modo === "impuesto" && (v == null || v < 0)) return { ok: false, error: "El monto no comisionable debe ser mayor o igual a 0." };
+  }
   // Repite la validación del navegador: no depender solo de él. `num()` ya
   // convierte "" / no-numérico a null, igual que `parseNumOrNull` del lado
   // cliente — los dos deben llegar exactamente a los mismos null/número.
   const valorNum = num(regla.valor);
   const pctComisionNum = num(regla.pctComision);
   const validacion = validarReglaComisionable({
-    activa: !!regla.activa,
+    activa: esPvpProveedor ? false : !!regla.activa,
     modo: regla.modo,
     valor: valorNum,
     pctComision: pctComisionNum,
@@ -559,6 +580,11 @@ export async function guardarSalidas(
       impuesto_doble: num(s.impuestoDoble),
       impuesto_triple: num(s.impuestoTriple),
       impuesto_multiple: num(s.impuestoMultiple),
+      pvp_proveedor_sencilla: num(s.pvpProveedorSencilla),
+      pvp_proveedor_doble: num(s.pvpProveedorDoble),
+      pvp_proveedor_triple: num(s.pvpProveedorTriple),
+      pvp_proveedor_multiple: num(s.pvpProveedorMultiple),
+      pvp_proveedor_nino: num(s.pvpProveedorNino),
     }));
 
   // Última barrera del lado app antes del CHECK de BD
@@ -580,7 +606,7 @@ export async function guardarSalidas(
   // fuente) que debe rechazarse ANTES del RPC, no convertirse en un PVP
   // fabricado en 0. Con la regla apagada no se valida nada (mismo criterio
   // que `validarReglaComisionable`: inactiva no impone restricciones).
-  if (regla.activa) {
+  if (regla.activa && !esPvpProveedor) {
     const reglaNum = { modo: regla.modo, valor: valorNum ?? 0, pctComision: pctComisionNum ?? 0 };
     for (const f of filas) {
       const pares = [
@@ -618,12 +644,13 @@ export async function guardarSalidas(
   const { error } = await sb.rpc("guardar_programa_salidas", {
     p_programa_id: programaId,
     p_regla: {
-      activa: !!regla.activa,
+      activa: esPvpProveedor ? false : !!regla.activa,
       modo: regla.modo,
       valor: valorNum,
       pctComision: pctComisionNum,
       modalidadMk: modalidadMkRaw,
       impuestoPorAcomodacion: impuestoPorAcomodacionRaw,
+      modoPrecioProveedor: modoPrecioProveedorRaw,
     },
     p_salidas: filas,
   });
@@ -641,8 +668,17 @@ export type HotelVigenciaInput = {
   maxPaxHabitacion: string;
   maxMenoresHabitacion: string;
   proveedorId: number | null;
-  base: { desde: string; hasta: string; modalidad: string; bajoSolicitud: boolean; neto: Record<ClaveTarifa, string> }[];
-  noches: { desde: string; hasta: string; unidad: string; neto: Record<ClaveTarifa, string> }[];
+  /** `neto` y `pvp` (#461, 365/366): los DOS juegos de tarifas viajan siempre y se guardan independientes; la modalidad elegida decide cuál se usa y cuál se valida. */
+  base: { desde: string; hasta: string; modalidad: string; bajoSolicitud: boolean; neto: Record<ClaveTarifa, string>; pvp?: Record<ClaveTarifa, string> }[];
+  noches: { desde: string; hasta: string; unidad: string; neto: Record<ClaveTarifa, string>; pvp?: Record<ClaveTarifa, string> }[];
+};
+
+/** #461 (365): modalidad de precio del proveedor del programa por hotel y vigencia + su regla comisionable (la misma de categoría y salidas). */
+export type OpcionesPrecioHoteles = {
+  modoPrecioProveedor: "neto" | "pvp_proveedor";
+  modo?: "pct" | "impuesto" | "ninguno";
+  valor?: number | null;
+  pctComision?: number | null;
 };
 
 const netosDe = (n: Record<ClaveTarifa, string>): PorAcom => {
@@ -658,16 +694,28 @@ const entero = (v: unknown): number | null => {
 type FilaHotel = {
   id: number | null; nombre: string; zona: string | null; tipoHabitacion: string | null;
   maxPaxHabitacion: number | null; maxMenoresHabitacion: number | null; proveedorId: number | null;
-  base: { desde: string; hasta: string; modalidad: string; bajoSolicitud: boolean; neto: PorAcom }[];
-  noches: { desde: string; hasta: string; unidad: string; neto: PorAcom }[];
+  base: { desde: string; hasta: string; modalidad: string; bajoSolicitud: boolean; neto: PorAcom; pvp: PorAcom }[];
+  noches: { desde: string; hasta: string; unidad: string; neto: PorAcom; pvp: PorAcom }[];
 };
+
+/** Valida la regla comisionable de «Precio de venta del proveedor» (mismas reglas que las salidas y la RPC 365). Mensaje o null. */
+function errorReglaPvpHoteles(o: OpcionesPrecioHoteles | undefined): string | null {
+  if (!o || o.modoPrecioProveedor === "neto") return null;
+  if (o.modoPrecioProveedor !== "pvp_proveedor") return "La modalidad de precio del proveedor no es válida.";
+  if (o.modo !== "pct" && o.modo !== "impuesto" && o.modo !== "ninguno") return "Elige la base comisionable.";
+  const pct = o.pctComision;
+  if (pct == null || !Number.isFinite(pct) || pct < 0 || pct > 100) return "Indica el % de comisión del proveedor (0 si no paga comisión): debe estar entre 0 y 100.";
+  if (o.modo === "pct" && !(o.valor != null && Number.isFinite(o.valor) && o.valor >= 0 && o.valor <= 100)) return "El % a restar debe estar entre 0 y 100.";
+  if (o.modo === "impuesto" && !(o.valor != null && Number.isFinite(o.valor) && o.valor >= 0)) return "El monto no comisionable debe ser un número mayor o igual a 0.";
+  return null;
+}
 
 /**
  * Normaliza y VALIDA el catálogo de hoteles recibido del navegador (guardado y vista previa comparten esta entrada, así que
  * el borrador que se previsualiza pasa por las mismas reglas que el que se guarda: capacidad, noches ligadas a las
  * vigencias base, solapes, valores). Mensaje legible o las filas listas.
  */
-function prepararHoteles(hoteles: HotelVigenciaInput[]): { ok: true; filas: FilaHotel[] } | { ok: false; error: string } {
+function prepararHoteles(hoteles: HotelVigenciaInput[], pvp = false): { ok: true; filas: FilaHotel[] } | { ok: false; error: string } {
   if (!Array.isArray(hoteles)) return { ok: false, error: "La lista de hoteles no es válida." };
   const filas: FilaHotel[] = hoteles.map((h) => ({
     id: Number.isInteger(h.id) ? (h.id as number) : null,
@@ -677,19 +725,31 @@ function prepararHoteles(hoteles: HotelVigenciaInput[]): { ok: true; filas: Fila
     maxPaxHabitacion: entero(h.maxPaxHabitacion),
     maxMenoresHabitacion: entero(h.maxMenoresHabitacion),
     proveedorId: Number.isInteger(h.proveedorId) && (h.proveedorId as number) > 0 ? (h.proveedorId as number) : null,
-    base: (h.base ?? []).map((b) => ({ desde: String(b.desde ?? ""), hasta: String(b.hasta ?? ""), modalidad: String(b.modalidad ?? ""), bajoSolicitud: !!b.bajoSolicitud, neto: netosDe(b.neto) })),
+    base: (h.base ?? []).map((b) => ({ desde: String(b.desde ?? ""), hasta: String(b.hasta ?? ""), modalidad: String(b.modalidad ?? ""), bajoSolicitud: !!b.bajoSolicitud, neto: netosDe(b.neto), pvp: netosDe(b.pvp ?? ({} as Record<ClaveTarifa, string>)) })),
     // Por habitación el menor va incluido: su campo no se guarda (un valor pegado por error no se cobra ni se exige).
+    // (Aplica a los DOS juegos de tarifas.)
     noches: (h.noches ?? []).map((t) => {
       const neto = netosDe(t.neto);
-      if (String(t.unidad ?? "") === "habitacion") neto.nino = null;
-      return { desde: String(t.desde ?? ""), hasta: String(t.hasta ?? ""), unidad: String(t.unidad ?? ""), neto };
+      const pvpSet = netosDe(t.pvp ?? ({} as Record<ClaveTarifa, string>));
+      if (String(t.unidad ?? "") === "habitacion") { neto.nino = null; pvpSet.nino = null; }
+      return { desde: String(t.desde ?? ""), hasta: String(t.hasta ?? ""), unidad: String(t.unidad ?? ""), neto, pvp: pvpSet };
     }),
   }));
   if (filas.some((f) => Number.isNaN(f.maxPaxHabitacion) || Number.isNaN(f.maxMenoresHabitacion))) {
     return { ok: false, error: "La ocupación permitida debe ser un número entero." };
   }
-  const error = validarHotelesParaGuardar(filas);
+  // Las reglas (capacidad, noches ligadas, solapes, valores) se validan sobre el juego de tarifas de la MODALIDAD ELEGIDA; el otro juego solo debe ser numérico y no negativo (se conserva tal cual).
+  const vista = filas.map((f) => ({ ...f, base: f.base.map((b) => ({ ...b, neto: pvp ? b.pvp : b.neto })), noches: f.noches.map((t) => ({ ...t, neto: pvp ? t.pvp : t.neto })) }));
+  const error = validarHotelesParaGuardar(vista);
   if (error) return { ok: false, error };
+  for (const f of filas) {
+    for (const fila of [...f.base, ...f.noches]) {
+      for (const k of CLAVES_TARIFA) {
+        const otro = pvp ? fila.neto[k] : fila.pvp[k];
+        if (otro != null && !(Number.isFinite(otro) && otro >= 0)) return { ok: false, error: `${f.nombre.trim() || "Hotel"}: las tarifas de la otra modalidad no pueden ser negativas ni inválidas.` };
+      }
+    }
+  }
   return { ok: true, filas };
 }
 
@@ -699,15 +759,24 @@ function prepararHoteles(hoteles: HotelVigenciaInput[]): { ok: true; filas: Fila
  * y delega en la RPC atómica `guardar_programa_hoteles` (conserva los ids de los
  * hoteles que ya existen). La RLS de siempre decide quién puede escribir.
  */
-export async function guardarHoteles(programaId: number, hoteles: HotelVigenciaInput[]): Promise<ResultHoteles> {
-  const prep = prepararHoteles(hoteles);
+export async function guardarHoteles(programaId: number, hoteles: HotelVigenciaInput[], opciones?: OpcionesPrecioHoteles): Promise<ResultHoteles> {
+  const esPvp = opciones?.modoPrecioProveedor === "pvp_proveedor";
+  const errRegla = errorReglaPvpHoteles(opciones);
+  if (errRegla) return { ok: false, error: errRegla };
+  const prep = prepararHoteles(hoteles, esPvp);
   if (!prep.ok) return prep;
   const filas = prep.filas;
 
   const sb = await createClient();
-  const { error: e } = await sb.rpc("guardar_programa_hoteles", {
-    p_programa_id: programaId,
-    p_hoteles: filas.map((f) => ({
+  // #461 (365): la modalidad guardada decide el camino. Con 'neto' y un programa que ya era 'neto' se llama la RPC de siempre (sin tocar nada más);
+  // en 'pvp_proveedor' —o al VOLVER a 'neto'— la envoltura atómica guarda modalidad + regla + hoteles en una sola transacción.
+  let usarEnvoltura = esPvp;
+  if (!esPvp && opciones) {
+    const { data: actual, error: eModo } = await sb.from("programas").select("modo_precio_matriz").eq("id", programaId).maybeSingle();
+    if (eModo) return { ok: false, error: mensajeErrorPrograma(eModo, "guardarHoteles.modo") };
+    usarEnvoltura = actual?.modo_precio_matriz === "pvp_proveedor";
+  }
+  const payload = filas.map((f) => ({
       id: f.id,
       nombre: f.nombre.trim(),
       zona: f.zona,
@@ -717,14 +786,23 @@ export async function guardarHoteles(programaId: number, hoteles: HotelVigenciaI
       proveedor_id: f.proveedorId,
       base: f.base.map((b) => ({
         desde: b.desde, hasta: b.hasta, modalidad_servicios: b.modalidad, bajo_solicitud: b.bajoSolicitud,
+        // Los dos juegos viajan SIEMPRE (la RPC 366 los conserva independientes).
         neto_sencilla: b.neto.sencilla, neto_doble: b.neto.doble, neto_triple: b.neto.triple, neto_multiple: b.neto.multiple, neto_nino: b.neto.nino,
+        pvp_proveedor_sencilla: b.pvp.sencilla, pvp_proveedor_doble: b.pvp.doble, pvp_proveedor_triple: b.pvp.triple, pvp_proveedor_multiple: b.pvp.multiple, pvp_proveedor_nino: b.pvp.nino,
       })),
       noches: f.noches.map((t) => ({
         desde: t.desde, hasta: t.hasta, unidad_cobro: t.unidad,
         neto_sencilla: t.neto.sencilla, neto_doble: t.neto.doble, neto_triple: t.neto.triple, neto_multiple: t.neto.multiple, neto_nino: t.neto.nino,
+        pvp_proveedor_sencilla: t.pvp.sencilla, pvp_proveedor_doble: t.pvp.doble, pvp_proveedor_triple: t.pvp.triple, pvp_proveedor_multiple: t.pvp.multiple, pvp_proveedor_nino: t.pvp.nino,
       })),
-    })) as never,
-  });
+    })) as never;
+  const { error: e } = usarEnvoltura
+    ? await sb.rpc("programa_guardar_hoteles_precio_proveedor", {
+        p_programa_id: programaId,
+        p_hoteles: payload,
+        p_regla: { modoPrecioProveedor: esPvp ? "pvp_proveedor" : "neto", modo: opciones?.modo ?? "pct", valor: opciones?.valor ?? null, pctComision: opciones?.pctComision ?? null },
+      } as never)
+    : await sb.rpc("guardar_programa_hoteles", { p_programa_id: programaId, p_hoteles: payload });
   if (e) return { ok: false, error: mensajeErrorPrograma(e, "guardarHoteles") };
   // La RPC ya escribió (`orden` = posición en la lista). Los ids se leen en ese orden y se VERIFICAN (cantidad y nombre de cada posición). Si la lectura falla o no
   // cuadra, NO es un error de guardado —repetir la escritura sería lo incorrecto—: se devuelve `ids: null` y el formulario recarga el catálogo guardado.
@@ -759,11 +837,15 @@ export async function calcularVistaPreviaPrograma(
   hoteles: HotelVigenciaInput[],
   seleccion: SeleccionVistaPrevia,
   diasBorrador?: DiaItinerario[],
+  opciones?: OpcionesPrecioHoteles,
 ): Promise<VistaPrevia> {
   const rol = await miRol();
   if (!puedeEscribir("producto", rol)) return { ok: false, causa: "No tienes permiso para ver la vista previa con costos del programa." };
 
-  const prep = prepararHoteles(hoteles);
+  const esPvp = opciones?.modoPrecioProveedor === "pvp_proveedor";
+  const errRegla = errorReglaPvpHoteles(opciones);
+  if (errRegla) return { ok: false, causa: errRegla };
+  const prep = prepararHoteles(hoteles, esPvp);
   if (!prep.ok) return { ok: false, causa: prep.error };
   const fila = prep.filas[seleccion.hotelIndex];
   if (!fila) return { ok: false, causa: "Elige un hotel de la lista." };
@@ -773,7 +855,7 @@ export async function calcularVistaPreviaPrograma(
   const sb = await createClient();
   const { data: prog } = await sb
     .from("programas")
-    .select("moneda, pct_mk, pct_fee_tarjeta, asistencia_medica_dia, dias, noches, regla_comisionable, regla_comisionable_modalidad_mk, regla_comisionable_modo, regla_comisionable_valor, regla_comisionable_pct_comision, regla_comisionable_impuesto_por_acomodacion")
+    .select("moneda, pct_mk, pct_fee_tarjeta, asistencia_medica_dia, dias, noches, regla_comisionable, regla_comisionable_modalidad_mk, regla_comisionable_modo, regla_comisionable_valor, regla_comisionable_pct_comision, regla_comisionable_impuesto_por_acomodacion, proveedor_id")
     .eq("id", programaId)
     .maybeSingle();
   if (!prog) return { ok: false, causa: "Programa no encontrado." };
@@ -808,15 +890,20 @@ export async function calcularVistaPreviaPrograma(
   const hid = seleccion.hotelIndex + 1;
   const hotel: HotelEstancia = {
     id: hid, nombre: fila.nombre.trim(), zona: fila.zona, tipoHabitacion: fila.tipoHabitacion,
-    maxPaxHabitacion: fila.maxPaxHabitacion, maxMenoresHabitacion: fila.maxMenoresHabitacion, proveedorId: null,
+    maxPaxHabitacion: fila.maxPaxHabitacion, maxMenoresHabitacion: fila.maxMenoresHabitacion, proveedorId: fila.proveedorId,
   };
-  const base: BaseHotelFila[] = fila.base.map((b, i) => ({ id: i + 1, hotelId: hid, desde: b.desde, hasta: b.hasta, modalidad: b.modalidad as ModalidadServicios, bajoSolicitud: b.bajoSolicitud, neto: b.neto }));
-  const noches: NocheTarifaFila[] = fila.noches.map((n, i) => ({ id: i + 1, hotelId: hid, desde: n.desde, hasta: n.hasta, unidad: n.unidad as NocheTarifaFila["unidad"], neto: n.neto }));
+  // Los dos juegos de tarifas llegan al motor; la modalidad del borrador (`programaVp`) decide cuál se usa.
+  const base: BaseHotelFila[] = fila.base.map((b, i) => ({ id: i + 1, hotelId: hid, desde: b.desde, hasta: b.hasta, modalidad: b.modalidad as ModalidadServicios, bajoSolicitud: b.bajoSolicitud, neto: b.neto, pvp: b.pvp }));
+  const noches: NocheTarifaFila[] = fila.noches.map((n, i) => ({ id: i + 1, hotelId: hid, desde: n.desde, hasta: n.hasta, unidad: n.unidad as NocheTarifaFila["unidad"], neto: n.neto, pvp: n.pvp }));
   const habitaciones: Record<string, number> = {};
   for (const [k, v] of Object.entries(seleccion.habitaciones ?? {})) if (Number(v) > 0) habitaciones[k] = Math.trunc(Number(v));
 
+  // La modalidad y la regla del BORRADOR mandan sobre las guardadas (la vista previa no guarda nada).
+  const programaVp = esPvp
+    ? { ...prog, modo_precio_matriz: "pvp_proveedor", regla_comisionable_modo: opciones!.modo, regla_comisionable_valor: opciones!.valor ?? 0, regla_comisionable_pct_comision: opciones!.pctComision }
+    : { ...prog, modo_precio_matriz: "neto" };
   return calcularVistaPrevia({
-    programa: prog,
+    programa: programaVp,
     nochesIncluidas: incluidas.noches,
     hotel,
     base,

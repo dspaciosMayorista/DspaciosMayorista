@@ -64,6 +64,8 @@ type SalidaRow = {
   // origen del neto de arriba, se persiste aparte y nunca se reconstruye.
   tarifa_sencilla: number | null; tarifa_doble: number | null; tarifa_triple: number | null; tarifa_multiple: number | null;
   impuesto_sencilla: number | null; impuesto_doble: number | null; impuesto_triple: number | null; impuesto_multiple: number | null;
+  // #461 (migración 364): precio de venta del proveedor por acomodación (solo con la modalidad «Precio de venta del proveedor»).
+  pvp_proveedor_sencilla?: number | null; pvp_proveedor_doble?: number | null; pvp_proveedor_triple?: number | null; pvp_proveedor_multiple?: number | null; pvp_proveedor_nino?: number | null;
 };
 type Inclusion = { ciudad: string | null; tipo: string; texto: string };
 type Tour = { ciudad: string | null; nombre: string; precio: number | null; min_pax: number; dias_operacion: string | null; descripcion: string | null };
@@ -330,8 +332,11 @@ export function ProgramaEditor(props: {
             pct_fee_tarjeta: programa.pct_fee_tarjeta,
             asistencia_medica_dia: programa.asistencia_medica_dia,
             dias: programa.dias,
+            proveedor_id: programa.proveedor_id ?? null,
+            modo_precio_matriz: programa.modo_precio_matriz ?? null,
           }}
           proveedores={props.proveedores}
+          precio={{ modo: modoMatriz, setModo: setModoMatriz, reglaModo: cModo, setReglaModo: setCModo, valor: cValor, setValor: setCValor, pctComision: cComision, setPctComision: setCComision }}
           catalogo={props.catalogoHoteles ?? { hoteles: [], base: [], noches: [] }}
           dias={props.dias.map((d) => ({ dia: d.dia, tipo_tramo: d.tipo_tramo, titulo: d.titulo, desayuno: d.desayuno, almuerzo: d.almuerzo, cena: d.cena, descripcion: d.descripcion }))}
         />
@@ -348,6 +353,7 @@ export function ProgramaEditor(props: {
             cComision={cComision} setCComision={setCComision}
             modalidadMk={modalidadMk} setModalidadMk={setModalidadMk}
             impuestoPorAcomodacion={impuestoPorAcomodacion} setImpuestoPorAcomodacion={setImpuestoPorAcomodacion}
+            modoMatriz={modoMatriz} setModoMatriz={setModoMatriz}
             pvpOpt={{
               pctMk: programa.pct_mk,
               asistenciaDia: programa.asistencia_medica_dia,
@@ -820,6 +826,8 @@ type SalidaState = {
   // 151) — produce el neto de arriba y se persiste aparte, separada de él.
   tarifaSencilla: string; tarifaDoble: string; tarifaTriple: string; tarifaMultiple: string;
   impuestoSencilla: string; impuestoDoble: string; impuestoTriple: string; impuestoMultiple: string;
+  // #461 (364): precio de venta del proveedor (modalidad «Precio de venta del proveedor»).
+  pvpSencilla: string; pvpDoble: string; pvpTriple: string; pvpMultiple: string; pvpNino: string;
 };
 
 function SalidasEditor({
@@ -833,6 +841,7 @@ function SalidasEditor({
   cComision, setCComision,
   modalidadMk, setModalidadMk,
   impuestoPorAcomodacion, setImpuestoPorAcomodacion,
+  modoMatriz, setModoMatriz,
 }: {
   programaId: number;
   salidas: SalidaRow[];
@@ -846,6 +855,8 @@ function SalidasEditor({
   cComision: string; setCComision: (v: string) => void;
   modalidadMk: ModalidadMk; setModalidadMk: (v: ModalidadMk) => void;
   impuestoPorAcomodacion: boolean; setImpuestoPorAcomodacion: (v: boolean) => void;
+  // #461 (364): modalidad de precio del proveedor del programa ('neto' histórica | 'pvp_proveedor'); la misma que usa la matriz.
+  modoMatriz: "neto" | "pvp_proveedor"; setModoMatriz: (v: "neto" | "pvp_proveedor") => void;
 }) {
   const toState = (s: SalidaRow): SalidaState => ({
     etiqueta: s.etiqueta ?? "",
@@ -869,6 +880,11 @@ function SalidasEditor({
     impuestoDoble: s.impuesto_doble != null ? String(s.impuesto_doble) : "",
     impuestoTriple: s.impuesto_triple != null ? String(s.impuesto_triple) : "",
     impuestoMultiple: s.impuesto_multiple != null ? String(s.impuesto_multiple) : "",
+    pvpSencilla: s.pvp_proveedor_sencilla != null ? String(s.pvp_proveedor_sencilla) : "",
+    pvpDoble: s.pvp_proveedor_doble != null ? String(s.pvp_proveedor_doble) : "",
+    pvpTriple: s.pvp_proveedor_triple != null ? String(s.pvp_proveedor_triple) : "",
+    pvpMultiple: s.pvp_proveedor_multiple != null ? String(s.pvp_proveedor_multiple) : "",
+    pvpNino: s.pvp_proveedor_nino != null ? String(s.pvp_proveedor_nino) : "",
   });
   const [rows, setRows] = useState<SalidaState[]>(salidas.map(toState));
   const upd = (i: number, k: keyof SalidaState, v: unknown) => setRows((p) => p.map((r, j) => (j === i ? { ...r, [k]: v } : r)));
@@ -1089,6 +1105,11 @@ function SalidasEditor({
     impuestoDoble: nOrNull(r.impuestoDoble),
     impuestoTriple: nOrNull(r.impuestoTriple),
     impuestoMultiple: nOrNull(r.impuestoMultiple),
+    pvpProveedorSencilla: nOrNull(r.pvpSencilla),
+    pvpProveedorDoble: nOrNull(r.pvpDoble),
+    pvpProveedorTriple: nOrNull(r.pvpTriple),
+    pvpProveedorMultiple: nOrNull(r.pvpMultiple),
+    pvpProveedorNino: nOrNull(r.pvpNino),
   }));
 
   // Se guarda SIEMPRE con la configuración actual, esté prendida o no: apagar
@@ -1096,18 +1117,36 @@ function SalidasEditor({
   // verse exactamente lo que había (§ punto 6/7 del pedido original).
   // `parseNumOrNull` (no `Number(x) || 0`): un campo vacío o con texto no
   // numérico manda `null`, nunca `0` — mismo criterio que usa la validación.
+  const esPvp = modoMatriz === "pvp_proveedor";
   const reglaPayload: ReglaComisionableInput = {
-    activa: reglaOn,
+    // #461 (364): con «Precio de venta del proveedor» la casilla histórica no aplica (excluyentes): se guarda apagada.
+    activa: esPvp ? false : reglaOn,
     modo: cModo,
     valor: parseNumOrNull(cValor),
     pctComision: parseNumOrNull(cComision),
     modalidadMk,
-    impuestoPorAcomodacion: cModo === "impuesto" && impuestoPorAcomodacion,
+    impuestoPorAcomodacion: !esPvp && cModo === "impuesto" && impuestoPorAcomodacion,
+    modoPrecioProveedor: modoMatriz,
   };
+  // #461: en «Precio de venta del proveedor» el % de comisión es OBLIGATORIO (0 explícito) y el monto no comisionable debe ser válido: se corta ANTES de guardar.
+  const pvpInvalidoError = esPvp
+    ? (() => {
+        const pct = parseNumOrNull(cComision), valor = parseNumOrNull(cValor);
+        if (pct == null || pct < 0 || pct > 100) return "Indica el % de comisión del proveedor (0 si no paga comisión), entre 0 y 100.";
+        if (cModo === "pct" && (valor == null || valor < 0 || valor > 100)) return "El % a restar debe estar entre 0 y 100.";
+        if (cModo === "impuesto" && (valor == null || valor < 0)) return "El monto no comisionable debe ser mayor o igual a 0.";
+        for (const r of rows) for (const [k, nombre] of [["pvpSencilla", "sencilla"], ["pvpDoble", "doble"], ["pvpTriple", "triple"], ["pvpMultiple", "múltiple"], ["pvpNino", "niño"]] as const) {
+          const v = parseNumOrNull(r[k]);
+          if (v != null && v < 0) return `El precio de venta ${nombre} no puede ser negativo.`;
+          if (v != null && v > 0 && cModo === "impuesto" && valor != null && valor > v) return `El monto no comisionable (${valor}) supera el precio de venta ${nombre} (${v}).`;
+        }
+        return null;
+      })()
+    : null;
   // Con la regla PRENDIDA, no se permite guardar una configuración inválida
   // (campo vacío, fuera de rango, etc.) — se corta ANTES de llamar al
   // servidor, que igual repite esta misma validación (no depende del navegador).
-  const reglaInvalidaError = reglaOn
+  const reglaInvalidaError = reglaOn && !esPvp
     ? (() => {
         const v = validarReglaComisionable({ activa: true, modo: cModo, valor: reglaPayload.valor, pctComision: reglaPayload.pctComision, modalidadMk: reglaPayload.modalidadMk });
         return v.ok ? null : v.error;
@@ -1121,7 +1160,7 @@ function SalidasEditor({
   // preexistentes. Solo corre si `reglaInvalidaError` ya pasó (una regla
   // inválida se corrige primero, antes de poder evaluar tarifas puntuales).
   const tarifaInvalidaError =
-    reglaOn && !reglaInvalidaError
+    reglaOn && !esPvp && !reglaInvalidaError
       ? (() => {
           const regla = reglaActualValida();
           if (!regla) return null;
@@ -1167,7 +1206,17 @@ function SalidasEditor({
         Usa <b>Columna</b> si el proveedor da varias columnas de precio por fecha (ej. distintos hoteles: Zuruma / Siami / Waira) → crea una fila por columna con la misma etiqueta de fecha.
       </p>
 
-      {/* Regla comisionable: convierte tarifa del proveedor → neto */}
+      {/* #461 (364): modalidad de precio del proveedor, la misma de la matriz y de hotel + vigencia. El neto histórico no cambia. */}
+      <div className="mb-3">
+        <div className={lbl}>Precio que da el proveedor</div>
+        <select aria-label="Precio que da el proveedor" value={modoMatriz} onChange={(e) => setModoMatriz(e.target.value as "neto" | "pvp_proveedor")} className={sel + " w-72"}>
+          <option value="neto">Neto del proveedor (como siempre)</option>
+          <option value="pvp_proveedor">Precio de venta del proveedor</option>
+        </select>
+        {esPvp && <p className="mt-1 text-xs text-gray-500">El precio que ingresas ES el precio al cliente (sin markup, fee ni asistencia). De él salen la base comisionable, la comisión del proveedor, lo que se le paga al proveedor y la comisión B2B. No se combina con «tarifa comisionable».</p>}
+      </div>
+
+      {!esPvp && (
       <div className="mb-4 rounded-lg border border-gray-100 bg-gray-50 p-3">
         <label className="flex items-center gap-2 text-sm font-medium text-gray-700">
           <input type="checkbox" checked={reglaOn} onChange={(e) => setReglaOn(e.target.checked)} />
@@ -1224,6 +1273,32 @@ function SalidasEditor({
           </div>
         )}
       </div>
+      )}
+      {esPvp && (
+        <div className="mb-4 rounded-lg border border-gray-100 bg-gray-50 p-3" data-testid="regla-pvp-salidas">
+          <div className="flex flex-wrap items-end gap-3">
+            <div>
+              <div className={lbl}>Base comisionable</div>
+              <select aria-label="Base comisionable" value={cModo} onChange={(e) => setCModo(e.target.value as ModoBaseComisionable)} className={sel + " w-56"}>
+                <option value="pct">Tarifa − %</option>
+                <option value="impuesto">Tarifa − monto no comisionable</option>
+                <option value="ninguno">Tarifa completa</option>
+              </select>
+            </div>
+            {cModo !== "ninguno" && (
+              <div>
+                <div className={lbl}>{cModo === "pct" ? "% a restar" : `Monto no comisionable (${moneda})`}</div>
+                <Input aria-label="Valor de la regla" type="number" value={cValor} onChange={(e) => setCValor(e.target.value)} className="w-32" />
+              </div>
+            )}
+            <div>
+              <div className={lbl}>% comisión del proveedor</div>
+              <Input aria-label="% comisión del proveedor" type="number" value={cComision} onChange={(e) => setCComision(e.target.value)} className="w-28" />
+            </div>
+            {pvpInvalidoError && <p className="w-full text-xs font-medium text-red-600">{pvpInvalidoError} No se puede guardar hasta corregirlo.</p>}
+          </div>
+        </div>
+      )}
 
       <div className="space-y-3">
         {rows.map((r, i) => (
@@ -1242,6 +1317,23 @@ function SalidasEditor({
             </div>
             <div className="flex flex-wrap gap-3">
               {COLS.map(([k, label, tarifaKey, impuestoKey]) => {
+                if (esPvp) {
+                  // #461 (364): UN precio de venta por acomodación (el niño incluido) + el desglose que sale de la regla guardada.
+                  const kp = ({ netoSencilla: "pvpSencilla", netoDoble: "pvpDoble", netoTriple: "pvpTriple", netoMultiple: "pvpMultiple", netoNino: "pvpNino" } as const)[k as "netoSencilla"];
+                  const t = parseNumOrNull(r[kp]);
+                  const des = t != null && t > 0 && pvpInvalidoError == null ? calcularNetoPrograma({ tarifa: t, modo: cModo, valor: parseNumOrNull(cValor) ?? 0, pctComision: parseNumOrNull(cComision) ?? 0 }) : null;
+                  return (
+                    <div key={k} className="w-36">
+                      <div className="mb-1 text-xs text-gray-500">{label}</div>
+                      <Input aria-label={`Precio de venta ${label}`} type="number" value={r[kp]} onChange={(e) => upd(i, kp, e.target.value)} placeholder="precio de venta" disabled={r.bs} className="border-[#1D7C9A]/40" />
+                      {des && t != null && (
+                        <div className="mt-1 text-[10px] leading-tight text-gray-500" data-testid="desglose-pvp-salida">
+                          No comisionable {formatMoneda(t - des.baseComisionable, moneda)} · Base {formatMoneda(des.baseComisionable, moneda)} · Com. proveedor {formatMoneda(des.comision, moneda)} · A pagar {formatMoneda(des.neto, moneda)}
+                        </div>
+                      )}
+                    </div>
+                  );
+                }
                 const d = reglaOn && tarifaKey ? desgloseTarifa(r[tarifaKey] as string, impuestoKey ? (r[impuestoKey] as string) : "") : null;
                 return (
                   <div key={k} className="w-32">
@@ -1299,6 +1391,7 @@ function SalidasEditor({
                 netoSencilla: "", netoDoble: "", netoTriple: "", netoMultiple: "", netoNino: "", bs: false,
                 tarifaSencilla: "", tarifaDoble: "", tarifaTriple: "", tarifaMultiple: "",
                 impuestoSencilla: "", impuestoDoble: "", impuestoTriple: "", impuestoMultiple: "",
+                pvpSencilla: "", pvpDoble: "", pvpTriple: "", pvpMultiple: "", pvpNino: "",
               },
             ])
           }
@@ -1308,7 +1401,9 @@ function SalidasEditor({
       </div>
       <SaveBar
         onSave={() =>
-          reglaInvalidaError
+          pvpInvalidoError
+            ? Promise.resolve({ ok: false, error: pvpInvalidoError })
+            : reglaInvalidaError
             ? Promise.resolve({ ok: false, error: reglaInvalidaError })
             : tarifaInvalidaError
               ? Promise.resolve({ ok: false, error: tarifaInvalidaError })

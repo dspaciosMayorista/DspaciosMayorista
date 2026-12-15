@@ -49,7 +49,7 @@ echo "GoTrue real listo (migraciones propias aplicadas sobre auth)"
 
 # Migraciones del PR sobre la copia y semilla sintética: DESPUÉS de GoTrue, para que auth.users tenga las columnas reales y la semilla cree contraseña e identidad.
 M363="$MIG/20260601000363_revertir_contrato_incompleto_guardas.sql"; [ -n "${OMITIR_363:-}" ] && M363=""   # OMITIR_363=1 → baseline: reproduce el fallo de la reversión
-for f in "$MIG/20260601000361_programa_comision_b2b_actor_base.sql" "$MIG/20260601000362_avisos_tipo_check_union.sql" ${M363:+"$M363"} "$AQUI/seed_461_comision_programa.sql" "$AQUI/real_461_nino.sql"; do
+for f in "$MIG/20260601000361_programa_comision_b2b_actor_base.sql" "$MIG/20260601000362_avisos_tipo_check_union.sql" ${M363:+"$M363"} "$MIG/20260601000364_programa_salidas_pvp_proveedor.sql" "$MIG/20260601000365_programa_hotel_vigencia_pvp_proveedor.sql" "$MIG/20260601000366_programa_pvp_proveedor_conserva_tarifas.sql" "$AQUI/seed_461_comision_programa.sql" "$AQUI/real_461_nino.sql" "$AQUI/real_461_estructuras.sql"; do
   ERR="$($PS -d "$DB" < "$f" 2>&1)" || { echo "No se pudo cargar $f"; echo "$ERR" | tail -6; exit 2; }
 done
 $PS -d "$DB" -c "create or replace function auth.uid() returns uuid language sql stable as \$f\$ select coalesce(nullif(current_setting('request.jwt.claim.sub', true), ''), (nullif(current_setting('request.jwt.claims', true), '')::jsonb ->> 'sub'))::uuid \$f\$" >/dev/null
