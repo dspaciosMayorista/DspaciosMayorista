@@ -269,9 +269,28 @@ export async function computarReservaBernalo(
   // Mismos filtros EXACTOS que `generarTarifario` (regla 4 del encargo).
   const hoy = hoyBogota(new Date());
   const salidasValidas: SalidaValidaBernalo[] = [];
+  // Tareas #13/#14: un bloqueo sin cupos disponibles se descarta ACÁ, igual
+  // que el flujo persona lo oculta desde la generación del tarifario/resumen
+  // (`lib/tarifario/datos.ts`/`resumen.ts`, misma vista `cupos_por_bloqueo`)
+  // — Bernalo no pasa por esa generación (`generarTarifario` EXCLUYE los
+  // hoteles `modelo_tarifario = "unidad"`), así que este es el único punto
+  // donde se puede aplicar el mismo candado antes de ofrecer la salida. Es
+  // un filtro binario (¿tiene AL MENOS 1 cupo?), igual criterio que
+  // `empaquetadoVigente` más abajo — la demanda EXACTA de esta operación
+  // (cuántas sillas necesita este carrito) se compara más adelante, al
+  // convertir, contra la MISMA vista (`faltanteDeCupos` en
+  // `convertirCotizacionCarrito`).
+  const bloqueoIds = (vuelosSel ?? []).map((v) => v.bloqueo_id).filter((id): id is number => id != null);
+  const cuposDisponiblesPorBloqueo = new Map<number, number>();
+  if (bloqueoIds.length) {
+    const { data: cup, error: eCup } = await admin.from("cupos_por_bloqueo").select("id, cupos_disponibles").in("id", bloqueoIds);
+    if (eCup) return { ok: false, codigo: "error_interno", mensaje: "No se pudo consultar la disponibilidad de los vuelos del paquete." };
+    for (const c of cup ?? []) cuposDisponiblesPorBloqueo.set(c.id as number, Number(c.cupos_disponibles) || 0);
+  }
   for (const v of vuelosSel ?? []) {
     const b = v.bloqueos_vuelo as unknown as { id: number; fecha_ida: string | null; fecha_regreso: string | null; tarifa_para_empaquetar: number } | null;
     if (!b || !b.fecha_ida || !b.fecha_regreso) continue;
+    if ((cuposDisponiblesPorBloqueo.get(b.id) ?? 0) <= 0) continue;
     salidasValidas.push({
       tipo: "bloqueo", id: b.id, fechaIda: b.fecha_ida, fechaRegreso: b.fecha_regreso,
       costoTiqueteSilla: Number(b.tarifa_para_empaquetar) || 0, aplicaMk: !!v.aplica_mk, ta: Number(v.ta) || 0,

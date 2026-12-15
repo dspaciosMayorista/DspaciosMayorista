@@ -319,9 +319,25 @@ export async function cargarHotelesBernaloDescubiertos(
     arr.push(salida);
     salidasPorPaquete.set(paqueteId, arr);
   };
+  // Tareas #13/#14: un bloqueo sin cupos disponibles no se anuncia como
+  // salida elegible — mismo candado (binario, ¿tiene AL MENOS 1 cupo?) que
+  // `computarReservaBernalo` aplica server-side antes de cotizar, y mismo
+  // criterio con el que el flujo persona ya oculta un bloqueo agotado desde
+  // la generación del tarifario/resumen (`lib/tarifario/datos.ts`/
+  // `resumen.ts`, misma vista `cupos_por_bloqueo`) — Bernalo no pasa por esa
+  // generación, así que este descubrimiento es el único lugar donde la UI
+  // puede aplicarlo antes de ofrecer la opción.
+  const bloqueoIdsDescubiertos = [...new Set((vuelosSel ?? []).map((v) => v.bloqueo_id).filter((id): id is number => id != null))];
+  const cuposDisponiblesPorBloqueo = new Map<number, number>();
+  if (bloqueoIdsDescubiertos.length) {
+    const { data: cup, error: eCup } = await admin.from("cupos_por_bloqueo").select("id, cupos_disponibles").in("id", bloqueoIdsDescubiertos);
+    if (eCup) return { ok: false, error: eCup.message };
+    for (const c of cup ?? []) cuposDisponiblesPorBloqueo.set(c.id as number, Number(c.cupos_disponibles) || 0);
+  }
   for (const v of vuelosSel ?? []) {
     const b = v.bloqueos_vuelo as unknown as { id: number; ruta: string | null; fecha_ida: string | null; fecha_regreso: string | null } | null;
     if (!b || !b.fecha_ida || !b.fecha_regreso) continue;
+    if ((cuposDisponiblesPorBloqueo.get(b.id) ?? 0) <= 0) continue;
     agregar(v.paquete_id, { tipo: "bloqueo", id: b.id, fechaIda: b.fecha_ida, fechaRegreso: b.fecha_regreso, etiqueta: b.ruta || "" });
   }
   for (const v of empaquetadosSel ?? []) {

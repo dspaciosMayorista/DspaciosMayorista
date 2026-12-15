@@ -214,6 +214,19 @@ describe("lib/tarifario/datosBernalo.ts — descubrimiento paralelo, sin tarifar
     assert.match(codigoDiscovery, /empaquetadoVigente\(e\.compra_inicio, e\.compra_fin, hoy\)/);
   });
 
+  // Tareas #13/#14: un bloqueo sin cupos no se anuncia como salida elegible
+  // — mismo candado binario que `computarReservaBernalo` aplica server-side,
+  // consultado ANTES del loop que arma las salidas de bloqueo.
+  test("tareas #13/#14: consulta cupos_por_bloqueo y descarta un bloqueo con cupos_disponibles <= 0 antes de anunciarlo", () => {
+    const idxConsulta = codigoDiscovery.indexOf('from("cupos_por_bloqueo")');
+    const idxLoop = codigoDiscovery.indexOf("for (const v of vuelosSel ?? [])");
+    assert.notEqual(idxConsulta, -1, 'falta la consulta a "cupos_por_bloqueo"');
+    assert.ok(idxConsulta < idxLoop, "la consulta de cupos debe resolverse antes del loop que arma las salidas de bloqueo");
+    const idxAgregar = fuenteDiscovery.indexOf('agregar(v.paquete_id, { tipo: "bloqueo"');
+    const bloque = fuenteDiscovery.slice(idxLoop, idxAgregar);
+    assert.match(bloque, /cuposDisponiblesPorBloqueo\.get\(b\.id\) \?\? 0\) <= 0\) continue;/);
+  });
+
   // P1-3 (hallazgo confirmado): antes se exponía cualquier hotel con
   // categorías/regímenes CONFIGURADOS, sin comprobar que hubiera tarifa
   // PUBLICADA (`hotel_tarifas_unidad`, estado='publicada') que cubriera

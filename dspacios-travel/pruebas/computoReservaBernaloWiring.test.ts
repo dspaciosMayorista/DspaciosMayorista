@@ -105,6 +105,22 @@ describe("computoReservaBernalo.ts — A2: mismos filtros del generador legado, 
     assert.match(codigo, /totalConfiguradas > 0 && salidasValidas\.length === 0/);
     assert.match(codigo, /codigo:\s*"salidas_no_disponibles"/);
   });
+
+  // ── Tareas #13/#14: un bloqueo sin cupos disponibles se descarta ANTES de
+  // cotizar — mismo criterio binario que empaquetadoVigente de arriba. ─────
+  test("tareas #13/#14: consulta cupos_por_bloqueo de los bloqueos del paquete ANTES de armar salidasValidas", () => {
+    const idxConsulta = codigo.indexOf('from("cupos_por_bloqueo")');
+    const idxLoop = codigo.indexOf("for (const v of vuelosSel ?? [])");
+    assert.notEqual(idxConsulta, -1, 'falta la consulta a "cupos_por_bloqueo"');
+    assert.ok(idxConsulta < idxLoop, "la consulta de cupos debe resolverse antes del loop que arma salidasValidas");
+  });
+
+  test("tareas #13/#14: un bloqueo con cupos_disponibles <= 0 NUNCA entra a salidasValidas", () => {
+    const idxLoop = fuente.indexOf("for (const v of vuelosSel ?? [])");
+    const idxPush = fuente.indexOf("salidasValidas.push({", idxLoop);
+    const bloque = fuente.slice(idxLoop, idxPush);
+    assert.match(bloque, /cuposDisponiblesPorBloqueo\.get\(b\.id\) \?\? 0\) <= 0\) continue;/);
+  });
 });
 
 // ── Cierre 3F-4B, prueba obligatoria (d): empaquetado usa tarifa_proveedor,

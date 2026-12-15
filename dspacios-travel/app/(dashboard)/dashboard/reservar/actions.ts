@@ -1958,8 +1958,10 @@ export type TourCarritoPayload = {
 // `.salida`/`.alimentacion` de Bernalo) SIEMPRE debe pasar primero por
 // `it.modeloTarifario === "unidad"` para que TypeScript angoste — nunca un
 // cast. `ItemCarritoPersonaConAsignacion` (abajo) es la variante YA
-// angostada, para las funciones que solo conocen el camino persona
-// (`reservasSillasDeGrupo`, sin cambios de comportamiento — regla 16).
+// angostada, para las funciones que solo conocen el camino persona.
+// Tareas #13/#14: `reservasSillasDeGrupo` ya recibe también la variante
+// Bernalo (`ItemCarritoBernaloConAsignacion`) por separado — ver su propio
+// comentario más abajo.
 type ItemCarritoConAsignacion = (ItemCarritoPayload | ItemCarritoBernaloPayload) & { __posiciones: number[] };
 type ItemCarritoPersonaConAsignacion = ItemCarritoPayload & { __posiciones: number[] };
 type ItemCarritoBernaloConAsignacion = ItemCarritoBernaloPayload & { __posiciones: number[] };
@@ -1985,8 +1987,19 @@ type TourCarritoConAsignacion = TourCarritoPayload & { __posiciones: number[]; _
 // a `fechasIda[0] ?? hoyISO` ANTES de invocar esto (misma referencia
 // efectiva que se pasa como `p_fecha_referencia_fallback` al RPC), así que
 // esta función nunca necesita decidir "hoy" por su cuenta.
+//
+// Tareas #13/#14 (integrar hoteles `modelo_tarifario = "unidad"` con vuelos/
+// bloqueos/empaquetados): un ítem Bernalo cuya `salida` resuelta sea un
+// BLOQUEO negociado ocupa sillas del MISMO inventario compartido con persona
+// — se consolida con la misma `consolidarReservasSillasPorBloqueo` (por
+// `bloqueoId`), nunca una reserva aparte ni una segunda llamada al RPC. Un
+// EMPAQUETADO nunca entra aquí: "un Empaquetado no tiene sillas" (mismo
+// criterio que ya usa el flujo persona en `lib/reservar/computo.ts`) — su
+// único candado es `empaquetadoVigente`, aplicado dentro de
+// `computarReservaBernalo` antes de que el ítem llegue a este punto.
 function reservasSillasDeGrupo(
   validados: readonly { item: ItemCarritoPersonaConAsignacion; comp: ComputoReserva }[],
+  validadosBernalo: readonly { item: ItemCarritoBernaloConAsignacion; resultado: ComputoReservaBernaloOk }[],
   mapaGlobalALocal: ReadonlyMap<number, number>,
   pasajerosNormalizadosGlobal: readonly PasajeroReserva[],
   fechaRefGrupo: string
@@ -2003,7 +2016,27 @@ function reservasSillasDeGrupo(
           .map((posGlobal) => mapaGlobalALocal.get(posGlobal)! + 1),
       };
     });
-  return consolidarReservasSillasPorBloqueo(itemsBloqueoLocal);
+  // Tareas #13/#14: un ítem Bernalo cuya salida resuelta sea un BLOQUEO
+  // negociado también ocupa sillas del MISMO inventario compartido con
+  // persona — mismo criterio exacto de arriba (fecha real de ESE bloqueo,
+  // posicionesConSilla por edad real), consolidado por la MISMA función
+  // (`consolidarReservasSillasPorBloqueo`, por `bloqueoId`). "empaquetado"
+  // NUNCA entra aquí: "un Empaquetado no tiene sillas" (mismo criterio que
+  // ya usa el flujo persona en `lib/reservar/computo.ts`) — su único candado
+  // es `empaquetadoVigente`, ya aplicado dentro de `computarReservaBernalo`.
+  const itemsBloqueoBernaloLocal = validadosBernalo
+    .filter((v): v is typeof v & { resultado: { salida: { tipo: "bloqueo"; id: number; fechaIda: string } } } => v.resultado.salida.tipo === "bloqueo")
+    .map((v) => {
+      const fechaBloqueo = v.resultado.salida.fechaIda;
+      return {
+        bloqueoId: v.resultado.salida.id,
+        posiciones: v.item.__posiciones.map((posGlobal) => mapaGlobalALocal.get(posGlobal)! + 1),
+        posicionesConSilla: v.item.__posiciones
+          .filter((posGlobal) => pasajeroConsumeSilla(esInfantePorEdad(pasajerosNormalizadosGlobal[posGlobal - 1].fechaNacimiento, fechaBloqueo)))
+          .map((posGlobal) => mapaGlobalALocal.get(posGlobal)! + 1),
+      };
+    });
+  return consolidarReservasSillasPorBloqueo([...itemsBloqueoLocal, ...itemsBloqueoBernaloLocal]);
 }
 
 /** Fila de `proveedores` embebida en un `.select("...proveedores(nombre, aplica_retencion, pct_retencion)")`. */
@@ -2086,24 +2119,22 @@ async function validarBernaloParaConversion(
     };
   }
 
-  // Cierre 3F-4B (hallazgo confirmado): un ítem Bernalo con salida "bloqueo"
-  // o "empaquetado" implica un vuelo negociado/de sistema real — que en el
-  // flujo persona SIEMPRE reserva cupo físico (`sillas`/inventario del
-  // record) dentro de la MISMA transacción atómica que crea el contrato
-  // (`crear_pasajeros_contrato_multi`). Bernalo todavía NO participa en esa
-  // reserva de sillas (regla A.8 de la fase anterior: nunca se disfraza de
-  // la forma persona-shaped que usa ese motor) — integrarlo exige tocar el
-  // núcleo de inventario compartido con persona, fuera del alcance de este
-  // cierre puntual. Convertir de todas formas emitiría el costo/CxP aéreo
-  // correctos pero SIN decrementar ningún cupo real: sobreventa silenciosa
-  // del mismo vuelo. Se bloquea explícito en vez de arriesgarlo — la
-  // resolución correcta es la integración real con Reservar interno.
-  if (resultado.salida.tipo !== "sin_vuelo") {
-    return {
-      ok: false,
-      error: `${resultado.hotelNombre}: esta reserva usa una salida aérea negociada/de sistema (${resultado.salida.tipo}) — la conversión a contrato para hoteles Bernalo con vuelo todavía no reserva cupo real en el inventario de sillas y se bloquea para evitar sobreventa. Solo se puede convertir por ahora una cotización Bernalo de porción terrestre (sin vuelo). Contacta al equipo técnico para la integración con Reservar interno.`,
-    };
-  }
+  // Tareas #13/#14 (integrar hoteles `modelo_tarifario = "unidad"` con
+  // empaquetados/vuelos/bloqueos): un ítem Bernalo con salida "bloqueo" o
+  // "empaquetado" YA convierte. El bloqueo genérico que existía aquí se
+  // retira porque las dos preocupaciones que lo justificaban ya están
+  // cubiertas en otro punto del mismo recorrido, nunca en esta función:
+  //   · "bloqueo" ocupa cupo físico real — `reservasSillasDeGrupo` (más
+  //     abajo en `convertirCotizacionCarrito`) ya consolida los ítems
+  //     Bernalo cuya salida es un bloqueo junto con los de persona, por
+  //     `bloqueoId`, y la demanda consolidada se compara contra
+  //     `cupos_por_bloqueo` (`faltanteDeCupos`) ANTES de escribir nada — el
+  //     candado `for update` del RPC `crear_pasajeros_contrato_multi_con_
+  //     sillas` es la autoridad concurrente final, igual que para persona.
+  //   · "empaquetado" NUNCA tiene cupo que decrementar — "un Empaquetado no
+  //     tiene sillas" (mismo criterio que ya usa el flujo persona en
+  //     `lib/reservar/computo.ts`); su único candado es `empaquetadoVigente`,
+  //     ya aplicado dentro de `computarReservaBernalo` antes de llegar aquí.
 
   // Regla B.9.1: proveedor del hotel OBLIGATORIO para el contrato (la vista
   // previa/cotización pública sí tolera `proveedorHotel: null`).
@@ -2737,10 +2768,11 @@ export async function convertirCotizacionCarrito(
     const reservasPorGrupo: ReservaSillasPorBloqueo[][] = [];
     for (const { grupo, validadosPersona, validadosBernalo } of gruposValidados) {
       // Bernalo aporta su fecha RESUELTA (`resultado.salida`, autoritativa —
-      // nunca la del ítem crudo) a la referencia de edad del grupo, pero
-      // NUNCA participa en `reservasSillasDeGrupo` más abajo (regla A.8: no
-      // se disfraza de `ReservaInput` persona-shaped, y esta fase no integra
-      // Bernalo con el inventario de sillas — ver "riesgos residuales").
+      // nunca la del ítem crudo) a la referencia de edad del grupo, y
+      // (tareas #13/#14) SÍ participa en `reservasSillasDeGrupo` más abajo
+      // cuando su salida es un bloqueo negociado — nunca se disfraza de
+      // `ReservaInput` persona-shaped, pero sus sillas se consolidan en el
+      // mismo inventario compartido por `bloqueoId`.
       const fechasIdaPre = [
         ...validadosPersona.map((v) => v.comp.meta.fecha_ida),
         ...validadosBernalo.map((v) => v.resultado.salida.fechaIda),
@@ -2781,7 +2813,7 @@ export async function convertirCotizacionCarrito(
       // responsables de arriba ya garantiza que esto no puede fallar aquí.
       const pasajerosNormPre = normalizarResponsablesPorGrupo(opts.pasajeros, fechaRefPre);
       const { mapaGlobalALocal: mapaPre } = reindexarGrupoLocal(pasajerosNormPre, universoPre);
-      reservasPorGrupo.push(reservasSillasDeGrupo(validadosPersona, mapaPre, pasajerosNormPre, fechaRefPre));
+      reservasPorGrupo.push(reservasSillasDeGrupo(validadosPersona, validadosBernalo, mapaPre, pasajerosNormPre, fechaRefPre));
     }
     return { ok: true, demanda: demandaSillasPorBloqueo(reservasPorGrupo) };
   })();
@@ -3230,7 +3262,7 @@ export async function convertirCotizacionCarrito(
     // Mismas reservas consolidadas que ya se pre-validaron por capacidad (B21):
     // única fuente `reservasSillasDeGrupo`, así lo escrito coincide byte a byte
     // con lo comprobado.
-    const reservasSillas = reservasSillasDeGrupo(validadosPersona, mapaGlobalALocal, pasajerosNormalizadosGlobal, fechaRefGrupo);
+    const reservasSillas = reservasSillasDeGrupo(validadosPersona, validadosBernalo, mapaGlobalALocal, pasajerosNormalizadosGlobal, fechaRefGrupo);
     // B10 (ronda 3): la fecha de referencia que usó la UI para decidir
     // quién es infante y capturar su responsable es SIEMPRE conservadora
     // (la más temprana de TODO el carrito — la UI no puede conocer de
@@ -3271,6 +3303,16 @@ export async function convertirCotizacionCarrito(
       if (it.modulo === "bloqueo" && it.bloqueoId && !comunPorBloqueo.has(it.bloqueoId)) {
         comunPorBloqueo.set(it.bloqueoId, {
           asesor: oNull(opts.asesorInterno ?? null), hotel: comp.meta.hotel_nombre ?? null, acomodacion: it.categoria, plazo: null,
+        });
+      }
+    }
+    // Tareas #13/#14: un bloqueo usado SOLO por hoteles Bernalo (sin ningún
+    // ítem persona que lo comparta) también necesita sus datos comunes —
+    // mismo criterio "el primer ítem que lo usa", ahora extendido a Bernalo.
+    for (const { item: it, resultado } of validadosBernalo) {
+      if (resultado.salida.tipo === "bloqueo" && !comunPorBloqueo.has(resultado.salida.id)) {
+        comunPorBloqueo.set(resultado.salida.id, {
+          asesor: oNull(opts.asesorInterno ?? null), hotel: resultado.hotelNombre, acomodacion: it.categoria, plazo: null,
         });
       }
     }
@@ -3560,16 +3602,18 @@ export async function convertirCotizacionCarrito(
       });
       if (eItemB) return fallarYRevertirGrupo(`No se pudo registrar el ítem del contrato para "${resultado.hotelNombre}": ${eItemB.message}`);
 
-      // Vuelo (regla B.9.3/24): SOLO si la salida resuelta es bloqueo o
-      // empaquetado — "sin_vuelo" nunca inserta contrato_vuelos ni CxP
-      // aérea. `validarBernaloParaConversion` (Paso 1) ya bloquea CUALQUIER
-      // salida distinta de "sin_vuelo" (cierre 3F-4B: sin integración de
-      // sillas todavía) — esta rama queda como código de defensa/preparación
-      // para cuando esa integración exista, nunca se alcanza hoy en la
-      // práctica. El proveedor se resuelve con la MISMA función que ya usa
-      // el flujo persona (`datosVueloBloqueo`/`datosVueloEmpaquetado`) —
-      // tolera proveedor ausente igual que persona (regla B.9.3: ninguna
-      // regla más estricta que inventar aquí).
+      // Vuelo (regla B.9.3/24, tareas #13/#14): SOLO si la salida resuelta es
+      // bloqueo o empaquetado — "sin_vuelo" nunca inserta contrato_vuelos ni
+      // CxP aérea. Las sillas reales del bloqueo (si aplica) ya se
+      // reservaron ANTES de llegar aquí, dentro de la misma transacción
+      // atómica del RPC `crear_pasajeros_contrato_multi_con_sillas`
+      // (`reservasSillas` ya incluye los ítems Bernalo de este grupo — ver
+      // `reservasSillasDeGrupo`); esta rama solo registra el tramo/CxP
+      // aérea, nunca vuelve a tocar el inventario. El proveedor se resuelve
+      // con la MISMA función que ya usa el flujo persona
+      // (`datosVueloBloqueo`/`datosVueloEmpaquetado`) — tolera proveedor
+      // ausente igual que persona (regla B.9.3: ninguna regla más estricta
+      // que inventar aquí).
       if (resultado.salida.tipo === "bloqueo" || resultado.salida.tipo === "empaquetado") {
         const rVuelo = resultado.salida.tipo === "bloqueo"
           ? await datosVueloBloqueo(admin, resultado.salida.id)

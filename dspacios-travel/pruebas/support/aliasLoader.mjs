@@ -25,6 +25,18 @@ export async function resolve(specifier, context, nextResolve) {
   // archivo real para que una prueba pueda reemplazarlo con `mock.module`
   // (pruebas/checkoutVinculoServicios.test.ts). Nunca se ejecuta de verdad.
   if (specifier === "next/headers") return nextResolve("next/headers.js", context);
+  // Mismo problema que "next/headers" arriba: sin mapa de exports para ESM
+  // plano. Pruebas/bernaloCarritoE2E.test.ts necesita `mock.module("next/cache", ...)`
+  // para interceptar `revalidatePath`/`revalidateTag` de `reservar/actions.ts`.
+  if (specifier === "next/cache") return nextResolve("next/cache.js", context);
+  // "server-only" no está instalado como paquete real (Next lo resuelve vía
+  // su propio bundler) — mismo stub inerte que ya usa
+  // `pruebas/support/fechaNegocioArnes.ts` para sus pruebas `.react.ts`,
+  // ahora también disponible bajo `test:unit` (reservar/actions.ts importa
+  // transitivamente `lib/tarifario/detalleInterno.server.ts`, que lo usa).
+  if (specifier === "server-only") {
+    return { url: `data:text/javascript,${encodeURIComponent("export {}")}`, shortCircuit: true };
+  }
   if (specifier.startsWith("@/")) {
     const rel = specifier.slice(2);
     const base = join(RAIZ, rel);

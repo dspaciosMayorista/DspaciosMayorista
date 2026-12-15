@@ -136,10 +136,13 @@ describe("convertirCotizacionCarrito — Paso 1: despacha por modeloTarifario, a
     assert.match(bloque, /continue;/);
   });
 
-  test("reservasSillasDeGrupo SOLO recibe validadosPersona — Bernalo nunca participa en la reserva de sillas/inventario (regla A.8)", () => {
-    const usos = [...cuerpoConv.matchAll(/reservasSillasDeGrupo\(([^,]+),/g)].map((m) => m[1].trim());
+  test("tareas #13/#14: reservasSillasDeGrupo recibe validadosPersona Y validadosBernalo — un bloqueo Bernalo SÍ participa en la reserva de sillas/inventario", () => {
+    const usos = [...cuerpoConv.matchAll(/reservasSillasDeGrupo\(([^)]*)\)/g)].map((m) => m[1].split(",").slice(0, 2).map((s) => s.trim()));
     assert.ok(usos.length >= 2, "reservasSillasDeGrupo debe llamarse en la prevalidación Y en la creación");
-    for (const arg of usos) assert.equal(arg, "validadosPersona", `reservasSillasDeGrupo se llamó con "${arg}", debía ser "validadosPersona"`);
+    for (const [primero, segundo] of usos) {
+      assert.equal(primero, "validadosPersona", `reservasSillasDeGrupo se llamó con "${primero}" como primer argumento, debía ser "validadosPersona"`);
+      assert.equal(segundo, "validadosBernalo", `reservasSillasDeGrupo se llamó con "${segundo}" como segundo argumento, debía ser "validadosBernalo"`);
+    }
   });
 
   test("persona (validadosPersona) conserva la construcción de ReservaInput EXACTA de siempre — regla A.16", () => {
@@ -263,13 +266,30 @@ describe("convertirCotizacionCarrito — Paso 2: creación de contrato Bernalo",
     assert.doesNotMatch(bloqueVuelo, /"sin_vuelo"/);
   });
 
-  test("hallazgo confirmado: validarBernaloParaConversion bloquea CUALQUIER salida distinta de sin_vuelo (sin integración de sillas todavía) — nunca sobreventa silenciosa", () => {
+  test("tareas #13/#14: validarBernaloParaConversion YA NO bloquea bloqueo/empaquetado — el guard genérico se retiró", () => {
     const cuerpoValidar = cuerpoFuncion(fuente, "async function validarBernaloParaConversion(");
-    assert.match(cuerpoValidar, /if \(resultado\.salida\.tipo !== "sin_vuelo"\) \{/);
-    const idx = cuerpoValidar.indexOf('if (resultado.salida.tipo !== "sin_vuelo")');
-    const bloque = cuerpoValidar.slice(idx, idx + 500);
-    assert.match(bloque, /return \{\s*\n?\s*ok: false,/);
-    assert.match(bloque, /sobreventa/);
+    assert.doesNotMatch(cuerpoValidar, /if \(resultado\.salida\.tipo !== "sin_vuelo"\) \{/);
+    assert.doesNotMatch(sinComentarios(cuerpoValidar), /sobreventa/);
+  });
+
+  test("tareas #13/#14: un bloqueo Bernalo se consolida en la demanda de cupos (demandaSillasPorBloqueo/faltanteDeCupos) ANTES de escribir nada", () => {
+    const idxPre = cuerpoConv.indexOf("const pre: { ok: false; error: string } | { ok: true; demanda: Map<number, number> } = (() => {");
+    const idxFaltante = cuerpoConv.indexOf("const faltante = faltanteDeCupos(demandaPorBloqueo, disponiblesPorBloqueo);");
+    assert.notEqual(idxPre, -1);
+    assert.notEqual(idxFaltante, -1);
+    const bloquePre = cuerpoConv.slice(idxPre, idxFaltante + 300);
+    assert.match(bloquePre, /reservasSillasDeGrupo\(validadosPersona, validadosBernalo,/, "la demanda consolidada debe incluir los ítems Bernalo del grupo");
+    assert.match(bloquePre, /from\("cupos_por_bloqueo"\)/, "la disponibilidad real de cupos se consulta antes de aceptar la conversión");
+    assert.match(bloquePre, /if \(faltante\) \{/);
+  });
+
+  test("tareas #13/#14: un empaquetado Bernalo NUNCA entra a reservasSillasDeGrupo/cupos — \"un Empaquetado no tiene sillas\"", () => {
+    const cuerpoReservas = cuerpoFuncion(fuente, "function reservasSillasDeGrupo(");
+    const idxBernalo = cuerpoReservas.indexOf("itemsBloqueoBernaloLocal");
+    assert.notEqual(idxBernalo, -1);
+    const bloqueBernalo = cuerpoReservas.slice(idxBernalo);
+    assert.match(bloqueBernalo, /v\.resultado\.salida\.tipo === "bloqueo"/);
+    assert.doesNotMatch(bloqueBernalo, /"empaquetado"/);
   });
 
   test("regla E.25: cada servicio incluido con costoNeto>0 genera su PROPIA CxP con servicio_id — nunca se absorbe en el hotel", () => {
