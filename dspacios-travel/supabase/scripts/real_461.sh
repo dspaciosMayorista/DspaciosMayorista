@@ -16,7 +16,8 @@ IMG_AUTH="${IMG_AUTH:-public.ecr.aws/supabase/gotrue:v2.197.0}"; IMG_REST="${IMG
 SECRETO="$(node supabase/scripts/real_461_jwt.mjs secreto)"
 hex() { od -An -N"$1" -tx1 /dev/urandom | tr -d ' \n'; }
 T="$(hex 4)"; DB="real461_$T"; CLAVE="c$(hex 10)"; RED="real461net_$T"; AUTH="real461auth_$T"; REST="real461rest_$T"
-P_GW=54461; P_AUTH=54462; P_REST=54463
+# Puertos configurables: tras reiniciar Windows el rango 54443–54542 puede quedar RESERVADO por el sistema (netsh interface ipv4 show excludedportrange); en ese caso usar R461_P_GW/R461_P_AUTH/R461_P_REST (y compilar con la MISMA URL de la pasarela).
+P_GW="${R461_P_GW:-54461}"; P_AUTH="${R461_P_AUTH:-54462}"; P_REST="${R461_P_REST:-54463}"; export R461_P_GW="$P_GW" R461_P_AUTH="$P_AUTH" R461_P_REST="$P_REST"
 PS="docker exec -i -e PGPASSWORD=postgres $CT psql -h 127.0.0.1 -U supabase_admin -X -q -t -A -v ON_ERROR_STOP=1"
 limpiar() { st=$?
   docker rm -f "$AUTH" "$REST" >/dev/null 2>&1 || true
@@ -52,7 +53,7 @@ echo "GoTrue real listo (migraciones propias aplicadas sobre auth)"
 [ -n "${SIN_DEFAULTS_SERVICE_ROLE:-}" ] && $PS -d "$DB" -c "alter default privileges for role supabase_admin in schema public revoke all on tables from service_role; alter default privileges for role postgres in schema public revoke all on tables from service_role" >/dev/null
 M370="$MIG/20260601000370_programa_servicios_service_role.sql"; [ -n "${OMITIR_370:-}" ] && M370=""
 M363="$MIG/20260601000363_revertir_contrato_incompleto_guardas.sql"; [ -n "${OMITIR_363:-}" ] && M363=""   # OMITIR_363=1 → baseline   # OMITIR_363=1 → baseline: reproduce el fallo de la reversión
-for f in "$MIG/20260601000361_programa_comision_b2b_actor_base.sql" "$MIG/20260601000362_avisos_tipo_check_union.sql" ${M363:+"$M363"} "$MIG/20260601000364_programa_salidas_pvp_proveedor.sql" "$MIG/20260601000365_programa_hotel_vigencia_pvp_proveedor.sql" "$MIG/20260601000366_programa_pvp_proveedor_conserva_tarifas.sql" "$MIG/20260601000367_programa_servicios_adicionales.sql" "$MIG/20260601000368_programa_guardar_servicios_atomico.sql" "$MIG/20260601000369_programa_servicios_participacion_aliado.sql" ${M370:+"$M370"} "$AQUI/seed_461_comision_programa.sql" "$AQUI/real_461_nino.sql" "$AQUI/real_461_estructuras.sql" "$AQUI/real_461_servicios.sql" "$AQUI/real_461_fee.sql" "$AQUI/real_461_asistencia.sql" "$AQUI/real_461_pvp_asistencia.sql"; do
+for f in "$MIG/20260601000361_programa_comision_b2b_actor_base.sql" "$MIG/20260601000362_avisos_tipo_check_union.sql" ${M363:+"$M363"} "$MIG/20260601000364_programa_salidas_pvp_proveedor.sql" "$MIG/20260601000365_programa_hotel_vigencia_pvp_proveedor.sql" "$MIG/20260601000366_programa_pvp_proveedor_conserva_tarifas.sql" "$MIG/20260601000367_programa_servicios_adicionales.sql" "$MIG/20260601000368_programa_guardar_servicios_atomico.sql" "$MIG/20260601000369_programa_servicios_participacion_aliado.sql" ${M370:+"$M370"} "$MIG/20260601000371_cotizacion_programa_interes.sql" "$MIG/20260601000372_cotizacion_programa_conversion.sql" "$MIG/20260601000373_cotizacion_programa_reclamo_recuperacion.sql" "$AQUI/seed_461_comision_programa.sql" "$AQUI/cuentas_portal_revision_461.sql" "$AQUI/real_461_nino.sql" "$AQUI/real_461_estructuras.sql" "$AQUI/real_461_servicios.sql" "$AQUI/real_461_fee.sql" "$AQUI/real_461_asistencia.sql" "$AQUI/real_461_pvp_asistencia.sql"; do
   ERR="$($PS -d "$DB" < "$f" 2>&1)" || { echo "No se pudo cargar $f"; echo "$ERR" | tail -6; exit 2; }
 done
 $PS -d "$DB" -c "create or replace function auth.uid() returns uuid language sql stable as \$f\$ select coalesce(nullif(current_setting('request.jwt.claim.sub', true), ''), (nullif(current_setting('request.jwt.claims', true), '')::jsonb ->> 'sub'))::uuid \$f\$" >/dev/null

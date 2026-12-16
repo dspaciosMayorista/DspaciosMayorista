@@ -40,5 +40,6 @@ export function costosDeServicios(lineas: readonly LineaServicioPrograma[]): { c
 
 /** Líneas de `contrato_items` de los servicios, con el MISMO formato que la reserva de paquetes: «Servicio · nombre · N pax», 1 unidad a su venta (el documento del cliente las describe como incluidas, sin precio propio). */
 export function itemsDeServicios(lineas: readonly LineaServicioPrograma[]): { descripcion: string; pvp: number }[] {
-  return lineas.map((l) => ({ descripcion: `Servicio · ${l.nombre} · ${l.paxConSilla + l.infantes} pax`, pvp: l.pvp }));
+  // Con fechas REALES de cobertura (asistencia): «Servicio · nombre · ida → regreso · N pax» (el formato que ya lee el documento del cliente). Sin fechas (tour, traslado…): como siempre; el documento dice «Por confirmar».
+  return lineas.map((l) => ({ descripcion: `Servicio · ${l.nombre}${l.fechas ? ` · ${l.fechas.desde === l.fechas.hasta ? l.fechas.desde : `${l.fechas.desde} → ${l.fechas.hasta}`}` : ""} · ${l.paxConSilla + l.infantes} pax`, pvp: l.pvp }));
 }

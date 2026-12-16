@@ -158,9 +158,19 @@ export default async function ProgramaVitrinaPage({ params }: { params: Promise<
           >
             Generar documento PDF
           </Link>
+          {!esInterno && (
+            <Link
+              href={`/tarifario/programa/${p.id}/cotizar`}
+              className="rounded-lg px-5 py-2.5 text-sm font-semibold text-white"
+              style={{ backgroundColor: "var(--brand-primary)" }}
+              data-testid="enlace-cotizar-programa"
+            >
+              Cotizar este programa →
+            </Link>
+          )}
           {puedeReservar && (
             <Link
-              href={`/dashboard/reservar/programa/${p.id}`}
+              href={`/tarifario/programa/${p.id}/reservar`}
               className="rounded-lg px-5 py-2.5 text-sm font-semibold text-white"
               style={{ backgroundColor: "var(--brand-primary)" }}
             >

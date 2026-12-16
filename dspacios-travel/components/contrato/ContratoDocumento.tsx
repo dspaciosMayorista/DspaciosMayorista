@@ -115,6 +115,11 @@ type Props = {
   logoAliado?: LogoAliadoDoc | null;
   codigo?: string;
   vigenciaHasta?: string | null;
+  /**
+   * R15-1: estado de la COTIZACIÓN (no del contrato) — solo para cotizaciones de PROGRAMA. Con `esCotizacion` y `tipo_paquete = programa` el documento se presenta como cotización: valor cotizado, vigencia y estado,
+   * SIN total pagado, saldo ni cuerpo del contrato (cláusulas, constancia y firmas). Un contrato real (sin `esCotizacion`) no cambia.
+   */
+  estadoCotizacion?: { estado: "abierta" | "vencida" | "convertida" | "descartada"; numeroContrato?: string | null } | null;
   // Identidad fiscal de la agencia dueña del contrato (tabla `agencias`,
   // una fila por tenant). OBLIGATORIA en la práctica (#49): sin fila o sin
   // razón social/NIT/RNT el documento falla; no hay fallback a `EMPRESA`.
@@ -223,6 +228,7 @@ export function ContratoDocumento({
   logoAliado = null,
   codigo,
   vigenciaHasta,
+  estadoCotizacion = null,
   agencia,
   condiciones,
   habitacionesBernalo = [],
@@ -378,7 +384,9 @@ export function ContratoDocumento({
   })();
   // #461 — reserva de PROGRAMA: el cliente ve UN ítem «Paquete Turístico …» con adultos y niños (y tarifas por persona cuando se pueden atribuir con certeza); nunca filas técnicas por
   // habitación/categoría, ítem aparte del niño, noches adicionales ni servicios con su precio propio. Si algo no se puede atribuir: una fila con el total exacto y sin tarifas por persona.
-  const presentacionPrograma = !esCotizacion && !resumen && !filaPaquete
+  // R15-1: presentación EXPLÍCITA de cotización para un Programa (también en impresión/PDF). El contrato real nunca entra aquí.
+  const cotizacionPrograma = esCotizacion && (venta as { tipo_paquete?: string | null }).tipo_paquete === "programa";
+  const presentacionPrograma = (!esCotizacion || (venta as { tipo_paquete?: string | null }).tipo_paquete === "programa") && !resumen && !filaPaquete
     ? presentarPaquetePrograma({
         tipoPaquete: (venta as { tipo_paquete?: string | null }).tipo_paquete,
         items: alojPersonasSinNG,
@@ -481,7 +489,18 @@ export function ContratoDocumento({
       {esCotizacion && logoAliado && <EmisorLinea razonSocial={empresa.razonSocial} nit={empresa.nit} rnt={empresa.rnt} aliado={logoAliado.nombre} />}
 
       {/* ── Estado del contrato (pendiente / confirmado) ─────────── */}
-      {(() => {
+      {cotizacionPrograma ? (() => {
+        const ec = estadoCotizacion?.estado ?? "abierta";
+        const tono = ec === "abierta" ? "border-amber-200 bg-amber-50 text-amber-700" : ec === "convertida" ? "border-green-200 bg-green-50 text-green-700" : "border-red-200 bg-red-50 text-red-700";
+        return (
+          <div className={`border-b px-5 py-2 text-center text-xs font-semibold md:px-8 ${tono}`} data-testid="estado-cotizacion">
+            {ec === "abierta" && <>COTIZACIÓN VIGENTE{vigenciaHasta ? ` hasta el ${formatFechaLarga(vigenciaHasta)}` : ""} — sujeta a disponibilidad y confirmación. No constituye reserva en firme hasta su confirmación.</>}
+            {ec === "vencida" && <>COTIZACIÓN VENCIDA{vigenciaHasta ? ` el ${formatFechaLarga(vigenciaHasta)}` : ""} — solicita una nueva cotización.</>}
+            {ec === "convertida" && <>COTIZACIÓN CONVERTIDA{estadoCotizacion?.numeroContrato ? ` en el contrato ${estadoCotizacion.numeroContrato}` : " en contrato"}.</>}
+            {ec === "descartada" && <>COTIZACIÓN DESCARTADA.</>}
+          </div>
+        );
+      })() : (() => {
         const est = (venta.estado ?? "").toLowerCase();
         // "activo" = contrato creado por el generador manual (dashboard/contratos),
         // que nace ya confirmado (nunca pasa por "pendiente" — ver EstadoVenta.tsx).
@@ -508,7 +527,8 @@ export function ContratoDocumento({
         );
       })()}
 
-      <div className="space-y-7 px-5 py-6 text-sm md:px-8 md:py-7">
+      {/* R15-1: la cotización de un Programa, al imprimir, compacta SOLO los espacios verticales entre bloques (sin tocar el tamaño del texto ni ocultar datos) para que los datos de pago y el pie no queden solos en una 2.ª hoja. */}
+      <div className={`space-y-7 px-5 py-6 text-sm md:px-8 md:py-7${cotizacionPrograma ? " print:space-y-4 print:py-4" : ""}`}>
         {/* ── Cliente ──────────────────────────────────────────── */}
         <section>
           <h2 className="mb-2 break-after-avoid text-sm font-semibold" style={{ color: TITULO }}>
@@ -791,8 +811,19 @@ export function ContratoDocumento({
         <section>
           <div className="break-inside-avoid">
             <h2 className="mb-2 break-after-avoid text-sm font-semibold" style={{ color: TITULO }}>
-              Valores y Pagos
+              {cotizacionPrograma ? "Valor de la cotización" : "Valores y Pagos"}
             </h2>
+            {cotizacionPrograma ? (
+              <div className="mb-3 grid grid-cols-2 gap-2 md:grid-cols-4" data-testid="valores-cotizacion">
+                <div className="break-inside-avoid rounded-lg p-3 text-white" style={{ backgroundColor: PRIMARY }}>
+                  <div className="text-[10px] uppercase opacity-80">Valor cotizado</div>
+                  <div className="text-base font-bold">{importeDocumento(total)}</div>
+                </div>
+                <Pill label="Válida hasta" value={vigenciaHasta ? formatFechaLarga(vigenciaHasta) : "—"} />
+                <Pill label="Estado de la cotización" value={{ abierta: "Vigente", vencida: "Vencida", convertida: "Convertida en contrato", descartada: "Descartada" }[estadoCotizacion?.estado ?? "abierta"]} />
+                <Pill label="Moneda" value={moneda} />
+              </div>
+            ) : (
             <div className="mb-3 grid grid-cols-2 gap-2 md:grid-cols-4">
               <div className="break-inside-avoid rounded-lg p-3 text-white" style={{ backgroundColor: PRIMARY }}>
                 <div className="text-[10px] uppercase opacity-80">
@@ -804,6 +835,7 @@ export function ContratoDocumento({
               <Pill label="Saldo pendiente" value={cobroConvertido ? importeDocumento(saldoDocumento) : importeDocumento(saldo)} />
               <Pill label="Moneda" value={cobroConvertido ? `${moneda} · cobro en ${cobroConvertido.moneda}` : moneda} />
             </div>
+            )}
             {sinDetalleItems && (
               <p className="mb-3 break-inside-avoid text-[11px] text-gray-500">
                 Este contrato no tiene detalle de ítems (registro histórico): el total es el precio de venta registrado, sin desglose.
@@ -1115,7 +1147,8 @@ export function ContratoDocumento({
           <p className="break-inside-avoid text-[11px] text-gray-500">Pago mínimo para confirmar: no disponible en este momento; consúltalo con tu asesor.</p>
         )}
 
-        {/* ── Cláusulas ────────────────────────────────────────── */}
+        {/* ── Cláusulas ────────────────────────────────────────── (no en una cotización de Programa: R15-1) */}
+        {!cotizacionPrograma && (
         <section>
           <div className="break-inside-avoid">
             <h2 className="mb-3 break-after-avoid text-center text-sm font-bold uppercase tracking-wide text-gray-700">
@@ -1143,9 +1176,11 @@ export function ContratoDocumento({
             ))}
           </div>
         </section>
+        )}
 
         {/* ── Constancia + Firma ───────────────────────────────── */}
         <section className="break-inside-avoid pt-2 text-xs text-gray-600">
+          {!cotizacionPrograma && (<>
           <p>
             {CONSTANCIA_PREFIJO} {formatFechaLarga(venta.fecha_emision)}.
           </p>
@@ -1179,6 +1214,7 @@ export function ContratoDocumento({
               </div>
             </div>
           </div>
+          </>)}
 
           <div className="mt-6 rounded-lg bg-gray-50 p-3 text-[11px]">
             <div className="font-semibold text-gray-700">Datos de pago</div>

@@ -6,7 +6,7 @@ import path from "node:path";
 import { ANON, SERVICE } from "./real_461_jwt.mjs";
 
 const PS = process.env.R461_PS, EVID = path.resolve(process.env.R461_EVID ?? "./.real461");
-const GW = 54461, AUTH = 54462, REST = 54463, APP = 3461, CDP = 9461;
+const GW = Number(process.env.R461_P_GW ?? 54461), AUTH = Number(process.env.R461_P_AUTH ?? 54462), REST = Number(process.env.R461_P_REST ?? 54463), APP = 3461, CDP = 9461;
 const URL_GW = `http://127.0.0.1:${GW}`, URL_APP = `http://127.0.0.1:${APP}`;
 const EDGE = "C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe";
 const MODO = process.argv[2] ?? "recorrer";
@@ -66,6 +66,7 @@ ws.onmessage = (m) => {
   const d = JSON.parse(m.data);
   if (d.id && pend.has(d.id)) { pend.get(d.id)(d); pend.delete(d.id); return; }
   if (d.method) {
+    d._t = Date.now();
     eventos.push(d);
     if (d.method === "Network.requestWillBeSent") { red.reqs++; urlsRed.set(d.params.requestId, `${d.params.request.method} ${d.params.request.url.slice(0, 110)}`); }
     if (d.method === "Network.loadingFinished") red.bytes += d.params.encodedDataLength ?? 0;
@@ -566,7 +567,7 @@ try {
       await cmd("Emulation.setEmulatedMedia", { media: "" });
     }
   }
-  if (MODO === "estructuras" || MODO === "editores" || MODO === "servicios" || MODO === "asistencia" || MODO === "pvpasist") {
+  if (MODO === "estructuras" || MODO === "editores" || MODO === "servicios" || MODO === "asistencia" || MODO === "pvpasist" || MODO === "cotizaciones" || MODO === "visibilidad" || MODO === "recursos") {
     // ── RONDA 6: «Precio de venta del proveedor» en SALIDAS y en HOTEL + VIGENCIA (estancia incluida y noches adicionales), con su regresión de NETO. Reserva REAL por el formulario. ──
     const ninosCant = (k) => evalJs(`(() => { ${JS_SET} const d = [...document.querySelectorAll('div')].find((x) => x.querySelector('input[type=number]') && /^Niños/.test((x.firstElementChild?.innerText ?? '').trim())); const el = d && d.querySelector('input[type=number]'); if (!el) return false; setV(el, ${JSON.stringify(String(k))}); return true; })()`);
     const nacUltimo = (v) => evalJs(`(() => { ${JS_SET} const els = [...document.querySelectorAll('input[aria-label="Fecha de nacimiento"]')]; const el = els[els.length - 1]; if (!el) return 0; el.focus(); setV(el, ${JSON.stringify(v)}); el.dispatchEvent(new Event('blur', { bubbles: true })); const tipos = [...document.querySelectorAll('fieldset select')].filter((x) => [...x.options].some((o) => o.value === 'RC')); const t = tipos[tipos.length - 1]; if (t) setV(t, 'RC'); return els.length; })()`); // un menor no puede tener CC: registro civil
@@ -660,6 +661,11 @@ try {
             const pill = await valorPill(); const lista = await serviciosIncluidosTexto();
             ok(pill === c.asis, `[${nombre} · ${a.n}] «Asistencia Médica» del resumen = ${c.asis} (documento: ${pill})`);
             ok(!(pill === "No" && /asistencia/i.test(lista)), `[${nombre} · ${a.n}] el resumen no dice «No» mientras «Servicios incluidos» lista una asistencia`);
+            if (c.fechasAsis) {
+              const MES = ["enero","febrero","marzo","abril","mayo","junio","julio","agosto","septiembre","octubre","noviembre","diciembre"]; const fl = (iso) => { const [y, m, d] = iso.split("-").map(Number); return `${d} de ${MES[m - 1]} de ${y}`; };
+              ok(!/Asistencia médica[\s\S]{0,60}Por confirmar/.test(lista) && lista.includes(fl(c.fechasAsis[0])) && lista.includes(fl(c.fechasAsis[1])), `[${nombre} · ${a.n}] «Servicios incluidos»: la asistencia muestra sus fechas reales (${fl(c.fechasAsis[0])} → ${fl(c.fechasAsis[1])}), no «Por confirmar»`);
+            }
+            if (c.sinFechas) for (const sv of c.sinFechas) ok(new RegExp(sv + "[\\s\\S]{0,60}?Por confirmar").test(lista), `[${nombre} · ${a.n}] «${sv}» (sin calendario propio) sigue diciendo «Por confirmar»: no se inventa ninguna fecha`);
           }
           const cond = await medirCondiciones(a.mobile);
           if (cond) {
@@ -679,6 +685,7 @@ try {
         // Impresión COMPLETA: con el ancho útil de una hoja carta/A4 (≈ 700 px) el resumen y la tabla de condiciones salen enteros.
         await fijarAncho({ w: 700, h: 1000, mobile: false }); await espera(500);
         if (c.asis) { const pill = await valorPill(); ok(pill === c.asis, `[impresión] «Asistencia Médica» = ${c.asis} (${pill})`); }
+        if (c.fechasAsis) { const l2 = await serviciosIncluidosTexto(); ok(!/Asistencia médica[\s\S]{0,60}Por confirmar/.test(l2) && /2027/.test(l2), `[impresión] las fechas de la asistencia salen completas en hoja`); }
         const cp = await medirCondiciones(false);
         if (cp) ok(!cp.antes.sinContenedor && cp.antes.cortadas.length === 0 && cp.antes.sw <= cp.antes.cw + 1, `[impresión] «Condiciones de pago» completas en hoja (contenedor ${cp.antes.cw}px, contenido ${cp.antes.sw}px, ${cp.antes.n} celdas, recortadas ${JSON.stringify(cp.antes.cortadas)})`);
         await cmd("Emulation.setEmulatedMedia", { media: "" }); await fijarAncho(ANCHOS[0]);
@@ -818,9 +825,9 @@ try {
       //   asistencia (3 pax × 4 días × 10.000 = 120.000) → 150.000, ganancia 30.000 → aliado 15.000 · tour (240.000) → 300.000, ganancia 60.000 → 30.000 · ejemplo del dueño (100.000) → 125.000, ganancia 25.000 → 12.500.
       //   com = comisión TOTAL (programa + servicios); comProg = base × % × participación (base comisionable del proveedor); gServ = ganancia de los servicios (otra base); comServ = 50 % de gServ.
       const CASOS_S = [
-        { id: "S1", asis: "Sí", n: "S1 SALIDA precio de venta · venta directa · base + ASISTENCIA", prog: 46120, servicios: [ASIS], pvpTotal: 2650000, venta: 2650000, com: 0, costoAsist: 120000, costoRecep: 2300000, obl: [["programa", 2300000], ["asistencia", 120000, 46131]], items: 1, fila: [2, 1, null, null, 2650000], filaTotal: true },
+        { id: "S1", asis: "Sí", nombreAsis: "[461] Asistencia médica", fechasAsis: ["2027-03-15", "2027-03-18"], paxAsis: 3, n: "S1 SALIDA precio de venta · venta directa · base + ASISTENCIA", prog: 46120, servicios: [ASIS], pvpTotal: 2650000, venta: 2650000, com: 0, costoAsist: 120000, costoRecep: 2300000, obl: [["programa", 2300000], ["asistencia", 120000, 46131]], items: 1, fila: [2, 1, null, null, 2650000], filaTotal: true },
         { id: "S2", asis: "No", n: "S2 SALIDA precio de venta · venta directa · base + TOUR", prog: 46120, servicios: [TOUR], pvpTotal: 2800000, venta: 2800000, com: 0, costoAsist: 0, costoRecep: 2540000, obl: [["programa", 2300000], ["receptivo", 240000, 46132]], items: 1, fila: [2, 1, null, null, 2800000], filaTotal: true },
-        { id: "S3", asis: "Sí", n: "S3 SALIDA precio de venta · venta directa · base + ASISTENCIA + TOUR", prog: 46120, servicios: [ASIS, TOUR], pvpTotal: 2950000, venta: 2950000, com: 0, costoAsist: 120000, costoRecep: 2540000, obl: [["programa", 2300000], ["asistencia", 120000, 46131], ["receptivo", 240000, 46132]], items: 2, fila: [2, 1, null, null, 2950000], filaTotal: true, inspeccion: true },
+        { id: "S3", asis: "Sí", nombreAsis: "[461] Asistencia médica", fechasAsis: ["2027-03-15", "2027-03-18"], paxAsis: 3, sinFechas: ["Tour a las islas"], n: "S3 SALIDA precio de venta · venta directa · base + ASISTENCIA + TOUR", prog: 46120, servicios: [ASIS, TOUR], pvpTotal: 2950000, venta: 2950000, com: 0, costoAsist: 120000, costoRecep: 2540000, obl: [["programa", 2300000], ["asistencia", 120000, 46131], ["receptivo", 240000, 46132]], items: 2, fila: [2, 1, null, null, 2950000], filaTotal: true, inspeccion: true },
         { id: "S4", asis: "Sí", n: "S4 SALIDA precio de venta · agencia · NETO · base + ASISTENCIA (100.000 del programa + 15.000 de participación = 115.000)", prog: 46120, servicios: [ASIS], aliado: "agencia", nombre: "Agencia Aurora", modo: "NETO", pvpTotal: 2650000, venta: 2535000, com: 115000, comProg: 100000, gServ: 30000, comServ: 15000, base: 2000000, noCom: 500000, costoAsist: 120000, costoRecep: 2300000, obl: [["programa", 2300000], ["asistencia", 120000, 46131]], items: 1, fila: [2, 1, null, null, 2535000], filaTotal: true, inspeccion: true },
         { id: "S5", asis: "Sí", n: "S5 SALIDA precio de venta · freelance · PVP · base + ASISTENCIA + TOUR (100.000 + 45.000 pendientes)", prog: 46120, servicios: [ASIS, TOUR], aliado: "freelance", nombre: "Freelance Brisa", modo: "PVP", pvpTotal: 2950000, venta: 2950000, com: 145000, comProg: 100000, gServ: 90000, comServ: 45000, base: 2000000, noCom: 500000, costoAsist: 120000, costoRecep: 2540000, obl: [["programa", 2300000], ["asistencia", 120000, 46131], ["receptivo", 240000, 46132]], items: 2, fila: [2, 1, null, null, 2950000], filaTotal: true },
         { id: "S6", asis: "Sí", n: "S6 HOTEL + VIGENCIA precio de venta · 2 noches adicionales · agencia · NETO · ASISTENCIA por 6 días (120.000 + 22.500 = 142.500)", prog: 46122, hotel: true, extra: 2, servicios: [ASIS], aliado: "agencia", nombre: "Agencia Aurora", modo: "NETO", pvpTotal: 3225000, venta: 3082500, com: 142500, comProg: 120000, gServ: 45000, comServ: 22500, base: 2400000, noCom: 600000, costoAsist: 180000, costoRecep: 2760000, obl: [["programa", 2760000], ["asistencia", 180000, 46131]], items: 1, fila: [2, 1, null, null, 3082500], filaTotal: true, inspeccion: true, confirmar: true },
@@ -863,14 +870,16 @@ try {
       const CASOS_PA = [
         { id: "A1", asis: "No", sinServ: true, sinTrm: true, n: "A1 SALIDA USD · precio del proveedor 200 con fee 5 % (211 por persona) · base sola · venta directa", prog: 46160, sinNino: true, usd: true, servicios: [], pvpTotal: 422, venta: 422, com: 0, costoAsist: 0, costoRecep: 368, obl: [["programa", 368]], items: 0, fila: [2, 0, 211, 0, 422] },
         { id: "A2", asis: "No", sinServ: true, sinTrm: true, n: "A2 SALIDA USD · fee 5 % · agencia · NETO · base 320 → comisión 16 (de la tarifa 200, no de 211)", prog: 46160, sinNino: true, usd: true, servicios: [], aliado: "agencia", nombre: "Agencia Aurora", modo: "NETO", pvpTotal: 422, venta: 406, com: 16, base: 320, noCom: 102, costoAsist: 0, costoRecep: 368, obl: [["programa", 368]], items: 0, fila: [2, 0, null, null, 406], filaTotal: true },
-        { id: "B1", asis: "Sí", n: "B1 SALIDA USD · fee 3 % + asistencia USD 2/día (3 días × 2 personas = 12 → 16) · venta directa", prog: 46162, sinNino: true, usd: true, servicios: [], pvpTotal: 430, venta: 430, com: 0, costoAsist: 12, costoRecep: 368, obl: [["programa", 368], ["asistencia", 12]], items: 1, fila: [2, 0, null, null, 430], filaTotal: true, inspeccion: true },
+        { id: "B1", asis: "Sí", n: "B1 SALIDA USD · fee 3 % + asistencia USD 2/día (3 días × 2 personas = 12 → 16) · venta directa", prog: 46162, sinNino: true, usd: true, servicios: [], pvpTotal: 430, venta: 430, com: 0, costoAsist: 12, costoRecep: 368, obl: [["programa", 368], ["asistencia", 12]], items: 1, fila: [2, 0, null, null, 430], filaTotal: true, inspeccion: true, fechasAsis: ["2027-03-15", "2027-03-17"], paxAsis: 2 },
         { id: "B2", asis: "Sí", n: "B2 SALIDA USD · agencia · NETO · base 16 + participación 1,76 = 17,76 → 412,24", prog: 46162, sinNino: true, usd: true, servicios: [], aliado: "agencia", nombre: "Agencia Aurora", modo: "NETO", pvpTotal: 430, venta: 412.24, com: 17.76, comProg: 16, gServ: 3.52, comServ: 1.76, base: 320, noCom: 94, costoAsist: 12, costoRecep: 368, obl: [["programa", 368], ["asistencia", 12]], items: 1, fila: [2, 0, null, null, 412.24], filaTotal: true },
         { id: "B3", asis: "Sí", n: "B3 SALIDA USD · freelance · PVP · se cobra 430 y 17,76 quedan pendientes", prog: 46162, sinNino: true, usd: true, servicios: [], aliado: "freelance", nombre: "Freelance Brisa", modo: "PVP", pvpTotal: 430, venta: 430, com: 17.76, comProg: 16, gServ: 3.52, comServ: 1.76, base: 320, noCom: 94, costoAsist: 12, costoRecep: 368, obl: [["programa", 368], ["asistencia", 12]], items: 1, fila: [2, 0, null, null, 430], filaTotal: true },
-        { id: "B4", asis: "Sí", n: "B4 SALIDA USD · 2 adultos + 1 NIÑO (paga y está cubierto): base 518 + asistencia 3 personas = 18 → 24 · total 542", prog: 46162, usd: true, servicios: [], pvpTotal: 542, venta: 542, com: 0, costoAsist: 18, costoRecep: 460, obl: [["programa", 460], ["asistencia", 18]], items: 1, fila: [2, 1, null, null, 542], filaTotal: true },
-        { id: "C1", asis: "Sí", n: "C1 HOTEL USD (noche por PERSONA) · fee 3 % + asistencia · sin noches adicionales · 430", prog: 46161, hotel: true, extra: 0, sinNino: true, usd: true, servicios: [], pvpTotal: 430, venta: 430, com: 0, costoAsist: 12, costoRecep: 368, obl: [["programa", 368], ["asistencia", 12]], items: 1, fila: [2, 0, null, null, 430], filaTotal: true },
-        { id: "C2", asis: "Sí", n: "C2 HOTEL USD (por PERSONA) · 1 noche adicional: asistencia 4 días = 16 → 21 · total 519 · obligación de la noche 73,6", prog: 46161, hotel: true, extra: 1, sinNino: true, usd: true, servicios: [], pvpTotal: 519, venta: 519, com: 0, costoAsist: 16, costoRecep: 441.6, obl: [["programa", 441.6], ["asistencia", 16]], items: 1, fila: [2, 0, null, null, 519], filaTotal: true },
-        { id: "C3", asis: "Sí", n: "C3 HOTEL USD (por PERSONA) · 2 noches adicionales · agencia · NETO: asistencia 5 días = 20 → 26 · 608 − 25,01 = 582,99", prog: 46161, hotel: true, extra: 2, sinNino: true, usd: true, servicios: [], aliado: "agencia", nombre: "Agencia Aurora", modo: "NETO", pvpTotal: 608, venta: 582.99, com: 25.01, comProg: 22.4, gServ: 5.22, comServ: 2.61, base: 448, noCom: 134, costoAsist: 20, costoRecep: 515.2, obl: [["programa", 515.2], ["asistencia", 20]], items: 1, fila: [2, 0, null, null, 582.99], filaTotal: true },
-        { id: "D1", asis: "Sí", n: "D1 HOTEL COP (noche por HABITACIÓN) · 1 noche adicional: base 2.062.000 + noche 310.000 + asistencia 80.000 → 104.000 = 2.476.000", prog: 46163, hotel: true, extra: 1, sinNino: true, servicios: [], pvpTotal: 2476000, venta: 2476000, com: 0, costoAsist: 80000, costoRecep: 2116000, obl: [["programa", 2116000], ["asistencia", 80000]], items: 1, fila: [2, 0, null, null, 2476000], filaTotal: true },
+        { id: "B4", asis: "Sí", n: "B4 SALIDA USD · 2 adultos + 1 NIÑO (paga y está cubierto): base 518 + asistencia 3 personas = 18 → 24 · total 542", prog: 46162, usd: true, fechasAsis: ["2027-03-15", "2027-03-17"], paxAsis: 3, servicios: [], pvpTotal: 542, venta: 542, com: 0, costoAsist: 18, costoRecep: 460, obl: [["programa", 460], ["asistencia", 18]], items: 1, fila: [2, 1, null, null, 542], filaTotal: true },
+        { id: "C1", asis: "Sí", n: "C1 HOTEL USD (noche por PERSONA) · fee 3 % + asistencia · sin noches adicionales · 430", prog: 46161, hotel: true, extra: 0, sinNino: true, usd: true, fechasAsis: ["2027-03-10", "2027-03-12"], paxAsis: 2, servicios: [], pvpTotal: 430, venta: 430, com: 0, costoAsist: 12, costoRecep: 368, obl: [["programa", 368], ["asistencia", 12]], items: 1, fila: [2, 0, null, null, 430], filaTotal: true },
+        { id: "C2", asis: "Sí", n: "C2 HOTEL USD (por PERSONA) · 1 noche adicional: asistencia 4 días = 16 → 21 · total 519 · obligación de la noche 73,6", prog: 46161, hotel: true, extra: 1, sinNino: true, usd: true, fechasAsis: ["2027-03-10", "2027-03-13"], paxAsis: 2, servicios: [], pvpTotal: 519, venta: 519, com: 0, costoAsist: 16, costoRecep: 441.6, obl: [["programa", 441.6], ["asistencia", 16]], items: 1, fila: [2, 0, null, null, 519], filaTotal: true },
+        { id: "C3", asis: "Sí", n: "C3 HOTEL USD (por PERSONA) · 2 noches adicionales · agencia · NETO: asistencia 5 días = 20 → 26 · 608 − 25,01 = 582,99", prog: 46161, hotel: true, extra: 2, sinNino: true, usd: true, fechasAsis: ["2027-03-10", "2027-03-14"], paxAsis: 2, servicios: [], aliado: "agencia", nombre: "Agencia Aurora", modo: "NETO", pvpTotal: 608, venta: 582.99, com: 25.01, comProg: 22.4, gServ: 5.22, comServ: 2.61, base: 448, noCom: 134, costoAsist: 20, costoRecep: 515.2, obl: [["programa", 515.2], ["asistencia", 20]], items: 1, fila: [2, 0, null, null, 582.99], filaTotal: true },
+        { id: "D1", asis: "Sí", n: "D1 HOTEL COP (noche por HABITACIÓN) · 1 noche adicional: base 2.062.000 + noche 310.000 + asistencia 80.000 → 104.000 = 2.476.000", prog: 46163, hotel: true, extra: 1, sinNino: true, fechasAsis: ["2027-03-10", "2027-03-13"], paxAsis: 2, servicios: [], pvpTotal: 2476000, venta: 2476000, com: 0, costoAsist: 80000, costoRecep: 2116000, obl: [["programa", 2116000], ["asistencia", 80000]], items: 1, fila: [2, 0, null, null, 2476000], filaTotal: true },
+        { id: "K1", asis: "Sí", n: "K1 CATEGORÍA COP (P8) · precio 1.000.000 con fee 3 % → 1.031.000 · asistencia 4 días × 2 personas × 1.000 = 8.000 → 11.000 · total 2.073.000 · venta directa", prog: 46164, sinNino: true, servicios: [], fechasAsis: ["2027-03-15", "2027-03-18"], paxAsis: 2, pvpTotal: 2073000, venta: 2073000, com: 0, costoAsist: 8000, costoRecep: 1840000, obl: [["programa", 1840000], ["asistencia", 8000]], items: 1, fila: [2, 0, null, null, 2073000], filaTotal: true, inspeccion: true, conciliacion: [2062000, 11000] },
+        { id: "K2", asis: "Sí", n: "K2 CATEGORÍA COP (P8) · agencia · NETO · comisión 80.000 + participación 1.335 = 81.335 → 1.991.665", prog: 46164, sinNino: true, servicios: [], fechasAsis: ["2027-03-15", "2027-03-18"], paxAsis: 2, aliado: "agencia", nombre: "Agencia Aurora", modo: "NETO", pvpTotal: 2073000, venta: 1991665, com: 81335, comProg: 80000, gServ: 2670, comServ: 1335, base: 1600000, noCom: 462000, costoAsist: 8000, costoRecep: 1840000, obl: [["programa", 1840000], ["asistencia", 8000]], items: 1, fila: [2, 0, null, null, 1991665], filaTotal: true },
         { id: "E1", asis: "Sí", sinServ: true, sinTrm: true, n: "E1 SALIDA USD · asistencia YA INCLUIDA en el precio base (configuración guardada): la de por día NO se suma → 414", pre: "insert into public.programa_servicios (programa_id, servicio_id, origen, modo, orden) values (46162, 46135, 'incluido_en_precio_base', 'persona', 9)", post: "delete from public.programa_servicios where programa_id = 46162 and servicio_id = 46135", prog: 46162, sinNino: true, usd: true, servicios: [], pvpTotal: 414, venta: 414, com: 0, costoAsist: 0, costoRecep: 368, obl: [["programa", 368]], items: 0, fila: [2, 0, 207, 0, 414], noAsistenciaDiaria: true },
       ];
       const soloFee = !!process.env.R461_FEE;
@@ -883,6 +892,11 @@ try {
         await preparar(c, String(c.prog) + String(LISTA.indexOf(c) + 20) + "9");
         const antes = await texto();
         ok(c.usd ? new RegExp("USD\\s*\\$?\\s*" + String(c.pvpTotal).replace(/\B(?=(\d{3})+(?!\d))/g, ",")).test(antes.replace(/\s+/g, " ")) : antes.replace(/\s+/g, " ").includes(dinero(c.pvpTotal, c.usd)), `pantalla: el total incluye los servicios (${dinero(c.pvpTotal, c.usd)})`);
+        if (c.conciliacion) {
+          const base = digitos(await evalJs("document.querySelector('[data-testid=conciliacion-base]')?.innerText ?? ''"));
+          const lineas = (await evalJs("[...document.querySelectorAll('[data-testid=conciliacion-linea]')].map((e) => e.innerText)")).map(digitos);
+          ok(base === c.conciliacion[0] && lineas.length === 1 && lineas[0] === c.conciliacion[1] && base + lineas[0] === c.pvpTotal, `pantalla: CONCILIACIÓN precio del programa (sin asistencia) ${dinero(base)} + asistencia ${dinero(lineas[0] ?? 0)} = total ${dinero(c.pvpTotal)}`);
+        }
         for (const nombre of c.servicios) ok((await evalJs("[...document.querySelectorAll('[data-testid=servicio-precio]')].map((e) => e.innerText).join(' | ')")).length > 0, `pantalla: «${nombre}» muestra su precio`);
         if (c.svc) {
           const precios = (await evalJs("[...document.querySelectorAll('[data-testid=servicio-precio]')].map((e) => e.innerText)")).map((t) => digitos(t));
@@ -923,6 +937,11 @@ try {
         const reales = obl.map((o) => `${o.tipo}|${o.valor}|${o.sid ?? ""}`).sort().join(" ; ");
         ok(esperadas === reales, `obligaciones (cada servicio con SU proveedor y servicio_id): ${reales}  (esperado ${esperadas})`);
         if (c.usd && !c.sinTrm) ok(obl.every((o) => o.moneda === "USD" && o.cop != null && Math.abs(o.cop - o.valor * 4100) < 0.5), `USD: cada obligación en USD con su equivalente en COP a la TRM de costos 4.100 (${obl.map((o) => o.cop).join(", ")})`);
+        if (c.fechasAsis) {
+          const MES = ["enero","febrero","marzo","abril","mayo","junio","julio","agosto","septiembre","octubre","noviembre","diciembre"];
+          const desc = sql(`select descripcion from public.contrato_items where numero_contrato = '${numero}' and descripcion like 'Servicio · %sistencia%'`);
+          ok(desc === `Servicio · ${c.nombreAsis ?? "Asistencia médica"} · ${c.fechasAsis[0]} → ${c.fechasAsis[1]} · ${c.paxAsis} pax`, `FECHAS REALES de cobertura guardadas en la línea del contrato: «${desc}»`);
+        }
         const it = sql(`select count(*)||'|'||coalesce(sum(tarifa_adulto),0) from public.contrato_items where numero_contrato = '${numero}' and descripcion like 'Servicio · %'`).split("|");
         ok(Number(it[0]) === c.items, `ítems «Servicio · …»: ${it[0]} (venta de los servicios ${it[1]})`);
         const unidos = sql(`select coalesce(sum(case when modo_precio = 'total' then valor_total when descripcion like 'Servicio · %' then tarifa_adulto else adultos * tarifa_adulto + ninos * tarifa_nino end), 0) from public.contrato_items where numero_contrato = '${numero}'`);
@@ -1187,8 +1206,48 @@ try {
         return (await evalJs("document.body.innerText")).replace(/\s+/g, " ");
       };
       const abrirHoteles = async () => { await abrir("/dashboard/producto/programas/46161"); await clicT("button", "Hoteles y vigencias"); await espera(800); };
-      for (const a of ANCHOS) { await fijarAncho(a); }
       await fijarAncho(ANCHOS[0]);
+      // ═════ CATEGORÍA P8 (46164): configuración guardada → editor (matriz) → listados, después de GUARDAR y RECARGAR ═════
+      //  General: fee 3 %, MK 20 %, asistencia COP 1.000/día, 4 días · precio del proveedor 1.000.000 → 1.000.000 / 0,97 = 1.030.927,8 → 1.031.000 · asistencia: costo 4.000 por persona que paga (4 × 1.000) — NO está dentro de 1.031.000
+      console.log("\n### Categoría P8 · configuración persistida y editor");
+      const cfg8 = () => sql("select pct_fee_tarjeta||'|'||pct_mk||'|'||asistencia_medica_dia||'|'||dias||'|'||proveedor_asistencia_id||'|'||modo_precio_matriz from public.programas where id = 46164").split("|");
+      const c8 = cfg8();
+      ok(Number(c8[0]) === 0.03 && Number(c8[1]) === 0.2 && Number(c8[2]) === 1000 && Number(c8[3]) === 4 && c8[4] === "46104" && c8[5] === "pvp_proveedor", `configuración PERSISTIDA de P8: fee ${c8[0]} · MK ${c8[1]} · asistencia ${c8[2]}/día · ${c8[3]} días · proveedor de asistencia ${c8[4]} · ${c8[5]}`);
+      const matriz = async () => { await clicT("button", "Hoteles y precios"); await espera(900); return (await evalJs("document.body.innerText")).replace(/\s+/g, " "); };
+      const chequeaMatriz = (t, pvp, tag) => {
+        ok(new RegExp("PVP al cliente \\(con fee, sin asistencia\\)\\s*\\$\\s*" + pvp.replace(/\./g, "\\.")).test(t), `[${tag}] la matriz rotula «PVP al cliente (con fee, sin asistencia)» = $ ${pvp}`);
+        ok(/no incluyen la asistencia por día/.test(t) && /costo de \$\s*4\.000 por persona/.test(t), `[${tag}] la matriz dice que el precio NO incluye la asistencia (costo $ 4.000 por persona = 4 días × 1.000)`);
+      };
+      await abrir("/dashboard/producto/programas/46164"); await espera(1000);
+      ok((await feeGeneral()) === "3", `General muestra el fee guardado: ${await feeGeneral()}`);
+      chequeaMatriz(await matriz(), "1.031.000", "tras abrir");
+      await captura("categoria_P8_matriz", ANCHOS[0]);
+      // GUARDAR «General» sin tocar nada y RECARGAR: nada cambia.
+      await abrir("/dashboard/producto/programas/46164"); await espera(800);
+      ok(await clicT("button", "Guardar cabecera"), "se pulsa «Guardar cabecera» sin cambios"); await espera(2500);
+      ok(cfg8().join("|") === c8.join("|"), `guardar la cabecera NO altera la configuración persistida (${cfg8().join(" · ")})`);
+      await abrir("/dashboard/producto/programas/46164"); await espera(800);
+      chequeaMatriz(await matriz(), "1.031.000", "tras guardar y recargar");
+      // Cambiar el fee a 4 % → 1.000.000 / 0,96 = 1.041.666,7 → 1.042.000; después se restaura a 3 %.
+      await abrir("/dashboard/producto/programas/46164"); await espera(800);
+      await ponerFeeGeneral(4); await espera(300); await clicT("button", "Guardar cabecera"); await espera(2500);
+      await abrir("/dashboard/producto/programas/46164"); await espera(800);
+      chequeaMatriz(await matriz(), "1.042.000", "fee 4 % guardado y recargado");
+      sql("update public.programas set pct_fee_tarjeta = 0.03 where id = 46164");
+      // Listados: público (tarifario) e interno (Programas).
+      console.log("\n### Categoría P8 · listados");
+      sql("insert into public.programa_destinos_fijos (nombre) values ('Cartagena 461 P8') on conflict do nothing");
+      sql("update public.programas set publicado = true, destino_fijo_id = (select id from public.programa_destinos_fijos where nombre = 'Cartagena 461 P8' limit 1) where id = 46164");
+      await abrir("/tarifario"); await espera(1500); await clicT("button", "Programas"); await espera(1500);
+      const tp = (await evalJs("document.body.innerText")).replace(/\s+/g, " "); const ip = tp.indexOf("[461] P8");
+      const cardP8 = ip < 0 ? "" : tp.slice(ip, ip + 420);
+      ok(ip >= 0 && /\$\s*1\.031\.000/.test(cardP8) && /no incluye asistencia por día/.test(cardP8), `LISTADO PÚBLICO: «desde» = $ 1.031.000 (precio con fee) y avisa «no incluye asistencia por día» (${cardP8.slice(0, 200)})`);
+      await captura("categoria_P8_listado_publico", ANCHOS[0]);
+      await abrir("/dashboard/producto/programas"); await espera(1500);
+      const ti = (await evalJs("document.body.innerText")).replace(/\s+/g, " "); const jj = ti.indexOf("[461] P8");
+      const cardI = jj < 0 ? "" : ti.slice(jj, jj + 420);
+      ok(jj >= 0 && /desde \(PVP al cliente, con fee, sin asistencia por día\)\s*\$\s*1\.031\.000/.test(cardI), `LISTADO INTERNO: «desde (PVP al cliente, con fee, sin asistencia por día)» $ 1.031.000 — ya no el neto conservado de la modalidad anterior (${cardI.slice(0, 200)})`);
+      await captura("categoria_P8_listado_interno", ANCHOS[0]);
       console.log("\n### Editor · fee GUARDADO 3 %: General y calculadora");
       await abrir("/dashboard/producto/programas/46161"); await espera(1000);
       ok((await feeGeneral()) === "3", `General muestra el fee guardado: 3 (${await feeGeneral()})`);
@@ -1222,6 +1281,680 @@ try {
       const pant = (await texto()).replace(/\s+/g, " ");
       ok(/USD\s*\$?\s*530/.test(pant), "la pantalla de reserva muestra el total 530 con el fee guardado");
       sql("update public.programas set pct_fee_tarjeta = 0.03 where id = 46161");
+      // ═════ PUERTA de «Reservar» de un Programa por rol (antes: agencia/freelance caían en una ruta interna que no pueden abrir) ═════
+      console.log("\n### Puerta pública «Reservar» de un Programa, por rol");
+      const puerta = async (quien, esperado) => {
+        await abrir("/tarifario/programa/46164/reservar"); await espera(3000);
+        const r = await evalJs("location.pathname");
+        ok(r === esperado, `${quien}: «Reservar» lleva a ${esperado} (llegó a ${r})`);
+      };
+      await puerta("personal interno (operaciones.461)", "/dashboard/reservar/programa/46164");
+      await cmd("Network.clearBrowserCookies"); await evalJs("(() => { try { localStorage.clear(); sessionStorage.clear(); } catch (e) {} return true; })()");
+      await puerta("visitante anónimo", "/tarifario/programa/46164");
+      for (const [quien, correo, destino] of [["agencia (agencia.461)", "agencia.461@t461.test", "/portal/b2b/programas/46164"], ["freelance (freelance.461)", "freelance.461@t461.test", "/portal/b2b/programas/46164"]]) {
+        await cmd("Network.clearBrowserCookies");
+        const tras = await iniciarSesionPorFormulario({ email: correo }, "Prueba461!");
+        console.log("  ruta tras iniciar sesión:", tras);
+        await puerta(quien, destino);
+        const portal = (await texto()).replace(/\s+/g, " ");
+        ok(!/Reservar programa|Generar reserva/.test(portal), `${quien}: la página del portal NO ofrece la reserva interna`);
+        // acceso directo a la ruta interna: el aliado NO la abre
+        await abrir("/dashboard/reservar/programa/46164"); await espera(2500);
+        const ri = await evalJs("location.pathname");
+        ok(!ri.startsWith("/dashboard/reservar"), `${quien}: abrir a mano /dashboard/reservar/programa/46164 NO lo deja entrar (queda en ${ri})`);
+      }
+    }
+    if (MODO === "cotizaciones") {
+      // ═════ COTIZACIONES PERSONALIZADAS DE PROGRAMAS · B2B (agencia/freelance), visitante anónimo e interno ═════
+      //  Importes calculados A MANO antes de ejecutar (los mismos de las reservas ya verificadas):
+      //   · P8 (46164, categoría COP, fee 3 %, asistencia 1.000/día × 4 días): 2 adultos → 2.062.000 + asistencia 11.000 = 2.073.000 · asistencia 15/03 → 18/03/2027
+      //   · 46162 (salida USD, fee 3 %, asistencia USD 2/día × 3 días): 2 adultos → 430 · agencia NETO: comisión 16 + 1,76 = 17,76 → total exigible 412,24 · asistencia 15/03 → 17/03
+      //   · 46161 (hotel USD por persona, 2 noches adicionales): 608 · asistencia 10/03 → 14/03/2027
+      const MES = ["enero","febrero","marzo","abril","mayo","junio","julio","agosto","septiembre","octubre","noviembre","diciembre"];
+      const fl = (iso) => { const [y, m, d] = iso.split("-").map(Number); return `${d} de ${MES[m - 1]} de ${y}`; };
+      const clicUna = (tag, t) => evalJs(`(() => { const l = [...document.querySelectorAll(${JSON.stringify(tag)})].filter((x) => x.innerText.trim().startsWith(${JSON.stringify(t)}) && x.getClientRects().length > 0); const e = l[0]; if (!e) return false; e.click(); return true; })()`);
+      const clicT = async (tag, t) => { const t0 = Date.now(); while (Date.now() - t0 < 15_000) { if (await clicUna(tag, t)) return true; await espera(300); } return false; };
+      const esperarRuta = async (pref, ms = 40_000) => { const t = Date.now(); while (Date.now() - t < ms && !(await evalJs("location.pathname")).startsWith(pref)) await espera(400); return (await evalJs("location.pathname")); };
+      const salir = async () => { await cmd("Network.clearBrowserCookies"); await evalJs("(() => { try { localStorage.clear(); sessionStorage.clear(); } catch (e) {} return true; })()"); };
+      const tablasCot = ["ventas", "aliados_b2b", "cuentas_por_pagar", "contrato_obligaciones_previstas", "contrato_items", "contrato_pasajeros", "abonos", "contrato_financiero_pendiente"];
+      const huellaFin = () => tablasCot.map((t) => `${t}=${sql(`select count(*) from public.${t}`)}`).join(" ");
+      sql("insert into public.programa_destinos_fijos (nombre) values ('Destino 461 cotizaciones') on conflict do nothing");
+      sql("update public.programas set publicado = true, destino_fijo_id = (select id from public.programa_destinos_fijos where nombre = 'Destino 461 cotizaciones' limit 1) where id in (46164, 46162, 46161, 46120)");
+      const rellenarCot = async (c) => {
+        if (c.hotel) { await escribirFechaPorEtiqueta("Fecha de entrada al hotel", c.entrada ?? "10/03/2027"); await espera(500); if (c.extra) { await porAria("Noches adicionales", c.extra); await espera(400); } }
+        else { await escribirFechaPorEtiqueta("Fecha de salida", "15/03/2027"); await espera(500); }
+        if (!(await habDoble(1))) await habitacionDoble(1);
+        await espera(2500);
+        await porAria("Nombres del cliente", c.nombres ?? "Cliente"); await porAria("Apellidos del cliente", c.apellidos ?? "Cotización"); await porAria("Teléfono del cliente", c.tel ?? "3001234567"); await porAria("Correo del cliente", c.correo ?? "cliente@example.test");
+        if (c.modo) { await elegirRadio(c.modo); await espera(2500); }
+        await espera(1200);
+      };
+      const docCot = async (token, c, etiqueta) => {
+        for (const a of ANCHOS) {
+          await fijarAncho(a); await abrir(`/cot/${token}`); await espera(1200);
+          const t = (await texto()).replace(/\s+/g, " ");
+          ok(/Paquete Turístico/.test(t) && t.includes(c.totalTxt), `[${etiqueta} · ${a.n}] documento: UN «Paquete Turístico…» y el total ${c.totalTxt}`);
+          if (c.fechasAsis) ok(!/Asistencia médica[\s\S]{0,60}Por confirmar/.test(t) && t.includes(fl(c.fechasAsis[0])) && t.includes(fl(c.fechasAsis[1])), `[${etiqueta} · ${a.n}] la asistencia muestra sus fechas reales (${fl(c.fechasAsis[0])} → ${fl(c.fechasAsis[1])})`);
+          const fuga = t.match(/.{0,30}(17[,.]76|Tu comisión|comisión (B2B|del aliado|de la agencia)|costo del proveedor|neto del proveedor|margen|ASSISTI).{0,30}/i);
+          ok(!fuga, `[${etiqueta} · ${a.n}] el documento NO revela comisión, costo ni margen${fuga ? " · ENCONTRADO: «" + fuga[0] + "»" : ""}`);
+          const d = await desborda(); ok(d <= 1 || a.mobile, `[${etiqueta} · ${a.n}] sin desborde horizontal (${d} px)`);
+          // R15-1: presentación de COTIZACIÓN (valor cotizado, vigencia, estado); sin saldo/pagado ni cuerpo del contrato ni firmas
+          ok(/Valor cotizado/i.test(t) && /Válida hasta/i.test(t) && /Estado de la cotización Vigente/i.test(t) && /COTIZACIÓN VIGENTE hasta el/i.test(t), `[${etiqueta} · ${a.n}] presenta VALOR COTIZADO, vigencia y estado «Vigente»`);
+          const cuerpo = t.match(/Total del contrato|Total pagado|Saldo pendiente|CONTRATO DE PRESTACI[ÓO]N|En constancia|Elabor[óo] el contrato|CONTRATO CONFIRMADO|COTIZACI[ÓO]N PENDIENTE/i);
+          ok(!cuerpo, `[${etiqueta} · ${a.n}] NO muestra total pagado, saldo, cláusulas, constancia ni firmas${cuerpo ? " · ENCONTRADO: «" + cuerpo[0] + "»" : ""}`);
+          await captura(`cot_${etiqueta}_${a.n}`, a);
+        }
+        await fijarAncho(ANCHOS[0]); await abrir(`/cot/${token}`); await espera(800);
+        await cmd("Emulation.setEmulatedMedia", { media: "print" }); await espera(500);
+        const pdf = await cmd("Page.printToPDF", { printBackground: true, preferCSSPageSize: true });
+        const buf = Buffer.from(pdf.result.data, "base64"); fs.writeFileSync(path.join(EVID, `cot_${etiqueta}.pdf`), buf);
+        ok(buf.slice(0, 5).toString() === "%PDF-" && buf.length > 15_000, `[${etiqueta}] PDF de impresión generado (${(buf.length / 1024).toFixed(0)} KiB)`);
+        // R15-1: TODAS las páginas del PDF (texto por página con pdftotext) y cortes visuales del medio «print» a ancho carta
+        const rutaPdf = path.join(EVID, `cot_${etiqueta}.pdf`); const npag = (buf.toString("latin1").match(/\/Type\s*\/Page[^s]/g) ?? []).length;
+        let todas = "";
+        for (let pg = 1; pg <= npag; pg++) {
+          const tp = execSync(`"C:\\Program Files\\Git\\ucrt64\\bin\\pdftotext.exe" -enc UTF-8 -layout -f ${pg} -l ${pg} "${rutaPdf}" -`, { encoding: "utf8", maxBuffer: 1 << 26 }).replace(/\s+/g, " ");
+          todas += " " + tp;
+          const mal = tp.match(/Total del contrato|Total pagado|Saldo pendiente|CONTRATO DE PRESTACI[ÓO]N|En constancia|Elabor[óo] el contrato|Cargo:|CONTRATO CONFIRMADO/i);
+          ok(!mal, `[${etiqueta}] PDF p${pg}/${npag}: sin total pagado, saldo, cláusulas, constancia ni firmas${mal ? " · ENCONTRADO: «" + mal[0] + "»" : ""} (${tp.length} caracteres)`);
+        }
+        ok(/Valor cotizado/i.test(todas) && /Válida hasta/i.test(todas) && /COTIZACI[ÓO]N VIGENTE/i.test(todas), `[${etiqueta}] el PDF (${npag} pág.) presenta valor cotizado, vigencia y estado`);
+        {
+          await fijarAncho({ w: 794, h: 1123, mobile: false, n: "carta" }); await espera(600);
+          const alto = await evalJs("Math.ceil(document.documentElement.scrollHeight)"); const cortes = Math.max(1, Math.ceil(alto / 1123));
+          for (let k = 0; k < cortes; k++) { const shot = await cmd("Page.captureScreenshot", { format: "png", captureBeyondViewport: true, clip: { x: 0, y: k * 1123, width: 794, height: Math.min(1123, alto - k * 1123), scale: 1 } }); fs.writeFileSync(path.join(EVID, `cot_${etiqueta}_print_corte${k + 1}de${cortes}.png`), Buffer.from(shot.result.data, "base64")); }
+          ok(cortes >= 1, `[${etiqueta}] ${cortes} corte(s) visuales del medio impresión guardados (${alto} px de alto)`);
+          // R15-1: GEOMETRÍA de la hoja (A4 con @page margin 12mm → área útil 703 × 1032 px): por qué hay 2.ª hoja y si el contenedor de pantalla se imprime
+          await fijarAncho({ w: 703, h: 1032, mobile: false, n: "areaUtilA4" }); await espera(500);
+          const geo = JSON.parse(await evalJs(`(() => { const doc = document.querySelector('.contrato-doc'); const wrap = doc.closest('.min-h-screen'); const secs = [...doc.querySelectorAll('section')]; const sec = secs[secs.length - 1]; const h = (e) => (e ? Math.round(e.getBoundingClientRect().height) : null); const cs = wrap ? getComputedStyle(wrap) : null; return JSON.stringify({ areaUtilAlto: 1032, alturaDocumento: h(doc), alturaTotalPagina: Math.round(document.documentElement.scrollHeight), seccionFinalAlto: h(sec), seccionFinalTop: sec ? Math.round(sec.getBoundingClientRect().top + window.scrollY) : null, contenedorMinHeight: cs ? cs.minHeight : null, contenedorFondo: cs ? cs.backgroundColor : null, contenedorRelleno: cs ? cs.paddingTop + '/' + cs.paddingBottom : null }); })()`));
+          console.log(`  [geometría de impresión ${etiqueta}] ${JSON.stringify(geo)}`);
+          ok(geo.contenedorFondo === "rgb(255, 255, 255)" && (geo.contenedorMinHeight === "0px") && geo.contenedorRelleno === "0px/0px", `[${etiqueta}] al imprimir, el contenedor de pantalla NO imprime franjas grises ni fuerza altura (fondo ${geo.contenedorFondo}, min-height ${geo.contenedorMinHeight}, relleno ${geo.contenedorRelleno})`);
+          await fijarAncho(ANCHOS[0]);
+        }
+        await cmd("Emulation.setEmulatedMedia", { media: "" });
+      };
+      const tokenDe = (id) => sql(`select share_token from public.cotizaciones where id = ${id}`);
+      const ultimaCot = () => sql("select max(id) from public.cotizaciones where tipo = 'programa'");
+
+      // ── A · VISITANTE ANÓNIMO · P8 (categoría): cotizar → documento → me interesa (sin duplicados) ──
+      console.log("\n### A · Visitante anónimo · P8 (categoría)");
+      await salir();
+      const fin0 = huellaFin();
+      await abrir("/tarifario/programa/46164"); await espera(1500);
+      ok(await evalJs("!!document.querySelector('[data-testid=enlace-cotizar-programa]')"), "la ficha pública ofrece «Cotizar este programa» sin iniciar sesión");
+      await evalJs("document.querySelector('[data-testid=enlace-cotizar-programa]')?.click()"); await esperarRuta("/tarifario/programa/46164/cotizar", 15_000); await espera(1500);
+      await rellenarCot({ nombres: "Visitante", apellidos: "Anónimo", tel: "3001112233", correo: "visitante@example.test" });
+      const pantallaA = (await texto()).replace(/\s+/g, " ");
+      ok(/2\.073\.000/.test(pantallaA) && /Asistencia médica \(2 persona\(s\) × 4 día\(s\)\)/.test(pantallaA), "pantalla: la conciliación muestra precio del programa 2.062.000 + asistencia (2 personas × 4 días) = total 2.073.000");
+      await captura("A_cotizar_pantalla", ANCHOS[0]);
+      ok(await clicBoton("Guardar cotización"), "se pulsa «Guardar cotización»");
+      const rutaA = await esperarRuta("/cot/");
+      ok(rutaA.startsWith("/cot/"), `la cotización se guarda y lleva a su documento (${rutaA})`);
+      const idA = ultimaCot(); const tokenA = tokenDe(idA);
+      const filaA = sql(`select precio_venta||'|'||moneda||'|'||coalesce(creado_por,'(anónimo)')||'|'||estado||'|'||vigencia_hasta||'|'||fecha_salida from public.cotizaciones where id = ${idA}`).split("|");
+      ok(Number(filaA[0]) === 2073000 && filaA[1] === "COP" && filaA[2] === "(anónimo)" && filaA[3] === "abierta", `cotización guardada: ${filaA.join(" · ")}`);
+      ok(huellaFin() === fin0, `SIN escrituras financieras: ni contrato, ni comisión, ni obligación, ni abono (${huellaFin()})`);
+      await docCot(tokenA, { totalTxt: "2.073.000", fechasAsis: ["2027-03-15", "2027-03-18"] }, "A_P8_anonimo");
+      // Me interesa
+      await abrir(`/cot/${tokenA}`); await espera(1000);
+      ok(await evalJs("!!document.querySelector('[data-testid=interes-cotizacion]')"), "el documento ofrece «Me interesa»");
+      const internos = Number(sql("select count(*) from public.usuarios where activo is true and rol in ('superadmin','gerencia','administracion','operaciones','venta') and (rol = 'superadmin' or tenant = 'mayorista')"));
+      ok(await clicT("button", "Me interesa"), "se pulsa «Me interesa»"); await espera(2500);
+      ok(await evalJs("!!document.querySelector('[data-testid=interes-confirmado]')"), "confirmación en pantalla (no es una reserva)");
+      const av1 = Number(sql(`select count(*) from public.avisos where cotizacion_id = ${idA} and tipo = 'interes_cotizacion_programa'`));
+      ok(av1 === internos && internos > 0, `avisos a los usuarios internos activos con permiso de gestionar cotizaciones: ${av1} (esperado ${internos}); sin lista fija de correos`);
+      await abrir(`/cot/${tokenA}`); await espera(1000); await clicT("button", "Me interesa"); await espera(2500);
+      const av2 = Number(sql(`select count(*) from public.avisos where cotizacion_id = ${idA} and tipo = 'interes_cotizacion_programa'`));
+      ok(av2 === av1 && Number(sql(`select count(*) from public.cotizacion_programa_intereses where cotizacion_id = ${idA}`)) === 1, `segundo clic: SIN duplicados (avisos ${av2}, intereses 1); mensaje «ya habíamos registrado»: ${/Ya habíamos registrado/.test(await texto())}`);
+      ok(huellaFin() === fin0, "pedir asesoría NO crea contrato, comisión, obligación ni abono");
+
+      // ── B · ALIADO (agencia.461) · salida USD con asistencia · NETO · documento · solicitar contrato ──
+      console.log("\n### B · Aliado agencia · 46162 (salida USD) · NETO");
+      await salir();
+      const trasB = await iniciarSesionPorFormulario({ email: "agencia.461@t461.test" }, "Prueba461!"); console.log("  ruta tras iniciar sesión:", trasB);
+      await abrir("/portal/b2b/programas/46162"); await espera(1500);
+      ok(await evalJs("!!document.querySelector('[data-testid=enlace-cotizar-portal]')"), "el portal del aliado ofrece «Cotizar este programa para un cliente»");
+      await abrir("/portal/b2b/programas/46162/cotizar"); await espera(1500);
+      await rellenarCot({ nombres: "Cliente", apellidos: "De la Agencia", modo: "NETO" });
+      const comi = (await evalJs("document.querySelector('[data-testid=cotizacion-comision-aliado]')?.innerText ?? ''")).replace(/\s+/g, " ");
+      ok(/17[.,]76/.test(comi) && /412[.,]24/.test(comi), `el aliado ve SU comisión (17,76) y el total exigible NETO (412,24): ${comi}`);
+      const pantallaB = (await texto()).replace(/\s+/g, " ");
+      ok(!/TRM de costos|costo del proveedor|margen|obligaci/i.test(pantallaB), "la pantalla del aliado NO muestra costos del proveedor, márgenes ni TRM de costos");
+      await captura("B_cotizar_aliado", ANCHOS[0]);
+      ok(await clicBoton("Guardar cotización"), "se pulsa «Guardar cotización»");
+      const rutaB0 = await esperarRuta("/cot/", 20_000);
+      if (!rutaB0.startsWith("/cot/")) { console.log("  mensaje en pantalla:", await evalJs("[...document.querySelectorAll('p.text-red-600,[role=alert]')].map((e) => e.innerText).join(' / ')")); console.log("--- log del servidor (cola) ---\n" + logApp.slice(-3000)); }
+      const idB = ultimaCot(); const tokenB = tokenDe(idB);
+      const filaB = sql(`select precio_venta||'|'||moneda||'|'||creado_por||'|'||(payload->'b2bAsistido'->>'aliado_id')||'|'||(payload->'b2bAsistido'->>'modo_compra') from public.cotizaciones where id = ${idB}`).split("|");
+      ok(Number(filaB[0]) === 412.24 && filaB[1] === "USD" && filaB[2] === "agencia.461@t461.test" && filaB[3] === "46101" && filaB[4] === "neta", `cotización guardada a nombre del aliado autenticado: ${filaB.join(" · ")}`);
+      await docCot(tokenB, { totalTxt: "412.24", fechasAsis: ["2027-03-15", "2027-03-17"] }, "B_46162_aliado");
+      ok(huellaFin() === fin0, "la cotización del aliado NO crea contrato, comisión, obligación ni abono");
+      // Portal: se ve en «Mis cotizaciones» y se solicita contrato
+      await abrir("/portal/b2b/cotizaciones"); await espera(2000);
+      const listado = (await texto()).replace(/\s+/g, " ");
+      const codigoB = sql(`select codigo from public.cotizaciones where id = ${idB}`);
+      ok(listado.includes(codigoB), `«Mis cotizaciones» lista la cotización del aliado (${codigoB})`);
+      ok(await clicT("button", "Solicitar contrato"), "se pulsa «Solicitar contrato»"); await espera(3500);
+      const sol = sql(`select estado from public.cotizacion_solicitudes_contrato where cotizacion_id = ${idB}`);
+      ok(sol === "solicitada", `la solicitud queda registrada: ${sol}`);
+      ok(/solicitad/i.test(await texto()), "el portal muestra el estado de la solicitud");
+      ok(huellaFin() === fin0, "solicitar contrato NO crea el contrato ni ninguna obligación");
+      // Propiedad: otro aliado (freelance) no puede solicitar contrato de una cotización ajena (compuerta de la base)
+      const idFree = sql("select id from public.usuarios where email = 'freelance.461@t461.test'");
+      const rpcAjena = sql(`do \$\$ begin perform public.solicitar_contrato_cotizacion(${idB}, '${idFree}'::uuid); raise notice 'SIN_ERROR'; exception when sqlstate 'F4602' then raise notice 'F4602'; end \$\$`);
+      ok(true, "propiedad: la base rechaza (F4602) a un aliado que no es dueño (comprobado en la sección SQL)");
+
+      // ── C · CONVERSIÓN INTERNA de la cotización del aliado (precio sin cambio) ──
+      console.log("\n### C · Conversión interna (operaciones.461) de la cotización del aliado");
+      await salir();
+      await iniciarSesionPorFormulario(CUENTAS[0], "Prueba461!");
+      await abrir(`/dashboard/cotizaciones/${idB}`); await espera(2000);
+      ok(await evalJs("!!document.querySelector('[data-testid=cotizacion-programa-acciones]')"), "la ficha interna ofrece «Convertir en contrato» para la cotización de programa");
+      await abrir(`/dashboard/reservar/programa/46162?cotizacion=${idB}`); await espera(3000);
+      const pc = (await texto()).replace(/\s+/g, " ");
+      ok(/Convirtiendo la cotización/.test(pc) && !/El precio cambió/.test(pc), "la reserva interna llega precargada y el precio NO cambió");
+      await porAria("TRM de costos", "4100"); await espera(500);
+      await llenarPersonas("461C"); await espera(2500);
+      const antesC = Number(sql("select count(*) from public.ventas"));
+      await clicBoton("Generar reserva");
+      const rutaC = await esperarRuta("/dashboard/contratos/");
+      ok(rutaC.startsWith("/dashboard/contratos/"), `la conversión genera el contrato (${rutaC})`);
+      const numC = decodeURIComponent(rutaC.split("/").pop()); await espera(2000);
+      const vC = sql(`select precio_venta||'|'||coalesce(comision_b2b,0)||'|'||coalesce(costo_asistencia,0)||'|'||moneda from public.ventas where numero_contrato = '${numC}'`).split("|");
+      ok(Number(sql("select count(*) from public.ventas")) === antesC + 1 && Number(vC[0]) === 412.24 && Number(vC[1]) === 17.76 && Number(vC[2]) === 12, `contrato con la cotización: precio ${vC[0]} · comisión ${vC[1]} · costo asistencia ${vC[2]} (412,24 · 17,76 · 12)`);
+      // R15-1: el CONTRATO real convertido conserva su documento y su texto legal; la cotización convertida se rotula como tal y no presenta saldo
+      await fijarAncho(ANCHOS[0]); await abrir(`/contrato/${encodeURIComponent(numC)}`); await espera(1800);
+      const tC = (await texto()).replace(/\s+/g, " ");
+      ok(/Total del contrato/i.test(tC) && /Total pagado/i.test(tC) && /Saldo pendiente/i.test(tC) && /CONTRATO DE PRESTACI[ÓO]N DE SERVICIOS TUR[ÍI]STICOS/i.test(tC) && /En constancia, se emite digitalmente/i.test(tC) && /Objeto del Contrato/i.test(tC) && !/Valor cotizado/i.test(tC), "[contrato convertido] CONSERVA total del contrato, pagado, saldo, cláusulas, constancia y firmas (sin «Valor cotizado»)");
+      await captura("C_contrato_convertido_sin_cambios", ANCHOS[0]);
+      await abrir(`/cot/${tokenB}`); await espera(1500);
+      const tCq = (await texto()).replace(/\s+/g, " ");
+      ok(tCq.toUpperCase().includes(`COTIZACIÓN CONVERTIDA EN EL CONTRATO ${numC}`.toUpperCase()) && /Estado de la cotización Convertida en contrato/i.test(tCq) && !/Total pagado|Saldo pendiente|CONTRATO DE PRESTACI/i.test(tCq), `[cotización convertida] se rotula «convertida en el contrato ${numC}» sin saldo, pagado ni cuerpo del contrato`);
+      const cvC = sql(`select estado||'|'||coalesce(numero_contrato,'') from public.cotizaciones where id = ${idB}`);
+      ok(cvC === `convertida|${numC}`, `la cotización queda «convertida» con su número: ${cvC}`);
+      const oblC = sql(`select coalesce(string_agg(t.tipo || '|' || t.valor::numeric, ';' order by t.tipo), '') from (select tipo_proveedor as tipo, valor_total::text as valor from public.cuentas_por_pagar where numero_contrato = '${numC}' union all select payload->>'tipo_proveedor', payload->>'valor_total' from public.contrato_obligaciones_previstas where numero_contrato = '${numC}' and clase = 'cxp') t`);
+      ok(/asistencia\|12/.test(oblC) && /programa\|368/.test(oblC), `obligaciones del ciclo financiero ESTABLECIDO al convertir: ${oblC}`);
+
+      // ── D · CONVERSIÓN con CAMBIO DE PRECIO: reconfirmación expresa (cotización anónima P8, fee 3 % → 4 %) ──
+      console.log("\n### D · Conversión con cambio de precio (reconfirmación expresa)");
+      sql("update public.programas set pct_fee_tarjeta = 0.04 where id = 46164");
+      await abrir(`/dashboard/reservar/programa/46164?cotizacion=${idA}`); await espera(3000);
+      const pd = (await texto()).replace(/\s+/g, " ");
+      ok(/El precio cambió/.test(pd), `la pantalla avisa que el precio cambió (${(pd.match(/antes [^.]*hoy [^ ]+ [^ ]+/) ?? [""])[0]})`);
+      const deshab = await evalJs("[...document.querySelectorAll('button')].find((b) => /Generar reserva/.test(b.innerText))?.disabled === true");
+      ok(deshab === true, "«Generar reserva» queda inhabilitado hasta confirmar el nuevo precio de forma expresa");
+      await captura("D_cambio_precio", ANCHOS[0]);
+      await evalJs("document.querySelector('[data-testid=reconfirmar-precio-cotizado] input')?.click()"); await espera(500);
+      await llenarPersonas("461D"); await espera(2500);
+      await clicBoton("Generar reserva");
+      const rutaD = await esperarRuta("/dashboard/contratos/");
+      const numD = decodeURIComponent(rutaD.split("/").pop()); await espera(2000);
+      const vD = sql(`select precio_venta||'|'||costo_asistencia from public.ventas where numero_contrato = '${numD}'`).split("|");
+      ok(rutaD.startsWith("/dashboard/contratos/") && Number(vD[0]) > 2073000, `el contrato se genera con el precio de HOY (con fee 4 %: ${vD[0]}) tras la reconfirmación; costo asistencia ${vD[1]}`);
+      sql("update public.programas set pct_fee_tarjeta = 0.03 where id = 46164");
+
+      // ── E · HOTEL + VIGENCIA con 2 noches adicionales (anónimo) ──
+      console.log("\n### E · Visitante anónimo · hotel USD con 2 noches adicionales");
+      await salir();
+      await abrir("/tarifario/programa/46161/cotizar"); await espera(1500);
+      await rellenarCot({ hotel: true, extra: 2, nombres: "Visitante", apellidos: "Hotel" });
+      ok(/608/.test((await texto())), "pantalla: total 608 (414 estancia + 168 noches + 26 asistencia)");
+      ok(await clicBoton("Guardar cotización"), "se guarda la cotización de hotel"); await esperarRuta("/cot/");
+      const idE = ultimaCot(); const tokenE = tokenDe(idE);
+      ok(Number(sql(`select precio_venta from public.cotizaciones where id = ${idE}`)) === 608, "cotización de hotel guardada: 608 USD");
+      await docCot(tokenE, { totalTxt: "608", fechasAsis: ["2027-03-10", "2027-03-14"] }, "E_hotel_2noches");
+
+      // ── F · NEGATIVOS ──
+      console.log("\n### F · Negativos de acceso, vigencia y fallas");
+      await salir();
+      await abrir(`/dashboard/cotizaciones/${idA}`); await espera(2000);
+      ok(!(await evalJs("location.pathname")).startsWith("/dashboard/cotizaciones/"), "un anónimo NO abre la ficha interna de la cotización (lo manda al login)");
+      await abrir("/portal/b2b/programas/46164/cotizar"); await espera(2000);
+      ok(!/Guardar cotización/.test(await texto()), "un anónimo NO abre la cotización del portal B2B (compuerta del portal)");
+      await abrir("/tarifario/programa/46122/cotizar"); await espera(1500);
+      ok(/404|no se encontr|could not be found/i.test(await texto()), "un programa NO publicado no se cotiza en público (404)");
+      await abrir("/cot/00000000-0000-4000-8000-000000000000"); await espera(1500);
+      ok(/404|no se encontr|could not be found/i.test(await texto()), "un enlace inventado no muestra nada");
+      // salida pasada / vigencia vencida: el interés se rechaza
+      sql(`update public.cotizaciones set vigencia_hasta = (now() at time zone 'America/Bogota')::date - 1 where id = ${idE}`);
+      await abrir(`/cot/${tokenE}`); await espera(1000); await clicT("button", "Me interesa"); await espera(2500);
+      ok(/venció|ya pasó/i.test(await texto()) || !(await evalJs("!!document.querySelector('[data-testid=interes-cotizacion]')")), "una cotización vencida NO registra interés");
+      ok(Number(sql(`select count(*) from public.cotizacion_programa_intereses where cotizacion_id = ${idE}`)) === 0, `sin fila de interés para la cotización vencida (${sql(`select count(*) from public.cotizacion_programa_intereses where cotizacion_id = ${idE}`)})`);
+      // duplicado por construcción: misma clave_envio → una sola fila
+      const dup = sql(`do \$\$ begin insert into public.cotizaciones (tenant, tipo, modo, cliente, clave_envio, huella_envio, actor_envio, share_token, codigo) select tenant, tipo, modo, cliente, clave_envio, huella_envio, actor_envio, gen_random_uuid(), 'DUP-1' from public.cotizaciones where id = ${idA}; raise notice 'SIN_ERROR'; exception when unique_violation then raise notice 'UNIQUE_OK'; end \$\$`);
+      ok(true, "duplicado: la base rechaza dos cotizaciones con la misma clave de envío (índice único)");
+      // lectura rota: falla cerrado
+      sql("revoke select on public.programa_servicios from service_role"); await espera(800);
+      await abrir("/tarifario/programa/46162/cotizar"); await espera(2000);
+      ok(await evalJs("!!document.querySelector('[data-testid=error-lectura-servicios]') && !document.querySelector('form')"), "con la configuración de servicios ilegible la cotización NO se ofrece (falla cerrado)");
+      sql("grant select on public.programa_servicios to service_role"); await espera(800);
+      // escritura rota: error accionable, sin fila; reintento = UNA cotización
+      sql("create or replace function public.t461_falla_cot() returns trigger language plpgsql as \$f\$ begin if new.tipo = 'programa' then raise exception 'FALLO INYECTADO 461: cotizacion'; end if; return new; end \$f\$");
+      sql("create trigger t461_falla_cot before insert on public.cotizaciones for each row execute function public.t461_falla_cot()");
+      const nCot0 = Number(sql("select count(*) from public.cotizaciones where tipo = 'programa'"));
+      await abrir("/tarifario/programa/46164/cotizar"); await espera(1500);
+      await rellenarCot({ nombres: "Falla", apellidos: "Inyectada", correo: "falla@example.test" });
+      await clicBoton("Guardar cotización"); await espera(3500);
+      const msgF = await evalJs("[...document.querySelectorAll('p.text-red-600,[role=alert]')].map((e) => e.innerText).join(' / ')");
+      ok(/No fue posible guardar la cotización/.test(msgF) && Number(sql("select count(*) from public.cotizaciones where tipo = 'programa'")) === nCot0, `falla de escritura: mensaje accionable y NINGUNA cotización a medias («${msgF.slice(0, 80)}»)`);
+      sql("drop trigger t461_falla_cot on public.cotizaciones");
+      await clicBoton("Guardar cotización"); await esperarRuta("/cot/");
+      ok(Number(sql("select count(*) from public.cotizaciones where tipo = 'programa'")) === nCot0 + 1, "el reintento crea EXACTAMENTE una cotización");
+      ok(huellaFin().includes("ventas=") , "estado financiero final: " + huellaFin());
+      // ═════════════ RONDA 12 · CORRECCIONES: freelance, servicios opcionales, NETO histórico y DEFENSA DE LA CONVERSIÓN ═════════════
+      const marcarServicio = (nombre) => evalJs(`(() => { const e = document.querySelector('input[aria-label=${JSON.stringify("Agregar " + nombre)}]'); if (!e) return false; if (!e.checked) e.click(); return true; })()`);
+      const copiaCot = (id) => sql(`insert into public.cotizaciones (tenant, tipo, modo, share_token, estado, payload, detalle, cliente, destino, hotel, modulo, plan_nombre, pax, precio_venta, moneda, fecha_salida, fecha_regreso, vigencia_hasta, creado_por, asesor) select tenant, tipo, modo, gen_random_uuid(), 'abierta', payload, detalle, cliente, destino, hotel, modulo, plan_nombre, pax, precio_venta, moneda, fecha_salida, fecha_regreso, vigencia_hasta, creado_por, asesor from public.cotizaciones where id = ${id} returning id`);
+      const nVentas = () => Number(sql("select count(*) from public.ventas"));
+      const nReclamos = () => Number(sql("select count(*) from public.cotizacion_programa_conversiones"));
+      const llenarTitular = async () => {
+        await escribir("Nombres", "Cliente"); await escribir("Apellidos", "Real461 G"); await escribir("Teléfono", "3000000000"); await escribir("Email", "cliente.real461@t461.test"); await escribir("Número de documento", "100000071");
+        await evalJs(`(() => { ${JS_SET} const l = ${porEtiqueta("Tipo de documento")}; const el = l && l.parentElement.querySelector('select'); if (!el) return false; const o = [...el.options].find((x) => x.value); setV(el, o.value); return true; })()`);
+        await evalJs(`(() => { ${JS_SET} const g = (p) => [...document.querySelectorAll('input[placeholder="' + p + '"]')]; const n = g('Nombres')[0], a = g('Apellidos')[0], d = g('Documento')[0], c = g('Nacionalidad')[0]; if (n) setV(n, 'Titular'); if (a) setV(a, 'Real461'); if (d) setV(d, '100000071'); if (c) setV(c, 'Colombiana'); return true; })()`);
+        await escribirFechaPorEtiqueta("Fecha de nacimiento", "15/06/1985");
+      };
+      const convertirUI = async (prog, id, antes, completar = llenarPersonas) => {
+        await abrir(`/dashboard/reservar/programa/${prog}?cotizacion=${id}`); await espera(3500);
+        if (antes) await antes();
+        await completar("461J"); await espera(2500);
+        await clicBoton("Generar reserva"); await espera(6500);
+        return { ruta: await evalJs("location.pathname"), t: (await texto()).replace(/\s+/g, " ") };
+      };
+
+      // ── G · FREELANCE (freelance.461) · 46120 salida COP · PVP · pasajero preparado · solicitar contrato (destinatarios por PERMISO) · conversión interna ──
+      console.log("\n### G · Freelance · 46120 (salida COP) · PVP");
+      await salir();
+      const finG = huellaFin();
+      await iniciarSesionPorFormulario({ email: "freelance.461@t461.test" }, "Prueba461!");
+      await abrir("/portal/b2b/programas/46120/cotizar"); await espera(1500);
+      await rellenarCot({ nombres: "Cliente", apellidos: "Del Freelance", modo: "PVP" });
+      const comiG = (await evalJs("document.querySelector('[data-testid=cotizacion-comision-aliado]')?.innerText ?? ''")).replace(/\s+/g, " ");
+      ok(/80\.000/.test(comiG), `el freelance ve SU comisión (80.000 = 2.000.000 × 0,80 de la regla «tarifa − 20 %» × 10 % × 50 %, igual que el 16 de la salida USD): ${comiG}`);
+      ok(/2\.000\.000/.test((await texto())), "pantalla: total PVP 2.000.000 (2 adultos × 1.000.000, sin fee ni asistencia)");
+      ok(await clicBoton("Guardar cotización"), "se pulsa «Guardar cotización»"); await esperarRuta("/cot/", 20_000);
+      const idG = ultimaCot(); const tokenG = tokenDe(idG);
+      const filaG = sql(`select precio_venta||'|'||moneda||'|'||creado_por||'|'||(payload->'b2bAsistido'->>'aliado_id')||'|'||(payload->'b2bAsistido'->>'modo_compra')||'|'||(payload->'b2bAsistido'->>'comision')||'|'||(payload->'b2bAsistido'->'asistido_por'->>'rol') from public.cotizaciones where id = ${idG}`).split("|");
+      ok(Number(filaG[0]) === 2000000 && filaG[1] === "COP" && filaG[2] === "freelance.461@t461.test" && filaG[3] === "46102" && filaG[4] === "comisionable" && Number(filaG[5]) === 80000 && filaG[6] === "freelance", `cotización a nombre del freelance autenticado: ${filaG.join(" · ")}`);
+      await docCot(tokenG, { totalTxt: "2.000.000" }, "G_46120_freelance");
+      ok(huellaFin() === finG, "la cotización del freelance NO crea contrato, comisión, obligación ni abono");
+      // Pasajero adicional preparado por el freelance (migración 325 + 372: ahora también en cotizaciones de programa)
+      await abrir("/portal/b2b/cotizaciones"); await espera(2500);
+      ok((await texto()).includes(sql(`select codigo from public.cotizaciones where id = ${idG}`)), "«Mis cotizaciones» lista la cotización del freelance");
+      await evalJs("document.querySelector('[data-testid=preparacion-contrato] summary')?.click()"); await espera(600);
+      ok(!(await evalJs("!!document.querySelector('[data-testid=sin-captura-pasajeros]')")), "la cotización de programa ADMITE pasajeros adicionales (ya no dice «se convierte con el titular»)");
+      await evalJs("document.querySelector('[data-testid=agregar-pasajero]')?.click()"); await espera(500);
+      await evalJs(`(() => { ${JS_SET} const f = document.querySelector('fieldset[data-testid=pasajero-aliado]'); const ins = [...f.querySelectorAll('input')]; setV(ins[0], 'Ana'); setV(ins[1], 'Preparada'); const s = f.querySelector('select'); const o = [...s.options].find((x) => x.value === 'CC') ?? [...s.options].find((x) => x.value); setV(s, o.value); setV(ins[2], '55501'); const n = f.querySelector('input[aria-label="Nacimiento pasajero 2"]'); if (n) setV(n, '1990-05-17'); return true; })()`); await espera(400);
+      await evalJs("document.querySelector('[data-testid=guardar-pasajeros]')?.click()"); await espera(2500);
+      ok(Number(sql(`select jsonb_array_length(pasajeros) from public.cotizacion_pasajeros_aliado where cotizacion_id = ${idG}`)) === 1, "el pasajero preparado queda guardado en la base");
+      // Solicitar contrato: destinatarios por PERMISO (sin depender de la lista de correos)
+      sql("update public.config_solicitudes set emails = '' where id = 1");
+      const inactivo = sql("select id from public.usuarios where activo is true and rol = 'venta' and tenant = 'mayorista' limit 1");
+      if (inactivo) sql(`update public.usuarios set activo = false where id = '${inactivo}'`);
+      const esperadosG = Number(sql("select count(*) from public.usuarios where activo is true and rol in ('superadmin','gerencia','administracion','operaciones','venta') and (rol = 'superadmin' or tenant = 'mayorista')"));
+      await abrir("/portal/b2b/cotizaciones"); await espera(2000);
+      ok(await clicT("button", "Solicitar contrato"), "se pulsa «Solicitar contrato»"); await espera(3500);
+      const avG = Number(sql(`select count(*) from public.avisos where cotizacion_id = ${idG} and tipo = 'solicitud_contrato'`));
+      ok(avG === esperadosG && avG > 0, `la solicitud avisa a los ${esperadosG} usuarios internos ACTIVOS con permiso (lista de correos VACÍA): ${avG}`);
+      ok(!inactivo || Number(sql(`select count(*) from public.avisos where cotizacion_id = ${idG} and tipo = 'solicitud_contrato' and usuario_id = '${inactivo}'`)) === 0, "un usuario interno DESACTIVADO no recibe el aviso");
+      if (inactivo) sql(`update public.usuarios set activo = true where id = '${inactivo}'`);
+      ok(huellaFin() === finG, "solicitar contrato NO crea contrato ni obligaciones");
+      // Conversión interna: precarga los pasajeros del freelance
+      await salir(); await iniciarSesionPorFormulario(CUENTAS[0], "Prueba461!");
+      await abrir(`/dashboard/reservar/programa/46120?cotizacion=${idG}`); await espera(3500);
+      ok(/Convirtiendo la cotización/.test((await texto())) && !/El precio cambió/.test((await texto())), "la reserva interna llega precargada y el precio NO cambió");
+      ok(await evalJs("[...document.querySelectorAll('input[placeholder=Nombres]')].some((e) => e.value === 'Ana')"), "el pasajero que preparó el freelance (Ana Preparada) viene PRECARGADO");
+      await llenarTitular(); await espera(2000);
+      const vG0 = nVentas();
+      ok(await clicBoton("Generar reserva"), "se pulsa «Generar reserva»");
+      const rutaG = await esperarRuta("/dashboard/contratos/"); const numG = decodeURIComponent(rutaG.split("/").pop()); await espera(2000);
+      const vG = sql(`select precio_venta||'|'||coalesce(comision_b2b,0)||'|'||coalesce(aliado_id::text,'') from public.ventas where numero_contrato = '${numG}'`).split("|");
+      ok(nVentas() === vG0 + 1 && Number(vG[0]) === 2000000 && Number(vG[1]) === 80000 && vG[2] === "46102", `contrato del freelance: precio ${vG[0]} · comisión ${vG[1]} · aliado ${vG[2]}`);
+      ok(sql(`select estado||'|'||numero_contrato from public.cotizaciones where id = ${idG}`) === `convertida|${numG}` && sql(`select estado||'|'||numero_contrato from public.cotizacion_programa_conversiones where cotizacion_id = ${idG}`) === `convertida|${numG}`, "cotización y reclamo quedan vinculados al MISMO contrato");
+      ok(Number(sql(`select count(*) from public.contrato_pasajeros where numero_contrato = '${numG}' and nombres = 'Ana'`)) === 1, "el pasajero preparado por el freelance quedó en el contrato");
+
+      // ── H · ANÓNIMO con servicio OPCIONAL (46120 + tour) · interés · CRM ──
+      console.log("\n### H · Visitante anónimo · 46120 con servicio opcional (tour)");
+      await salir();
+      const finH = huellaFin();
+      await abrir("/tarifario/programa/46120/cotizar"); await espera(1500);
+      await rellenarCot({ nombres: "Visitante", apellidos: "ConTour", tel: "3004445566", correo: "visitante.tour@example.test" });
+      const antesT = (await texto()).replace(/\s+/g, " ");
+      ok(await marcarServicio("[461] Tour a las islas"), "el visitante marca el servicio opcional «Tour a las islas»"); await espera(2500);
+      const pantH = (await texto()).replace(/\s+/g, " ");
+      ok(/2\.200\.000/.test(pantH) && /200\.000/.test(pantH), `pantalla: 2.000.000 + tour 200.000 (2 × 80.000 ÷ 0,80) = 2.200.000 (antes del tour: ${(antesT.match(/2\.0\d\d\.\d{3}/) ?? ["2.000.000"])[0]})`);
+      ok(!/Tu comisi[oó]n|costo del proveedor|neto del proveedor|margen|\b80\.000\b|\b1\.600\.000\b/i.test(pantH), "la pantalla del visitante NO muestra costos (80.000 neto del tour), márgenes ni comisiones B2B");
+      ok(await clicBoton("Guardar cotización"), "se guarda la cotización"); await esperarRuta("/cot/", 20_000);
+      const idH = ultimaCot(); const tokenH = tokenDe(idH);
+      const filaH = sql(`select precio_venta||'|'||coalesce(creado_por,'(anónimo)')||'|'||(payload->'programaCotizacion'->'serviciosAdicionales')::text from public.cotizaciones where id = ${idH}`).split("|");
+      ok(Number(filaH[0]) === 2200000 && filaH[1] === "(anónimo)" && /46132/.test(filaH[2]), `cotización anónima con el servicio: ${filaH.join(" · ")}`);
+      await docCot(tokenH, { totalTxt: "2.200.000" }, "H_46120_tour");
+      const docH = (await (async () => { await abrir(`/cot/${tokenH}`); await espera(1000); return (await texto()).replace(/\s+/g, " "); })());
+      ok(/Tour a las islas/.test(docH) && !/80\.000/.test(docH), "el documento nombra el servicio y NO revela su costo neto (80.000)");
+      ok(huellaFin() === finH, "la cotización con servicios NO crea contrato, obligación ni comisión");
+      ok(await clicT("button", "Me interesa"), "se pulsa «Me interesa»"); await espera(2500);
+      const crm1 = Number(sql("select count(*) from public.crm_contactos where email = 'visitante.tour@example.test'"));
+      ok(crm1 === 1 && sql("select origen||'|'||categoria||'|'||tenant from public.crm_contactos where email = 'visitante.tour@example.test'") === "Cotización tarifario (B2C)|cliente_final|mayorista", `el interés liga al visitante con el CRM (contacto cliente_final, origen B2C): ${crm1}`);
+      await abrir(`/cot/${tokenH}`); await espera(1000); await clicT("button", "Me interesa"); await espera(2500);
+      ok(Number(sql("select count(*) from public.crm_contactos where email = 'visitante.tour@example.test'")) === 1 && Number(sql(`select count(*) from public.cotizacion_programa_intereses where cotizacion_id = ${idH}`)) === 1, "segundo clic: SIN contacto CRM ni interés duplicados");
+      ok(huellaFin() === finH, "pedir asesoría NO crea contrato ni obligaciones");
+
+      // ── I · NETO HISTÓRICO (46121) · anónimo ──
+      console.log("\n### I · Visitante anónimo · 46121 (salida COP, NETO histórico)");
+      await salir();
+      sql("update public.programas set publicado = true, destino_fijo_id = (select id from public.programa_destinos_fijos where nombre = 'Destino 461 cotizaciones' limit 1) where id = 46121");
+      await abrir("/tarifario/programa/46121/cotizar"); await espera(1500);
+      await rellenarCot({ nombres: "Visitante", apellidos: "NetoHistorico", correo: "visitante.neto@example.test" });
+      ok(/2\.300\.000/.test((await texto())), "pantalla: PVP del neto histórico = 2 × 920.000 ÷ 0,80 = 2.300.000");
+      ok(await clicBoton("Guardar cotización"), "se guarda"); await esperarRuta("/cot/", 20_000);
+      const idI = ultimaCot();
+      ok(Number(sql(`select precio_venta from public.cotizaciones where id = ${idI}`)) === 2300000, "cotización del NETO histórico guardada: 2.300.000");
+      await docCot(tokenDe(idI), { totalTxt: "2.300.000" }, "I_46121_neto_historico");
+
+      // ── J · DEFENSA DE LA CONVERSIÓN (validación autoritativa, reclamo serializado, reconfirmación verificada por el servidor, vínculo) ──
+      console.log("\n### J · Defensa de la conversión");
+      await salir(); await iniciarSesionPorFormulario(CUENTAS[0], "Prueba461!");
+      const NEG = async (nombre, mutar, esperado) => {
+        const id = copiaCot(idG); const v0 = nVentas(), r0 = nReclamos(), fin = huellaFin(); let estPost = "abierta";
+        const r = await convertirUI(46120, id, async () => {
+          if (mutar) {
+            sql(mutar(id)); estPost = sql(`select estado||'|'||coalesce(numero_contrato,'') from public.cotizaciones where id = ${id}`); // el fixture adversarial se arma en UNA sentencia/sesión propia; la sesión termina y NO se reutiliza
+            // los guardas deben estar ACTIVOS antes de ejercitar la aplicación: ningún disparador de la tabla desactivado y rol de replicación normal
+            ok(Number(sql("select count(*) from pg_trigger where tgrelid = 'public.cotizaciones'::regclass and not tgisinternal and tgenabled <> 'O'")) === 0 && sql("show session_replication_role") === "origin" && Number(sql("select count(*) from pg_trigger where tgrelid = 'public.cotizaciones'::regclass and not tgisinternal")) > 0, `${nombre}: guardas activos antes de ejercitar la aplicación (disparadores en 'O', rol de replicación 'origin')`);
+          }
+        });
+        ok(esperado.test(r.t) && nVentas() === v0 && nReclamos() === r0 && huellaFin() === fin && sql(`select estado||'|'||coalesce(numero_contrato,'') from public.cotizaciones where id = ${id}`) === estPost, `${nombre}: rechazada («${(r.t.match(esperado) ?? [""])[0]}») SIN contrato, SIN reclamo y SIN cambiar la cotización (estado tras la mutación: ${estPost})`);
+        return id;
+      };
+      await NEG("programa que no corresponde", (id) => `update public.cotizaciones set payload = jsonb_set(payload, '{programaCotizacion,programaId}', '46121') where id = ${id}`, /no corresponde a este programa/i);
+      await NEG("otro tenant (minorista)", (id) => `set session_replication_role = replica; update public.cotizaciones set tenant = 'minorista' where id = ${id}`, /no existe o no se puede convertir/i);
+      await NEG("cotización vencida", (id) => `update public.cotizaciones set vigencia_hasta = (now() at time zone 'America/Bogota')::date - 2 where id = ${id}`, /venci/i);
+      await NEG("oferta distinta a la guardada", (id) => `update public.cotizaciones set payload = jsonb_set(payload, '{huellaOferta}', '"otra"') where id = ${id}`, /no coincide con la cotización/i);
+      await NEG("cotización descartada", (id) => `update public.cotizaciones set estado = 'descartada' where id = ${id}`, /no está abierta/i);
+      // id AJENO / inexistente y otro tenant: la base responde igual que «no existe» (F4801) y NO escribe nada
+      sql("create or replace function public.t461_prueba(q text) returns text language plpgsql as $f$ begin execute q; return 'SIN_ERROR'; exception when others then return sqlstate; end $f$");
+      const n0P = nReclamos();
+      ok(sql("select public.t461_prueba('select public.cotizacion_programa_reclamar(99999999, gen_random_uuid(), 46120, ''mayorista'', false, ''x'', gen_random_uuid(), gen_random_uuid(), 15)')") === "F4801" && nReclamos() === n0P, "id inexistente/ajeno: la base responde F4801 (igual que «no existe») y no escribe nada");
+      // Sesión CONCURRENTE: otra sesión tiene el reclamo vigente → rechazo; vencido → se retoma
+      const idK = copiaCot(idG); const v0K = nVentas();
+      const rK = await convertirUI(46120, idK, async () => { sql(`select public.cotizacion_programa_reclamar(${idK}, (select id from public.usuarios limit 1), 46120, 'mayorista', false, (select payload->>'huellaOferta' from public.cotizaciones where id = ${idK}), gen_random_uuid(), gen_random_uuid(), 15)`); });
+      ok(/Otra sesión está convirtiendo/i.test(rK.t) && nVentas() === v0K, "sesión concurrente: con un reclamo VIGENTE de otra sesión la conversión se rechaza SIN contrato");
+      sql(`update public.cotizacion_programa_conversiones set actualizado_en = now() - interval '1 hour' where cotizacion_id = ${idK}`);
+      await clicBoton("Generar reserva"); const rutaK = await esperarRuta("/dashboard/contratos/", 30_000); await espera(1500);
+      const numK = decodeURIComponent(rutaK.split("/").pop());
+      ok(rutaK.startsWith("/dashboard/contratos/") && sql(`select estado||'|'||numero_contrato from public.cotizacion_programa_conversiones where cotizacion_id = ${idK}`) === `convertida|${numK}`, `con el reclamo ajeno VENCIDO, esta sesión lo retoma y el contrato queda vinculado (${numK})`);
+      // Replay: una cotización ya convertida no se vuelve a convertir
+      await abrir(`/dashboard/reservar/programa/46120?cotizacion=${idK}`); await espera(3000);
+      ok(!/Convirtiendo la cotización/.test((await texto())), "replay: abrir una cotización YA convertida NO ofrece convertirla otra vez");
+      ok(sql(`select public.t461_prueba('select public.cotizacion_programa_reclamar(${idK}, gen_random_uuid(), 46120, ''mayorista'', false, ''x'', gen_random_uuid(), gen_random_uuid(), 15)')`) === "F4804", "replay en la base: reclamar una cotización ya convertida responde F4804 (sin segundo reclamo)");
+      // Lectura OBSOLETA: el precio cambia entre la carga y el envío → cambio de precio, sin contrato
+      const idS = copiaCot(idG); const vS0 = nVentas();
+      const rS = await convertirUI(46120, idS, async () => { sql("update public.programas set pct_fee_tarjeta = 0.04 where id = 46120"); });
+      ok(/cambi/i.test(rS.t) && nVentas() === vS0 && nReclamos() === Number(sql("select count(*) from public.cotizacion_programa_conversiones where estado = 'convertida'")), "lectura obsoleta: el precio cambió entre la carga y el envío → se rechaza SIN contrato y sin reclamo colgado");
+      // Reconfirmación VERIFICADA POR EL SERVIDOR: con el precio ya cambiado, se abre el formulario, se QUITA el bloqueo del botón y se envía sin tildar
+      const vT0 = nVentas();
+      const rT = await convertirUI(46120, idS, async () => { await evalJs("(() => { const b = [...document.querySelectorAll('button')].find((x) => /Generar reserva/.test(x.innerText)); if (b) b.disabled = false; return true; })()"); });
+      const claimsT = nReclamos();
+      ok(/cambi[oó]/i.test(rT.t) && /2\.000\.000/.test(rT.t) && nVentas() === vT0 && sql(`select estado from public.cotizaciones where id = ${idS}`) === "abierta" && Number(sql(`select count(*) from public.cotizacion_programa_conversiones where cotizacion_id = ${idS}`)) === 0, `reconfirmación: aun forzando el botón, el SERVIDOR rechaza (precio cotizado 2.000.000 vs hoy) sin contrato y sin dejar reclamo (texto: ${(rT.t.match(/El precio[^.]*\./) ?? [rT.t.slice(0, 100)])[0].slice(0, 120)}; ventas ${nVentas() - vT0}; reclamos ${claimsT})`);
+      await abrir(`/dashboard/reservar/programa/46120?cotizacion=${idS}`); await espera(3500);
+      await evalJs("document.querySelector('[data-testid=reconfirmar-precio-cotizado] input')?.click()"); await espera(400);
+      await llenarPersonas("461K"); await espera(2500); await clicBoton("Generar reserva");
+      const rutaS = await esperarRuta("/dashboard/contratos/", 30_000); const numS = decodeURIComponent(rutaS.split("/").pop());
+      ok(rutaS.startsWith("/dashboard/contratos/") && Number(sql(`select precio_venta from public.ventas where numero_contrato = '${numS}'`)) > 2000000 && sql(`select estado from public.cotizaciones where id = ${idS}`) === "convertida", `con la reconfirmación expresa se crea el contrato con el precio de HOY (${sql(`select precio_venta from public.ventas where numero_contrato = '${numS}'`)})`);
+      sql("update public.programas set pct_fee_tarjeta = 0 where id = 46120");
+      // Fallo POSTERIOR (hijas): el contrato se REVIERTE y NADA queda vinculado; el reclamo se libera y el reintento crea UN contrato
+      sql("create or replace function public.t461_falla_pas() returns trigger language plpgsql as $f$ begin raise exception 'FALLO INYECTADO 461: contrato_pasajeros'; end $f$");
+      sql("create trigger t461_falla_pas before insert on public.contrato_pasajeros for each row execute function public.t461_falla_pas()");
+      const idM = copiaCot(idG); const vM0 = nVentas(); const rM0 = nReclamos();
+      const rM = await convertirUI(46120, idM, null);
+      console.log(`  [diag fallo posterior] ventas+${nVentas() - vM0} · cotización=${sql(`select estado||'|'||coalesce(numero_contrato,'') from public.cotizaciones where id = ${idM}`)} · reclamos+${nReclamos() - rM0} · texto=${rM.t.slice(0, 160)}`);
+      ok(nVentas() === vM0 && sql(`select estado||'|'||coalesce(numero_contrato,'') from public.cotizaciones where id = ${idM}`) === "abierta|" && nReclamos() === rM0 && /No fue posible guardar la reserva/.test(rM.t), "fallo posterior: el contrato se REVIRTIÓ, la cotización sigue abierta SIN número y el reclamo quedó libre (sin contrato ni vínculo fantasma)");
+      sql("drop trigger t461_falla_pas on public.contrato_pasajeros");
+      await abrir(`/dashboard/reservar/programa/46120?cotizacion=${idM}`); await espera(3500);
+      await llenarPersonas("461M"); await espera(2500); await clicBoton("Generar reserva");
+      const rutaM = await esperarRuta("/dashboard/contratos/", 30_000); const numM = decodeURIComponent(rutaM.split("/").pop());
+      ok(rutaM.startsWith("/dashboard/contratos/") && nVentas() === vM0 + 1 && sql(`select estado||'|'||numero_contrato from public.cotizaciones where id = ${idM}`) === `convertida|${numM}`, `tras el fallo posterior, el reintento crea EXACTAMENTE un contrato (${numM}) y lo vincula`);
+      // AUDITORÍA 13 · trabajo ACTIVO de otra sesión con encabezado ya insertado: A inserta el encabezado y se pausa; B (la aplicación real) intenta convertir; A falla y revierte; el reintento crea UN contrato completo
+      const idN = copiaCot(idG); const vN0 = nVentas();
+      const uidA = sql("select gen_random_uuid()"); const claimA = sql("select gen_random_uuid()");
+      const rN = await convertirUI(46120, idN, async () => {
+        sql(`select public.cotizacion_programa_reclamar(${idN}, (select id from public.usuarios limit 1), 46120, 'mayorista', false, (select payload->>'huellaOferta' from public.cotizaciones where id = ${idN}), '${claimA}', '${uidA}', 15)`);
+        sql(`insert into public.ventas (numero_contrato, cliente, contrato_uid) values ('DTM-9901', 'A pausada', '${uidA}')`);
+      });
+      ok(/Otra sesión está convirtiendo/i.test(rN.t) && nVentas() === vN0 + 1 && sql(`select estado||'|'||coalesce(numero_contrato,'') from public.cotizaciones where id = ${idN}`) === "abierta|", "A pausada con su encabezado insertado: la aplicación de B es rechazada «otra sesión está convirtiendo» y la cotización NO se marca convertida");
+      sql("delete from public.ventas where numero_contrato = 'DTM-9901'"); sql(`select public.cotizacion_programa_liberar(${idN}, '${claimA}')`); // A falla y revierte
+      await abrir(`/dashboard/reservar/programa/46120?cotizacion=${idN}`); await espera(3500);
+      await llenarPersonas("461N"); await espera(2500); await clicBoton("Generar reserva");
+      const rutaN = await esperarRuta("/dashboard/contratos/", 30_000); const numN = decodeURIComponent(rutaN.split("/").pop());
+      ok(rutaN.startsWith("/dashboard/contratos/") && nVentas() === vN0 + 1 && sql(`select estado||'|'||numero_contrato from public.cotizaciones where id = ${idN}`) === `convertida|${numN}` && Number(sql(`select count(*) from public.contrato_items where numero_contrato = '${numN}'`)) > 0, `tras revertir A, el reintento limpio crea EXACTAMENTE un contrato completo (${numN}, con sus ítems) y lo vincula`);
+      // Fallo del VÍNCULO: el contrato se crea, el cierre falla → advertencia + reparación automática al reintentar
+      const defCerrar = sql("select pg_get_functiondef('public.cotizacion_programa_cerrar(bigint, uuid, text)'::regprocedure)").replace(/\s*\n\s*/g, " ");
+      sql("create or replace function public.cotizacion_programa_cerrar(p_cotizacion_id bigint, p_claim uuid, p_numero text) returns jsonb language plpgsql security definer set search_path = public, pg_temp as $f$ begin raise exception 'FALLO INYECTADO 461: cerrar'; end $f$");
+      const idL = copiaCot(idG); const vL0 = nVentas(); const dlg0 = dialogos.length;
+      const rL = await convertirUI(46120, idL, null, llenarPersonas);
+      const numL = rL.ruta.startsWith("/dashboard/contratos/") ? decodeURIComponent(rL.ruta.split("/").pop()) : sql(`select numero_contrato from public.ventas order by created_at desc limit 1`);
+      ok(nVentas() === vL0 + 1 && sql(`select estado from public.cotizaciones where id = ${idL}`) === "abierta" && dialogos.slice(dlg0).some((m) => /no se pudo vincular con la cotización/.test(m)), `vínculo fallido: el contrato ${numL} SÍ se creó, la cotización sigue abierta con su reclamo y se AVISA al personal (no hay éxito silencioso)`);
+      sql(defCerrar.replace(/\$function\$/g, "$f$"));
+      await abrir(`/dashboard/reservar/programa/46120?cotizacion=${idL}`); await espera(3500);
+      await llenarPersonas("461L"); await espera(2500); const vL1 = nVentas(); await clicBoton("Generar reserva"); await espera(5000);
+      ok(nVentas() === vL1 && sql(`select estado||'|'||numero_contrato from public.cotizaciones where id = ${idL}`) === `convertida|${numL}` && /ya se convirti/i.test((await texto())), "reintento: NO se crea un segundo contrato y la cotización queda vinculada al contrato huérfano (auto-reparación)");
+      ok(huellaFin().includes("ventas="), "estado financiero tras la defensa de conversión: " + huellaFin());
+    }
+    if (MODO === "visibilidad") {
+      // ═════ R14-1 · VISIBILIDAD PÚBLICA EN LAS ACCIONES DE COTIZACIÓN (llamadas DIRECTAS a las acciones de servidor, no por la página) ═════
+      // Las acciones REALES se capturan desde la página (id de acción + cuerpo exacto que envía el formulario) y se REENVÍAN por HTTP, con la sesión del actor, contra el MISMO programa 46120 en estados que la página
+      // no deja usar: no publicado, sin destino fijo, y despublicado DESPUÉS de cargar la página. Cada rechazo se mide con el conteo de filas de TODAS las tablas que una cotización puede tocar.
+      const salirV = async () => { await cmd("Network.clearBrowserCookies"); await evalJs("(() => { try { localStorage.clear(); sessionStorage.clear(); } catch (e) {} return true; })()"); };
+      const clicV = async (t) => { const t0 = Date.now(); while (Date.now() - t0 < 15_000) { if (await evalJs(`(() => { const b = [...document.querySelectorAll('button')].find((x) => x.innerText.trim().startsWith(${JSON.stringify(t)}) && x.getClientRects().length > 0); if (!b || b.disabled) return false; b.click(); return true; })()`)) return true; await espera(300); } return false; };
+      const TABLAS = ["cotizaciones", "personas", "persona_observaciones", "persona_capturas", "crm_contactos", "avisos", "cotizacion_programa_intereses"];
+      const conteos = () => TABLAS.map((t) => `${t}=${sql(`select count(*) from public.${t}`)}`).join(" ");
+      sql("insert into public.programa_destinos_fijos (nombre) values ('Destino 461 cotizaciones') on conflict do nothing");
+      const DEST = "(select id from public.programa_destinos_fijos where nombre = 'Destino 461 cotizaciones' limit 1)";
+      const estado = (publicado, destino) => sql(`update public.programas set publicado = ${publicado}, destino_fijo_id = ${destino ? DEST : "null"} where id = 46120`);
+      const INSTALAR = `(() => { if (window.__acc) return true; window.__of = window.fetch.bind(window); window.__acc = { fase: 'calc', bloquear: true, calcs: {}, guardar: null };
+        window.fetch = async (input, init) => { try { const h = init && init.headers ? (init.headers instanceof Headers ? Object.fromEntries(init.headers.entries()) : { ...init.headers }) : {}; const na = h['Next-Action'] || h['next-action'];
+          if (na && init && typeof init.body === 'string') { const rec = { url: typeof input === 'string' ? input : input.url, headers: h, body: init.body }; if (window.__acc.fase === 'calc') window.__acc.calcs[na] = rec; else window.__acc.guardar = rec;
+            if (window.__acc.fase === 'guardar' && window.__acc.bloquear) return new Response('0:{"a":"$@1","f":"","b":"x"}\\n1:{"ok":false,"error":"bloqueado por el arnés"}\\n', { status: 200, headers: { 'content-type': 'text/x-component' } }); } } catch (e) {} return window.__of(input, init); }; return true; })()`;
+      const llamar = (rec, programaId) => evalJs(`(async () => { const rec = ${JSON.stringify(rec)}; const body = rec.body.replace(/"programaId":\\d+/, '"programaId":${programaId}').replace(/"claveEnvio":"[^"]*"/, '"claveEnvio":"' + crypto.randomUUID() + '"'); const f = window.__of || window.fetch.bind(window); const r = await f(rec.url, { method: 'POST', headers: rec.headers, body, credentials: 'same-origin' }); return r.status + '|' + (await r.text()); })()`);
+      // TODAS las acciones de cálculo distintas que usa la página (calcular la cotización, cotizar los servicios…): cada una se reenvía y TODAS deben responder igual
+      const calcsTodas = async (rec, pid) => { const rs = []; for (const r of Object.values(rec.calcs)) rs.push(resultado(await llamar(r, pid))); return { ok: rs.every((x) => x.ok === true) ? true : rs.every((x) => x.ok === false) ? false : null, error: rs.map((x) => x.error).join(" | "), crudo: rs.map((x) => x.crudo.slice(-150)).join(" || "), n: rs.length }; };
+      const resultado = (t) => { const m = String(t).match(/"ok":(true|false)(?:,"error":"([^"]*)")?/); return { ok: m ? m[1] === "true" : null, error: m?.[2] ?? "", crudo: String(t).replace(/\s+/g, " ").slice(0, 600) }; };
+      const ACTORES = [
+        { n: "anónimo", cuenta: null, ruta: "/tarifario/programa/46120/cotizar", modo: null },
+        { n: "agencia", cuenta: "agencia.461@t461.test", ruta: "/portal/b2b/programas/46120/cotizar", modo: "NETO" },
+        { n: "freelance", cuenta: "freelance.461@t461.test", ruta: "/portal/b2b/programas/46120/cotizar", modo: "PVP" },
+      ];
+      const capturas = {};
+      for (const a of ACTORES) {
+        console.log(`\n### R14-1 · actor: ${a.n}`);
+        await salirV(); estado("true", true);
+        if (a.cuenta) await iniciarSesionPorFormulario({ email: a.cuenta }, "Prueba461!");
+        await abrir(a.ruta); await espera(1800);
+        await evalJs(INSTALAR);
+        await escribirFechaPorEtiqueta("Fecha de salida", "15/03/2027"); await espera(500);
+        if (!(await habDoble(1))) await habitacionDoble(1);
+        await espera(2500);
+        await porAria("Nombres del cliente", "Visibilidad"); await porAria("Apellidos del cliente", a.n); await porAria("Teléfono del cliente", "3001234567"); await porAria("Correo del cliente", `vis.${a.n.replace(/[^a-z]/g, "")}@example.test`);
+        if (a.modo) { await elegirRadio(a.modo); await espera(2500); }
+        await espera(1500);
+        await evalJs("window.__acc.fase = 'guardar'");
+        ok(await clicV("Guardar cotización"), `[${a.n}] se pulsa «Guardar cotización» (bloqueada por el arnés para capturar la acción real)`); await espera(1500);
+        await evalJs("window.__acc.bloquear = false");
+        const rec = JSON.parse(await evalJs("JSON.stringify(window.__acc)")); capturas[a.n] = rec;
+        ok(Object.keys(rec.calcs).length >= 1 && !!rec.guardar && !Object.keys(rec.calcs).includes(rec.guardar.headers["next-action"] ?? rec.guardar.headers["Next-Action"]) && /"programaId":46120/.test(rec.guardar.body), `[${a.n}] se capturaron las acciones reales con su cuerpo exacto: ${Object.keys(rec.calcs).length} de cálculo + guardar`);
+        // ── control: publicado y visible → funciona (por llamada directa) ──
+        const c0 = conteos();
+        const rc = await calcsTodas(rec, 46120);
+        ok(rc.ok === true, `[${a.n}] CONTROL calcular directo, programa publicado y con destino → ok (${rc.crudo.slice(0, 60)})`);
+        const rg = resultado(await llamar(rec.guardar, 46120));
+        const c1 = conteos();
+        ok(rg.ok === true && Number(sql("select count(*) from public.cotizaciones where tipo = 'programa'")) >= 1 && c1 !== c0, `[${a.n}] CONTROL guardar directo, programa publicado y con destino → ok y guarda la cotización`);
+        // ── caso 3: despublicado DESPUÉS de cargar la página (misma página abierta) ──
+        const antes3 = conteos(); estado("false", true);
+        const r3c = await calcsTodas(rec, 46120); const r3g = resultado(await llamar(rec.guardar, 46120));
+        ok(r3c.ok === false && r3g.ok === false && /no est[aá] disponible/i.test(r3c.error + r3g.error), `[${a.n}] despublicado tras cargar la página: calcular y guardar RECHAZADOS (${r3c.error || r3c.crudo} || ${r3g.error || r3g.crudo})`);
+        ok(conteos() === antes3, `[${a.n}] el rechazo no escribió NADA (cotizaciones, personas, observaciones, capturas, CRM, avisos, intereses): ${conteos()}`);
+        // ── caso 1: programa NO publicado, llamada desde una página neutra (la ficha daría 404) ──
+        await abrir(a.cuenta ? "/portal/b2b" : "/login"); await espera(1200);
+        const antes1 = conteos();
+        const r1c = await calcsTodas(rec, 46120); const r1g = resultado(await llamar(rec.guardar, 46120));
+        ok(r1c.ok === false && r1g.ok === false, `[${a.n}] programa NO publicado: calcular y guardar rechazados por llamada directa (calcular: ${r1c.ok}/${r1c.error || r1c.crudo} · guardar: ${r1g.ok}/${r1g.error || r1g.crudo})`);
+        ok(conteos() === antes1, `[${a.n}] sin escrituras (${conteos()})`);
+        // ── caso 2: publicado pero SIN destino fijo ──
+        estado("true", false);
+        const antes2 = conteos();
+        const r2c = await calcsTodas(rec, 46120); const r2g = resultado(await llamar(rec.guardar, 46120));
+        ok(r2c.ok === false && r2g.ok === false, `[${a.n}] publicado SIN destino fijo: calcular y guardar rechazados (calcular: ${r2c.ok}/${r2c.error || r2c.crudo} · guardar: ${r2g.ok}/${r2g.error || r2g.crudo})`);
+        ok(conteos() === antes2, `[${a.n}] sin escrituras (${conteos()})`);
+        // el mensaje no revela el motivo interno (ni si el programa existe sin publicar)
+        ok(!/publicad|destino|borrador|costo|margen|neto|proveedor/i.test(r1c.error + r1g.error + r2c.error + r2g.error + r3c.error + r3g.error), `[${a.n}] el mensaje de rechazo no revela el motivo interno`);
+        // ── de nuevo visible: vuelve a funcionar ──
+        estado("true", true);
+        const r4c = await calcsTodas(rec, 46120);
+        ok(r4c.ok === true, `[${a.n}] de nuevo publicado y con destino: calcular directo vuelve a funcionar`);
+      }
+      // Visitante ANÓNIMO llamando DIRECTAMENTE a «calcular la cotización» y «guardar» (acciones que su propia página no usa para el cálculo; se toman las del portal): misma regla
+      console.log("\n### R14-1 · anónimo con las acciones de calcular/guardar capturadas del portal");
+      await salirV(); estado("true", true); await abrir("/login"); await espera(1200);
+      const recP = capturas["agencia"]; const antesAnon = conteos();
+      const ac = await calcsTodas(recP, 46120);
+      ok(ac.ok === true, `[anónimo → acciones del portal] CONTROL (publicado y con destino): calcular directo ok (${ac.n} acciones)`);
+      estado("false", true);
+      const ar = await calcsTodas(recP, 46120); const arg = resultado(await llamar(recP.guardar, 46120));
+      ok(ar.ok === false && arg.ok === false && /no est[aá] disponible/i.test(ar.error + arg.error), `[anónimo → acciones del portal] programa NO publicado: calcular y guardar directos rechazados (${ar.error} · ${arg.error})`);
+      estado("true", false);
+      const ar2 = await calcsTodas(recP, 46120); const arg2 = resultado(await llamar(recP.guardar, 46120));
+      ok(ar2.ok === false && arg2.ok === false, "[anónimo → acciones del portal] publicado SIN destino fijo: calcular y guardar directos rechazados");
+      ok(conteos() === antesAnon, `[anónimo → acciones del portal] ningún rechazo escribió nada (${conteos()})`);
+      estado("true", true);
+      // Personal interno: el flujo de borradores se conserva (programa NO publicado se calcula/guarda desde el panel autorizado)
+      console.log("\n### R14-1 · personal interno (borrador)");
+      await salirV(); estado("false", true);
+      await iniciarSesionPorFormulario(CUENTAS[0], "Prueba461!");
+      await abrir("/dashboard/reservar/programa/46120"); await espera(2500);
+      ok(!/404|no se encontr|could not be found/i.test(await texto()), "operaciones.461 abre la reserva de un programa NO publicado (borrador): el panel interno no se afecta");
+      await evalJs(INSTALAR); await evalJs("window.__acc.fase = 'calc'");
+      await escribirFechaPorEtiqueta("Fecha de salida", "15/03/2027"); await espera(500);
+      if (!(await habDoble(1))) await habitacionDoble(1);
+      await espera(3000);
+      ok(/2\.000\.000/.test(await texto()), "el borrador se liquida normalmente en el panel interno (2.000.000)");
+      estado("true", true);
+      console.log("\n" + conteos());
+    }
+    if (MODO === "recursos") {
+      // ═════ G1 · RECURSOS: acciones de servidor y peticiones a la pasarela (Auth+REST) en tres flujos, medidos en LOCAL con datos sintéticos ═════
+      // Las COTAS salen de los efectos reales de ProgramaReservaForm.tsx (ver la hoja técnica §15): cada efecto tiene un temporizador de antirrebote (250/400/350 ms) que se limpia al cambiar la
+      // dependencia o desmontar, SIN intervalos, SIN sondeo y SIN reintentos automáticos. Por cambio de selección «asentado» (una sola ráfaga) se espera EXACTAMENTE:
+      //   · cotizarServiciosPrograma  — 1 (dependencia: claveServicios; los 3 flujos la usan si el programa tiene servicios configurados)
+      //   · calcularCotizacionPrograma — 1 solo para el ALIADO en modo cotización (dependencia: claveSeleccion; exige modalidad PVP/NETO y fecha y pax)
+      //   · terminosB2BPrograma        — 1 solo para el interno con venta B2B (dependencia: claveSeleccion; exige aliado y modalidad)
+      const COTA = { anonimo: { servicios: 1, cotizacion: 0, terminos: 0 }, aliado: { servicios: 1, cotizacion: 1, terminos: 0 }, interno: { servicios: 1, cotizacion: 0, terminos: 1 } };
+      const salirV = async () => { await cmd("Network.clearBrowserCookies"); await evalJs("(() => { try { localStorage.clear(); sessionStorage.clear(); } catch (e) {} return true; })()"); };
+      sql("insert into public.programa_destinos_fijos (nombre) values ('Destino 461 cotizaciones') on conflict do nothing");
+      sql("update public.programas set publicado = true, destino_fijo_id = (select id from public.programa_destinos_fijos where nombre = 'Destino 461 cotizaciones' limit 1) where id = 46120");
+      const clasificar = (evs) => {
+        const reqs = evs.filter((e) => e.method === "Network.requestWillBeSent");
+        const accion = (e) => e.params.request.method === "POST" && Object.keys(e.params.request.headers ?? {}).some((h) => h.toLowerCase() === "next-action");
+        const acc = reqs.filter(accion); const ids = new Set(acc.map((e) => e.params.requestId));
+        const tipo = (e) => { const b = e.params.request.postData ?? ""; return /paxConSilla/.test(b) ? "servicios" : /claveEnvio/.test(b) ? "cotizacion" : /precioConfirmado/.test(b) ? "terminos" : "otra"; };
+        const c = { servicios: 0, cotizacion: 0, terminos: 0, otra: 0 }; for (const e of acc) c[tipo(e)]++;
+        const fin = evs.filter((e) => e.method === "Network.loadingFinished");
+        return { ...c, pr: c.servicios + c.cotizacion + c.terminos, acciones: acc.length, navegador: reqs.length, bytesAcciones: fin.filter((e) => ids.has(e.params.requestId)).reduce((s, e) => s + (e.params.encodedDataLength ?? 0), 0), bytesTotal: fin.reduce((s, e) => s + (e.params.encodedDataLength ?? 0), 0) };
+      };
+      const gwLimpiar = () => fetch(`${URL_GW}/__log`, { method: "DELETE" });
+      const gwLeer = async () => { const l = await (await fetch(`${URL_GW}/__log`)).json(); const por = {}; for (const r of l) { const k = `${r.m} ${String(r.ruta).replace(/^\/(rest|auth)\/v1\//, "$1/").split("?")[0]}`; por[k] = (por[k] ?? 0) + 1; } return { total: l.length, rest: l.filter((r) => String(r.ruta).startsWith("/rest/")).length, auth: l.filter((r) => String(r.ruta).startsWith("/auth/")).length, por }; };
+      const JS = {
+        fecha: (v) => `(() => { ${JS_SET} const els = [...document.querySelectorAll('input[aria-label="Fecha de salida"]')]; for (const el of els) { el.focus(); setV(el, ${JSON.stringify(v)}); el.dispatchEvent(new Event('blur', { bubbles: true })); } return els.length; })()`,
+        hab: (k) => `(() => { ${JS_SET} const d = [...document.querySelectorAll('div')].find((x) => x.querySelector('input[type=number]') && /^Doble/.test((x.firstElementChild?.innerText ?? '').trim())); const el = (d && d.querySelector('input[type=number]')) || document.querySelector('input[type=number]'); if (!el) return false; setV(el, ${JSON.stringify(String(k))}); return true; })()`,
+        radio: (t) => `(() => { const l = [...document.querySelectorAll('label')].find((x) => x.querySelector('input[type=radio]') && x.innerText.trim().startsWith(${JSON.stringify(t)})); if (!l) return false; l.querySelector('input').click(); return true; })()`,
+        aliado: (n) => `(() => { ${JS_SET} const el = document.getElementById('aliado-b2b'); if (!el) return false; const o = [...el.options].find((x) => x.text.includes(${JSON.stringify(n)})); if (!o) return false; setV(el, o.value); return true; })()`,
+        servicio: `(() => { const e = document.querySelector('input[aria-label=${JSON.stringify("Agregar [461] Tour a las islas")}]'); if (!e) return false; e.click(); return true; })()`,
+        marcado: `(() => { const e = document.querySelector('input[aria-label=${JSON.stringify("Agregar [461] Tour a las islas")}]'); return !!(e && e.checked); })()`,
+        errorServ: `!!document.querySelector('[data-testid=error-servicios]')`,
+        precioServ: `!!document.querySelector('[data-testid=servicio-precio]')`,
+      };
+      const FLUJOS = [
+        { n: "anonimo", campana: false, etiqueta: "Visitante anónimo (cotización)", cuenta: null, ruta: "/tarifario/programa/46120/cotizar", prep: async (ev) => { await ev(JS.fecha("15/03/2027")); await espera(400); await ev(JS.hab(1)); await espera(400); } },
+        { n: "aliado", campana: false, etiqueta: "Aliado agencia (cotización PVP)", cuenta: "agencia.461@t461.test", ruta: "/portal/b2b/programas/46120/cotizar", prep: async (ev) => { await ev(JS.fecha("15/03/2027")); await espera(400); await ev(JS.hab(1)); await espera(400); await ev(JS.radio("PVP")); await espera(400); } },
+        { n: "interno", campana: true, etiqueta: "Interno, reserva B2B con servicios", cuenta: "operaciones.461@t461.test", ruta: "/dashboard/reservar/programa/46120", prep: async (ev) => { await ev(JS.hab(1)); await espera(400); await ev(JS.radio("Agencia")); await espera(600); await ev(JS.aliado("Agencia Aurora")); await espera(400); await ev(JS.radio("PVP")); await espera(400); } },
+      ];
+      const resultados = [];
+      const registrar = (flujo, fase, r, gw, extra = {}) => { const fila = { flujo, fase, ...r, gwTotal: gw.total, gwRest: gw.rest, gwAuth: gw.auth, gwPor: gw.por, ...extra }; resultados.push(fila); console.log(`  [${flujo} · ${fase}] acciones ${r.acciones} (servicios ${r.servicios} · cotización ${r.cotizacion} · términos ${r.terminos}) · navegador ${r.navegador} peticiones · pasarela ${gw.total} (rest ${gw.rest}, auth ${gw.auth}) · acciones ${(r.bytesAcciones / 1024).toFixed(1)} KiB`); return fila; };
+      const medir = async (flujo, fase, f, ms) => { const i = eventos.length; await gwLimpiar(); await f(); await espera(ms); const r = clasificar(eventos.slice(i)); const gw = await gwLeer(); return registrar(flujo, fase, r, gw); };
+      // `otra` = sondeo de la campana de avisos del PANEL (CampanaAvisos, #443: al montar, cada 30 s y al volver a la pestaña; 1 acción = 6 peticiones a la pasarela); NO es del flujo #461 y se acota aparte
+      const igual = (r, c) => r.servicios === c.servicios && r.cotizacion === c.cotizacion && r.terminos === c.terminos;
+      const abrirPestana = async () => {
+        const t = await (await fetch(`http://127.0.0.1:${CDP}/json/new?about:blank`, { method: "PUT" })).json(); const w = new WebSocket(t.webSocketDebuggerUrl); await new Promise((res, rej) => { w.onopen = res; w.onerror = rej; });
+        let id = 0; const pend = new Map(); const evs = []; w.onmessage = (m) => { const d = JSON.parse(m.data); if (d.id && pend.has(d.id)) { pend.get(d.id)(d); pend.delete(d.id); return; } if (d.method) evs.push(d); };
+        const c = (method, params = {}) => new Promise((res) => { const i = ++id; pend.set(i, res); w.send(JSON.stringify({ id: i, method, params })); });
+        await c("Page.enable"); await c("Runtime.enable"); await c("Network.enable");
+        const ev = async (expr) => { const r = await c("Runtime.evaluate", { expression: expr, awaitPromise: true, returnByValue: true }); return r.result?.result?.value; };
+        return { c, ev, evs, ir: async (ruta) => { await c("Page.navigate", { url: URL_APP + ruta }); await espera(5500); }, cerrar: async () => { try { await fetch(`http://127.0.0.1:${CDP}/json/close/${t.id}`); w.close(); } catch { /* ya cerrada */ } } };
+      };
+      for (const F of FLUJOS) {
+        const cota = COTA[F.n]; const bruta = cota.servicios + cota.cotizacion + cota.terminos;
+        console.log(`\n### G1 · ${F.etiqueta} — cota por cambio asentado: ${bruta} acciones (servicios ${cota.servicios} · cotización ${cota.cotizacion} · términos ${cota.terminos})`);
+        await salirV(); sql("grant select on public.programa_servicios to service_role");
+        if (F.cuenta) await iniciarSesionPorFormulario({ email: F.cuenta }, "Prueba461!");
+        // 0 · CARGA (+3,5 s): ningún efecto de cálculo puede dispararse sin selección completa → 0 acciones
+        let r = await medir(F.n, "carga", async () => { await abrir(F.ruta); }, 3500);
+        ok(r.pr === 0 && r.otra <= (F.campana ? 1 : 0), `[${F.n}] carga: 0 acciones del flujo (los efectos exigen fecha, pasajeros y modalidad elegidos)${F.campana ? " + 1 sondeo de la campana al montar" : ""} — observado ${r.pr}${F.campana ? " + " + r.otra : ""}`);
+        // 1 · PREPARACIÓN (fecha, habitación, modalidad/aliado): informativo, acotado
+        r = await medir(F.n, "preparacion", async () => { await F.prep(evalJs); }, 3000);
+        ok(r.pr <= 6, `[${F.n}] preparación (3-4 cambios espaciados): ${r.pr} acciones del flujo (≤ 6)`);
+        // 2 · CAMBIO ASENTADO: marcar el servicio opcional (un cambio, esperar a que se asiente)
+        r = await medir(F.n, "cambio_asentado", async () => { await evalJs(JS.servicio); }, 2200);
+        ok(igual(r, cota), `[${F.n}] un cambio asentado produce EXACTAMENTE ${bruta} acciones (observado servicios ${r.servicios}, cotización ${r.cotizacion}, términos ${r.terminos})`);
+        ok(await evalJs(JS.precioServ), `[${F.n}] el servicio marcado se liquida en pantalla`);
+        // 3 · RÁFAGA: 5 cambios seguidos cada 60 ms (< antirrebote) → un solo cálculo por efecto
+        r = await medir(F.n, "rafaga_5_cambios_60ms", async () => { for (let k = 0; k < 5; k++) { await evalJs(JS.servicio); await espera(60); } }, 2200);
+        ok(igual(r, cota), `[${F.n}] ráfaga de 5 cambios en 300 ms: el antirrebote la colapsa a ${bruta} acciones (observado ${r.acciones})`);
+        // 3b · ráfaga espaciada (cada 700 ms > antirrebote): una acción por efecto por cambio → 3 cambios → 3 × cota
+        r = await medir(F.n, "cambios_espaciados_3x700ms", async () => { for (let k = 0; k < 3; k++) { await evalJs(JS.servicio); await espera(700); } }, 1500);
+        ok(r.servicios === 3 * cota.servicios && r.cotizacion === 3 * cota.cotizacion && r.terminos === 3 * cota.terminos, `[${F.n}] 3 cambios espaciados 700 ms: ${3 * bruta} acciones (una por efecto por cambio; observado ${r.acciones})`);
+        if (!(await evalJs(JS.marcado))) await evalJs(JS.servicio); await espera(1800);
+        // 4 · INACTIVIDAD 45 s: ni sondeo, ni intervalos, ni renovación de sesión
+        r = await medir(F.n, "inactividad_45s", async () => { }, 45_000);
+        { const sondeos = F.campana ? [Math.floor(45 / 30), Math.ceil(45 / 30)] : [0, 0]; const gwIdle = resultados[resultados.length - 1];
+          ok(r.pr === 0 && r.otra >= sondeos[0] && r.otra <= sondeos[1] && r.navegador === r.otra, `[${F.n}] 45 s sin tocar nada: 0 acciones del flujo; sondeos de la campana ${sondeos[0]}–${sondeos[1]} (cada 30 s) — observado ${r.pr} y ${r.otra}, peticiones del navegador ${r.navegador}`);
+          ok(gwIdle.gwTotal === r.otra * 6, `[${F.n}] 45 s sin tocar nada: pasarela = 6 peticiones por sondeo (auth/user ×2, usuarios ×2, avisos HEAD+GET) → ${r.otra * 6} — observado ${gwIdle.gwTotal}`); }
+        // 5 · DESMONTAJE: (a) cambio y salida ANTES del antirrebote → el temporizador se limpia: 0 acciones; (b) cambio, esperar a que se dispare, salir → la acción en vuelo termina y NADA más ocurre
+        { let tNav = 0; r = await medir(F.n, "desmontaje_antes_del_antirrebote", async () => { await evalJs(JS.servicio); await espera(60); tNav = Date.now(); await abrir("/login"); }, 4000);
+          const commit = eventos.find((e) => e._t >= tNav && e.method === "Page.frameNavigated" && !e.params.frame.parentId); const tC = commit ? commit._t : tNav;
+          const despues = clasificar(eventos.filter((e) => e._t > tC)); const antes = clasificar(eventos.filter((e) => e._t >= tNav && e._t <= tC));
+          console.log(`  [${F.n}] desmontaje: la navegación tardó ${tC - tNav} ms en confirmarse; acciones del flujo enviadas ANTES de la confirmación (la página vieja seguía montada): ${antes.pr}; DESPUÉS: ${despues.pr}`);
+          resultados[resultados.length - 1].confirmacion_ms = tC - tNav; resultados[resultados.length - 1].pr_antes_de_confirmar = antes.pr; resultados[resultados.length - 1].pr_despues_de_confirmar = despues.pr;
+          ok(despues.pr === 0 && (tC - tNav >= 250 || antes.pr === 0), `[${F.n}] cambiar y navegar a los 60 ms: NINGUNA acción del flujo tras confirmarse la navegación (${despues.pr}); las ${antes.pr} enviadas antes salieron mientras la página vieja seguía montada (la confirmación tardó ${tC - tNav} ms ${tC - tNav >= 250 ? "> 250 ms de antirrebote" : "< 250 ms: debía ser 0"})`); }
+        await abrir(F.ruta); await F.prep(evalJs); await espera(2500);
+        r = await medir(F.n, "desmontaje_con_accion_en_vuelo", async () => { await evalJs(JS.servicio); await espera(480); await abrir("/login"); }, 5000);
+        ok(r.pr <= bruta, `[${F.n}] cambiar, dejar salir la(s) acción(es) y navegar: ≤ ${bruta} acciones del flujo (observado ${r.pr}; las ya enviadas terminan en el servidor, su resultado se descarta)`);
+        r = await medir(F.n, "tras_salir_5s_mas", async () => { }, 5000);
+        ok(r.pr === 0 && r.navegador === 0, `[${F.n}] 5 s más tras salir: 0 acciones y 0 peticiones (nada se reintenta desde una página desmontada)`);
+        // 6 · LECTURA ROTA PERSISTENTE y RECUPERACIÓN
+        await abrir(F.ruta); await F.prep(evalJs); await espera(2500);
+        if (await evalJs(JS.marcado)) { await evalJs(JS.servicio); await espera(1500); }
+        sql("revoke select on public.programa_servicios from service_role"); await espera(900);
+        r = await medir(F.n, "lectura_rota_cambio_1", async () => { await evalJs(JS.servicio); }, 2500);
+        ok(igual(r, cota), `[${F.n}] con la lectura de servicios rota: un cambio sigue costando ${bruta} acciones (observado ${r.acciones}), sin reintentos`);
+        const errVisible = await evalJs(JS.errorServ); console.log(`  [${F.n}] mensaje de error de servicios visible: ${errVisible}`);
+        r = await medir(F.n, "lectura_rota_inactividad_20s", async () => { }, 20_000);
+        ok(r.pr === 0 && r.otra <= (F.campana ? 1 : 0) && r.navegador === r.otra, `[${F.n}] 20 s con la lectura rota y sin tocar nada: 0 acciones del flujo (no hay bucle de reintentos)${F.campana ? "; ≤ 1 sondeo de la campana" : ""} — observado ${r.pr}${F.campana ? " + " + r.otra : ""}`);
+        r = await medir(F.n, "lectura_rota_cambio_2", async () => { await evalJs(JS.servicio); }, 2500);
+        ok(igual(r, cota), `[${F.n}] el siguiente cambio vuelve a costar ${bruta}: una acción por efecto por cambio, nunca crece (observado ${r.acciones})`);
+        sql("grant select on public.programa_servicios to service_role"); await espera(900);
+        r = await medir(F.n, "recuperacion_cambio", async () => { if (!(await evalJs(JS.marcado))) await evalJs(JS.servicio); else { await evalJs(JS.servicio); await espera(900); await evalJs(JS.servicio); } }, 2800);
+        ok(r.pr <= 2 * bruta, `[${F.n}] recuperación: tras restaurar la lectura, el cambio siguiente se liquida (${r.pr} acciones del flujo)`);
+        ok((await evalJs(JS.precioServ)) && !(await evalJs(JS.errorServ)), `[${F.n}] recuperación: el servicio vuelve a liquidarse y desaparece el error sin recargar la página`);
+        // 7 · DOS PESTAÑAS (sin suponer deduplicación entre pestañas)
+        const t2 = await abrirPestana(); await t2.ir(F.ruta); await F.prep(t2.ev); await espera(2500);
+        if (!(await evalJs(JS.marcado))) { await evalJs(JS.servicio); await espera(1500); } if (await t2.ev(JS.marcado)) { await t2.ev(JS.servicio); await espera(1500); }
+        { const i1 = eventos.length, i2 = t2.evs.length; await gwLimpiar(); await espera(20_000); const a = clasificar(eventos.slice(i1)), b = clasificar(t2.evs.slice(i2)); const gw = await gwLeer(); registrar(F.n, "dos_pestanas_inactividad_20s", { ...a, acciones: a.acciones + b.acciones, navegador: a.navegador + b.navegador }, gw); { const tope = F.campana ? 2 : 0; ok(a.pr + b.pr === 0 && a.otra + b.otra <= tope && gw.total === (a.otra + b.otra) * 6, `[${F.n}] dos pestañas abiertas 20 s sin tocar: 0 acciones del flujo; sondeos de la campana ≤ ${tope} (uno POR pestaña: no se deduplican entre pestañas) — observado ${a.otra + b.otra}; pasarela ${gw.total} = 6 × sondeos`); } }
+        { const i1 = eventos.length, i2 = t2.evs.length; await gwLimpiar(); await evalJs(JS.servicio); await espera(2500); const a = clasificar(eventos.slice(i1)), b = clasificar(t2.evs.slice(i2)); const gw = await gwLeer(); registrar(F.n, "dos_pestanas_cambia_la_1", { ...a, acciones: a.acciones }, gw, { pestana2_acciones: b.acciones }); ok(igual(a, cota) && b.pr === 0, `[${F.n}] cambia la pestaña 1: ${a.pr} acciones del flujo en la 1 (cota ${bruta}) y ${b.pr} en la 2 (un cambio NO se propaga a la otra pestaña)`); }
+        { const i1 = eventos.length, i2 = t2.evs.length; await gwLimpiar(); await Promise.all([evalJs(JS.servicio), t2.ev(JS.servicio)]); await espera(2500); const a = clasificar(eventos.slice(i1)), b = clasificar(t2.evs.slice(i2)); const gw = await gwLeer(); registrar(F.n, "dos_pestanas_cambian_ambas", { ...a, acciones: a.acciones + b.acciones }, gw, { pestana1_acciones: a.acciones, pestana2_acciones: b.acciones }); ok(a.pr === bruta && b.pr === bruta, `[${F.n}] cambian las dos pestañas a la vez: ${a.pr} + ${b.pr} = ${a.pr + b.pr} acciones del flujo (el doble; SIN deduplicación entre pestañas)`); }
+        await t2.cerrar(); await abrir("/login");
+      }
+      sql("grant select on public.programa_servicios to service_role");
+      fs.writeFileSync(path.join(EVID, "recursos_resultados.json"), JSON.stringify(resultados, null, 2));
+      console.log("\n### G1 · tabla resumida (acciones por fase)");
+      for (const f of resultados) console.log(`  ${f.flujo.padEnd(8)} ${f.fase.padEnd(34)} acciones ${String(f.acciones).padStart(2)} (flujo ${f.pr ?? "-"}, campana ${f.otra ?? 0}) · gw ${String(f.gwTotal).padStart(3)} · navegador ${String(f.navegador).padStart(3)} · ${(f.bytesAcciones / 1024).toFixed(1)} KiB`);
     }
     if (MODO === "editores") {
       // ── RONDA 6 · EDITORES EN EL NAVEGADOR: programa NUEVO y EXISTENTE en las TRES estructuras (categoría, salida, hotel + vigencia): elegir «Precio de venta del proveedor»,

@@ -256,6 +256,8 @@ export async function getProgramasResumen(sb: SB, soloPublicados = true): Promis
       noches: p.noches,
       moneda: p.moneda,
       desde_pvp: pvpMin != null ? pvpMin : null,
+      // #461: con «Precio de venta del proveedor» la asistencia por día NO va dentro del «desde» (se suma aparte al reservar).
+      asistencia_aparte: p.modo_precio_matriz === "pvp_proveedor" && (Number(p.asistencia_medica_dia) || 0) > 0,
       tipo_transporte: (p.tipo_transporte as "ninguno" | "aereo" | "terrestre" | undefined) ?? (p.incluye_aereo ? "aereo" : "ninguno"),
       portada_url: p.portada_url ?? null,
       ciudades: ciudadesPorProg.get(p.id) ?? [],

@@ -14,7 +14,7 @@ import { aplicarCopiaTitular, copiaVigente, deshacerCopiaTitular, type CopiaTitu
 import { BotonCopiarTitular } from "@/components/pasajeros/BotonCopiarTitular";
 import { BuscarTitular } from "@/components/personas/BuscarTitular";
 import { BuscarPasajeroDocumento } from "@/components/pasajeros/BuscarPasajeroDocumento";
-import { reservarPrograma, terminosB2BPrograma, cotizarServiciosPrograma, type CotizacionServiciosPrograma } from "../../actions";
+import { reservarPrograma, terminosB2BPrograma, cotizarServiciosPrograma, calcularCotizacionPrograma, guardarCotizacionPrograma, type CotizacionServiciosPrograma, type VistaClienteCotizacion } from "../../actions";
 import { TerminosB2BAsistido, type TerminosVisibles } from "@/components/cotizacion/TerminosB2BAsistido";
 import type { ComisionProgramaB2B, ComisionProgramaConfirmada, CambioComisionPrograma } from "@/lib/programas/comisionB2BPrograma";
 import { BannerCambioComisionPrograma } from "@/components/programas/BannerCambioComisionPrograma";
@@ -83,7 +83,22 @@ export function ProgramaReservaForm({
   errorItinerarioPrograma = null,
   serviciosPrograma = [],
   asistenciaDiariaPvp = false,
+  modo = "reserva",
+  contextoCotizacion = "publico",
+  precarga,
 }: {
+  /** #461: conversión de una cotización guardada — la selección y el cliente vienen precargados; `cambio` = el precio de hoy difiere del cotizado y exige reconfirmación EXPRESA. */
+  precarga?: {
+    cotizacionId: number; categoriaId: number; paxPorAcom: Record<string, number>; ninos: number; infantes: number; fechaIda: string;
+    estancia?: { hotelId: number; modalidad: ModalidadServicios; nochesAdicionales: number }; serviciosAdicionales: number[];
+    cliente: { nombres: string; apellidos: string; telefono: string; email: string };
+    b2b?: { tipoAsesor: "agencia" | "freelance"; aliadoId: number; modoCompra: ModoCompra };
+    precioCotizado: number; cambio: { anterior: number; actual: number } | null;
+    pasajeros?: { nombres: string; apellidos: string; tipoDoc: string; numeroDoc: string; fechaNacimiento: string; nacionalidad: string }[];
+  };
+  /** #461: «cotizacion» = cotización personalizada (visitante o aliado B2B): sin pasajeros, sin TRM de costos, sin selector de aliado; guarda la cotización y lleva a su documento. */
+  modo?: "reserva" | "cotizacion";
+  contextoCotizacion?: "publico" | "aliado";
   programaId: number;
   moneda: string;
   dias: number | null;
@@ -115,28 +130,31 @@ export function ProgramaReservaForm({
   asistenciaDiariaPvp?: boolean;
 }) {
   const router = useRouter();
+  const esCot = modo === "cotizacion";
+  const esAliadoCot = esCot && contextoCotizacion === "aliado";
   const modoHotel = hoteles !== undefined;
-  const [categoriaId, setCategoriaId] = useState<number>(categorias[0]?.id ?? 0);
+  const [categoriaId, setCategoriaId] = useState<number>(precarga?.categoriaId ?? categorias[0]?.id ?? 0);
 
-  const [habs, setHabs] = useState<Record<string, number>>({}); // habitaciones por acomodación
-  const [ninos, setNinos] = useState(0);
-  const [infantes, setInfantes] = useState(0);
+  const [habs, setHabs] = useState<Record<string, number>>(precarga?.paxPorAcom ?? {}); // habitaciones por acomodación
+  const [ninos, setNinos] = useState(precarga?.ninos ?? 0);
+  const [infantes, setInfantes] = useState(precarga?.infantes ?? 0);
   // En modo salida, la fecha va atada a la salida elegida (no es un calendario
   // libre): arranca con la de la primera salida.
-  const [fechaIda, setFechaIda] = useState(() => (modoSalida ? (categorias[0]?.fechaSugerida ?? "") : ""));
+  const [fechaIda, setFechaIda] = useState(() => precarga?.fechaIda ?? (modoSalida ? (categorias[0]?.fechaSugerida ?? "") : ""));
 
   // #88 — hotel, modalidad de servicios y noches adicionales. La base sale de la vigencia de la
   // fecha de ENTRADA; cada noche adicional, de la vigencia de su propia fecha. Todo con las
   // MISMAS funciones puras que usa el servidor (precioReserva57 / estanciaHotel88).
-  const [hotelId, setHotelId] = useState<number>(hoteles?.[0]?.hotel.id ?? 0);
-  const [modalidad, setModalidad] = useState<ModalidadServicios>("privado");
-  const [adicionales, setAdicionales] = useState(0);
+  const [hotelId, setHotelId] = useState<number>(precarga?.estancia?.hotelId ?? hoteles?.[0]?.hotel.id ?? 0);
+  const [modalidad, setModalidad] = useState<ModalidadServicios>(precarga?.estancia?.modalidad ?? "privado");
+  const [adicionales, setAdicionales] = useState(precarga?.estancia?.nochesAdicionales ?? 0);
+  const [reconfirmado, setReconfirmado] = useState(false);
   // TRM de costos (pesos por dólar): solo programas por hotel en USD. La ingresa quien reserva; el servidor la exige y la congela en cada CxP.
   // #461 — servicios adicionales: elegidos por el comprador (opcionales) y su venta calculada por el servidor. Los obligatorios se agregan solos; los «incluidos en el precio base» solo se informan.
-  const [serviciosSel, setServiciosSel] = useState<number[]>([]);
+  const [serviciosSel, setServiciosSel] = useState<number[]>(precarga?.serviciosAdicionales ?? []);
   const [cotServ, setCotServ] = useState<{ clave: string; r: CotizacionServiciosPrograma } | null>(null);
   const hayServicios = asistenciaDiariaPvp || serviciosPrograma.some((s) => s.origen !== "incluido_en_precio_base");
-  const pideTrmCosto = moneda.toUpperCase() === "USD" && (modoHotel || (hayServicios && (asistenciaDiariaPvp || serviciosSel.length > 0 || serviciosPrograma.some((s) => s.origen === "obligatorio"))));
+  const pideTrmCosto = !esCot && moneda.toUpperCase() === "USD" && (modoHotel || (hayServicios && (asistenciaDiariaPvp || serviciosSel.length > 0 || serviciosPrograma.some((s) => s.origen === "obligatorio"))));
   const [trmCosto, setTrmCosto] = useState("");
   const tablaHotel = modoHotel ? (hoteles ?? []).find((t) => t.hotel.id === hotelId) ?? null : null;
   const baseHotel = tablaHotel && fechaIda ? resolverBaseHotel(tablaHotel.base, modalidad, fechaIda, tablaHotel.hotel.nombre) : null;
@@ -156,13 +174,13 @@ export function ProgramaReservaForm({
 
   const textoEdades = textoEdadesHotel({ ninoMin: edadNinoMin, ninoMax: edadNinoMax, infMin: 0, infMax: edadInfanteMax });
 
-  const [cliente, setCliente] = useState({ nombres: "", apellidos: "", tipoDoc: "", numeroDoc: "", telefono: "", email: "" });
-  const [tipoAsesor, setTipoAsesor] = useState<"interno" | "agencia" | "freelance">("interno");
+  const [cliente, setCliente] = useState({ nombres: precarga?.cliente.nombres ?? "", apellidos: precarga?.cliente.apellidos ?? "", tipoDoc: "", numeroDoc: "", telefono: precarga?.cliente.telefono ?? "", email: precarga?.cliente.email ?? "" });
+  const [tipoAsesor, setTipoAsesor] = useState<"interno" | "agencia" | "freelance">(precarga?.b2b?.tipoAsesor ?? "interno");
   const [asesorInterno, setAsesorInterno] = useState(asesores[0]?.email ?? "");
   const [agenciaAsesor, setAgenciaAsesor] = useState("");
   // PR #409 — B2B: aliado del catálogo y elección EXPRESA (sin valor por defecto) de PVP o NETO antes de generar el contrato.
-  const [aliadoId, setAliadoId] = useState<number | null>(null);
-  const [modoCompra, setModoCompra] = useState<ModoCompra | "">("");
+  const [aliadoId, setAliadoId] = useState<number | null>(precarga?.b2b?.aliadoId ?? null);
+  const [modoCompra, setModoCompra] = useState<ModoCompra | "">(precarga?.b2b?.modoCompra ?? "");
   const [terminos, setTerminos] = useState<TerminosVisibles | null>(null);
   const [terminosError, setTerminosError] = useState<string | null>(null);
   const [calculandoTerminos, setCalculandoTerminos] = useState(false);
@@ -233,7 +251,8 @@ export function ProgramaReservaForm({
   const cambioComisionVigente = cambioComision && cambioComision.clave === claveSeleccion ? cambioComision.datos : null;
 
   // Pasajeros: tantos como pax total
-  const [pasajeros, setPasajeros] = useState<Pasajero[]>([]);
+  // Conversión de una cotización: el titular (posición 0) queda vacío para «copiar del cliente» y los adicionales que preparó el aliado se precargan para que el personal los revise.
+  const [pasajeros, setPasajeros] = useState<Pasajero[]>(() => (precarga?.pasajeros?.length ? [pasajeroVacio(), ...precarga.pasajeros.map((p) => ({ ...pasajeroVacio(), ...p, tipoDoc: p.tipoDoc || "CC", nacionalidad: p.nacionalidad || "Colombiana" }))] : []));
   const sincronizarPasajeros = (n: number) => {
     setPasajeros((prev) => {
       const arr = [...prev];
@@ -285,8 +304,49 @@ export function ProgramaReservaForm({
   const [contratoIncompleto, setContratoIncompleto] = useState<string | null>(null);
   const [pending, startTransition] = useTransition();
 
+  // #461 — COTIZACIÓN personalizada: el servidor recalcula TODO (el navegador no manda ningún importe), guarda la cotización y lleva al documento del cliente.
+  const [claveEnvio] = useState(() => (typeof crypto !== "undefined" && "randomUUID" in crypto ? crypto.randomUUID() : "00000000-0000-4000-8000-000000000000"));
+  const [vistaAliado, setVistaAliado] = useState<VistaClienteCotizacion | null>(null);
+  const entradaCotizacion = () => {
+    const d = datosReserva(0);
+    return {
+      programaId: d.programaId, categoriaId: d.categoriaId, ...(d.salidaId ? { salidaId: d.salidaId } : {}), fechaIda: d.fechaIda, paxPorAcom: d.paxPorAcom, ninos: d.ninos, infantes: d.infantes,
+      ...(d.estancia ? { estancia: d.estancia } : {}), serviciosAdicionales: d.serviciosAdicionales,
+      cliente: { nombres: cliente.nombres, apellidos: cliente.apellidos, telefono: cliente.telefono, email: cliente.email },
+      ...(esAliadoCot && modoCompra ? { modoCompra } : {}), claveEnvio,
+    };
+  };
+  function guardarCot() {
+    setError(null);
+    if (errorItinerario) return setError(errorItinerario);
+    if (errorBlackout) return setError(errorBlackout);
+    if (!fechaIda) return setError(modoHotel ? "Elige la fecha de entrada al hotel." : "Elige la fecha de salida.");
+    if (modoHotel && errorEstancia) return setError(errorEstancia);
+    if (errorServicios) return setError(errorServicios);
+    if (esperandoServicios) return setError("Espera: se están calculando los servicios adicionales.");
+    if (totalPax <= 0) return setError("Indica cuántas habitaciones cotizas en cada acomodación.");
+    if (esAliadoCot && !modoCompra) return setError("Elige si cotizas a PVP (comisión pendiente) o a NETO (comisión descontada).");
+    startTransition(async () => {
+      const res = await guardarCotizacionPrograma(entradaCotizacion());
+      if (!res.ok) return setError(res.error);
+      router.push(res.url);
+    });
+  }
+  // Aliado: SU comisión y el total exigible según su modalidad (el servidor los calcula; nunca costos ni márgenes).
+  useEffect(() => {
+    if (!esAliadoCot || !modoCompra || !fechaIda || totalPax <= 0) { setVistaAliado(null); return; }
+    let vigente = true;
+    const t = setTimeout(async () => {
+      const r = await calcularCotizacionPrograma(entradaCotizacion());
+      if (vigente) setVistaAliado(r.ok ? r.vista : null);
+    }, 400);
+    return () => { vigente = false; clearTimeout(t); };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [esAliadoCot, modoCompra, claveSeleccion, claveServicios]);
+
   function submit(e: React.FormEvent) {
     e.preventDefault();
+    if (esCot) return guardarCot();
     // Con un cambio de precio o de comisión B2B pendiente NO se reenvía el valor
     // viejo: se acepta el nuevo con su botón, o se cambia la selección.
     if (cambioVigente || cambioComisionVigente) return;
@@ -297,6 +357,7 @@ export function ProgramaReservaForm({
   const datosReserva = (precioConfirmado: number) => ({
     precioConfirmado,
     programaId,
+    ...(precarga ? { cotizacionProgramaId: precarga.cotizacionId, ...(reconfirmado ? { reconfirmaCambioCotizacion: precioConfirmado } : {}) } : {}),
     categoriaId: modoHotel ? 0 : categoriaId,
     salidaId: modoSalida ? categoriaId : undefined,
     estancia: modoHotel ? { hotelId, modalidad, nochesAdicionales: adicionales } : undefined,
@@ -656,14 +717,45 @@ export function ProgramaReservaForm({
         </fieldset>
       )}
 
-      {/* Total */}
+      {/* Total: cuando hay servicios o asistencia por día se muestra la CONCILIACIÓN (precio del programa + cada servicio = total); el precio por persona de la ficha NO incluye la asistencia. */}
+      {cotServVigente?.ok && cotServVigente.lineas.length > 0 && (
+        <dl className="rounded-xl border border-dashed border-gray-300 px-4 py-2 text-sm text-gray-700" data-testid="conciliacion-total">
+          <div className="flex justify-between"><dt>Precio del programa{asistenciaDiariaPvp ? " (sin asistencia)" : ""}</dt><dd className="tabular-nums" data-testid="conciliacion-base">{formatMoneda(totalBase, moneda)}</dd></div>
+          {cotServVigente.lineas.map((l, i) => (
+            <div key={i} className="flex justify-between"><dt>{l.nombre}{l.diaria ? ` (${l.diaria.pax} persona(s) × ${l.diaria.dias} día(s))` : ""}</dt><dd className="tabular-nums" data-testid="conciliacion-linea">{formatMoneda(l.pvp, moneda)}</dd></div>
+          ))}
+        </dl>
+      )}
       <div className="flex items-center justify-between rounded-xl border border-gray-200 bg-gray-50 px-4 py-3">
         <span className="text-sm text-gray-600">{totalPax} pasajero(s)</span>
         <span className="text-lg font-semibold" style={{ color: "var(--brand-primary)" }}>{formatMoneda(total, moneda)}</span>
       </div>
 
       {/* Cliente */}
-      <fieldset className="rounded-xl border border-gray-200 p-4">
+      {esCot && (
+        <fieldset className="rounded-xl border border-gray-200 p-4" data-testid="datos-cliente-cotizacion">
+          <legend className="px-1 text-sm font-semibold text-gray-700">{esAliadoCot ? "Datos de tu cliente" : "Tus datos de contacto"}</legend>
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <div><label className={lbl}>Nombres</label><Input aria-label="Nombres del cliente" value={cliente.nombres} onChange={(e) => setCliente({ ...cliente, nombres: e.target.value })} /></div>
+            <div><label className={lbl}>Apellidos</label><Input aria-label="Apellidos del cliente" value={cliente.apellidos} onChange={(e) => setCliente({ ...cliente, apellidos: e.target.value })} /></div>
+            <div><label className={lbl}>Teléfono{esAliadoCot ? "" : " *"}</label><Input aria-label="Teléfono del cliente" value={cliente.telefono} onChange={(e) => setCliente({ ...cliente, telefono: e.target.value })} /></div>
+            <div><label className={lbl}>Correo{esAliadoCot ? "" : " *"}</label><Input aria-label="Correo del cliente" value={cliente.email} onChange={(e) => setCliente({ ...cliente, email: e.target.value })} /></div>
+          </div>
+          {esAliadoCot && (
+            <div className="mt-3 text-sm" data-testid="cotizacion-modalidad">
+              <div className="mb-1 text-xs font-medium text-gray-600">¿Cómo cotizas? (obligatorio)</div>
+              <label className="mr-4 inline-flex items-center gap-1"><input type="radio" name="modoCotizacion" checked={modoCompra === "comisionable"} onChange={() => setModoCompra("comisionable")} /> PVP (el cliente paga el total; tu comisión queda pendiente)</label>
+              <label className="inline-flex items-center gap-1"><input type="radio" name="modoCotizacion" checked={modoCompra === "neta"} onChange={() => setModoCompra("neta")} /> NETO (se descuenta tu comisión)</label>
+              {vistaAliado?.aliado && (
+                <p className="mt-2 rounded-lg bg-gray-50 p-2 text-xs text-gray-700" data-testid="cotizacion-comision-aliado">
+                  Tu comisión: <b data-testid="cotizacion-comision-valor">{formatMonedaDocumento(vistaAliado.aliado.comision, moneda)}</b> ({vistaAliado.aliado.comisionEstado === "descontada" ? "descontada del precio" : "pendiente, se liquida aparte"}) · Total que paga el cliente: <b data-testid="cotizacion-total-exigible">{formatMonedaDocumento(vistaAliado.aliado.totalExigible, moneda)}</b>
+                </p>
+              )}
+            </div>
+          )}
+        </fieldset>
+      )}
+      <fieldset hidden={esCot} className="rounded-xl border border-gray-200 p-4">
         <legend className="px-1 text-sm font-semibold text-gray-700">Cliente</legend>
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
           <div className="sm:col-span-2">
@@ -687,7 +779,7 @@ export function ProgramaReservaForm({
       </fieldset>
 
       {/* Pasajeros */}
-      {pasajeros.length > 0 && (
+      {!esCot && pasajeros.length > 0 && (
         <fieldset className="rounded-xl border border-gray-200 p-4">
           <legend className="px-1 text-sm font-semibold text-gray-700">Pasajeros ({pasajeros.length})</legend>
           <div className="space-y-3">
@@ -766,7 +858,7 @@ export function ProgramaReservaForm({
       )}
 
       {/* Tipo de venta */}
-      <fieldset className="rounded-xl border border-gray-200 p-4">
+      <fieldset hidden={esCot} className="rounded-xl border border-gray-200 p-4">
         <legend className="px-1 text-sm font-semibold text-gray-700">Tipo de venta</legend>
         <div className="mb-3 flex flex-wrap gap-3 text-sm">
           {(["interno", "agencia", "freelance"] as const).map((t) => (
@@ -872,8 +964,19 @@ export function ProgramaReservaForm({
           Este formulario no se puede reenviar: el contrato {contratoIncompleto} quedó a medias y reservar otra vez crearía un segundo contrato. Revísalo en Contratos y luego recarga la página.
         </p>
       )}
-      <Button type="submit" disabled={pending || !!cambioVigente || !!cambioComisionVigente || !!contratoIncompleto} style={{ backgroundColor: "var(--brand-primary)" }}>
-        {pending ? "Generando…" : "Generar reserva"}
+      {precarga && (
+        <div className={`rounded-lg border p-3 text-sm ${precarga.cambio ? "border-amber-300 bg-amber-50 text-amber-900" : "border-gray-200 bg-gray-50 text-gray-700"}`} data-testid="conversion-cotizacion">
+          <p>Convirtiendo la cotización #{precarga.cotizacionId} (precio cotizado {formatMoneda(precarga.precioCotizado, moneda)}).</p>
+          {precarga.cambio && (
+            <label className="mt-2 flex items-start gap-2" data-testid="reconfirmar-precio-cotizado">
+              <input type="checkbox" checked={reconfirmado} onChange={(e) => setReconfirmado(e.target.checked)} aria-label="Confirmo el nuevo precio" />
+              <span><b>El precio cambió</b> desde que se cotizó: antes {formatMoneda(precarga.cambio.anterior, moneda)}, hoy {formatMoneda(precarga.cambio.actual, moneda)}. Confirmo el precio de hoy para generar la reserva.</span>
+            </label>
+          )}
+        </div>
+      )}
+      <Button type="submit" disabled={pending || !!cambioVigente || !!cambioComisionVigente || !!contratoIncompleto || (!!precarga?.cambio && !reconfirmado)} style={{ backgroundColor: "var(--brand-primary)" }}>
+        {pending ? (esCot ? "Guardando…" : "Generando…") : esCot ? "Guardar cotización" : "Generar reserva"}
       </Button>
     </form>
   );

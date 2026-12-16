@@ -781,6 +781,11 @@ function MatrizEditor({
 
             <div>
               <div className={lbl}>{modoMatriz === "neto" ? `Precio neto por acomodación (${moneda})` : `Precio de venta (PVP) por acomodación (${moneda})`}</div>
+              {modoMatriz === "pvp_proveedor" && (Number(pvpOpt.asistenciaDia) || 0) > 0 && (
+                <p className="mb-2 text-xs text-gray-500" data-testid="nota-asistencia-matriz">
+                  Estos precios <b>no incluyen</b> la asistencia por día de General: {formatMoneda(Number(pvpOpt.asistenciaDia), moneda)} por persona y día × {pvpOpt.dias ?? "?"} día(s) = costo de {formatMoneda((Number(pvpOpt.asistenciaDia) || 0) * (Number(pvpOpt.dias) || 0), moneda)} por persona que paga. Se suma aparte al reservar, con el MK y el fee del programa (una sola línea por reserva).
+                </p>
+              )}
               <div className="flex flex-wrap gap-3">
                 {ACOMS.map((acom) => {
                   const previa = modoMatriz === "pvp_proveedor" ? previsualizarPvpProveedor(c.precios[acom]?.pvp ?? "") : null;
@@ -801,7 +806,7 @@ function MatrizEditor({
                       )}
                       {modoMatriz === "pvp_proveedor" && !c.precios[acom]?.bs && previa && (
                         <div className="mt-1 text-xs" style={{ color: "var(--brand-primary)" }}>
-                          <div>PVP al cliente (con fee) {formatMoneda(pvpPrograma(Number(c.precios[acom].pvp), { ...pvpOpt, pctMk: 0, asistenciaDia: 0, dias: 0 }), moneda)}</div>
+                          <div>PVP al cliente (con fee, sin asistencia) {formatMoneda(pvpPrograma(Number(c.precios[acom].pvp), { ...pvpOpt, pctMk: 0, asistenciaDia: 0, dias: 0 }), moneda)}</div>
                           <div>Comisión {formatMoneda(previa.comision, moneda)}</div>
                           <div>CxP (neto a pagar) {formatMoneda(previa.neto, moneda)}</div>
                           {!previa.configurado && <div className="text-amber-700">sin % configurado</div>}

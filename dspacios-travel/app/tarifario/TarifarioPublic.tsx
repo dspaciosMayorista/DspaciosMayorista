@@ -41,6 +41,8 @@ export type ProgramaResumen = {
   noches: number | null;
   moneda: string;
   desde_pvp: number | null;
+  /** #461: el «desde» no incluye la asistencia por día (se suma aparte al reservar). */
+  asistencia_aparte?: boolean;
   tipo_transporte: "ninguno" | "aereo" | "terrestre";
   portada_url: string | null;
   ciudades: string[];
@@ -1350,7 +1352,7 @@ function PorProgramas({ programas, puedeReservar = false }: { programas: Program
                 <div className="text-lg font-semibold" style={{ color: "var(--brand-primary)" }}>
                   {formatMoneda(p.desde_pvp, p.moneda)}
                 </div>
-                <div className="text-[10px] text-gray-400">por persona</div>
+                <div className="text-[10px] text-gray-400">por persona{p.asistencia_aparte ? " · no incluye asistencia por día" : ""}</div>
               </div>
             ) : (
               <span className="text-sm text-gray-400">Consultar</span>
@@ -1361,9 +1363,10 @@ function PorProgramas({ programas, puedeReservar = false }: { programas: Program
               </Link>
               {puedeReservar && (
                 <Link
-                  href={`/dashboard/reservar/programa/${p.id}`}
+                  href={`/tarifario/programa/${p.id}/reservar`}
                   className="rounded-lg px-3 py-1.5 text-xs font-semibold text-white"
                   style={{ backgroundColor: "var(--brand-primary)" }}
+                  data-testid="programa-enlace-accion"
                 >
                   Reservar →
                 </Link>

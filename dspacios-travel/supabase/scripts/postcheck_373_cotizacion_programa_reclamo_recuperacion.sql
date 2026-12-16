@@ -1,0 +1,19 @@
+-- POSTCHECK · migración 373 — SOLO LECTURA. UNA consulta; la última fila es el veredicto.
+with c(orden, control, observado, esperado, ok) as (
+  select 1, 'columna completo_en y tabla de historial con RLS', (exists (select 1 from information_schema.columns where table_schema = 'public' and table_name = 'cotizacion_programa_conversiones' and column_name = 'completo_en') and coalesce((select relrowsecurity from pg_class where oid = to_regclass('public.cotizacion_programa_contratos_reclamados')), false))::text, 'true',
+         exists (select 1 from information_schema.columns where table_schema = 'public' and table_name = 'cotizacion_programa_conversiones' and column_name = 'completo_en') and coalesce((select relrowsecurity from pg_class where oid = to_regclass('public.cotizacion_programa_contratos_reclamados')), false)
+  union all select 2, 'anon/authenticated sin permisos sobre el historial', (has_table_privilege('anon','public.cotizacion_programa_contratos_reclamados','select') or has_table_privilege('authenticated','public.cotizacion_programa_contratos_reclamados','select'))::text, 'false',
+         not (has_table_privilege('anon','public.cotizacion_programa_contratos_reclamados','select') or has_table_privilege('authenticated','public.cotizacion_programa_contratos_reclamados','select'))
+  union all select 3, 'reclamar y completar solo las ejecuta service_role', (select count(*)::text from (values ('cotizacion_programa_reclamar(bigint,uuid,bigint,text,boolean,text,uuid,uuid,integer)'), ('cotizacion_programa_completar(bigint,uuid,text)')) f(n) where has_function_privilege('service_role', 'public.' || n, 'execute') and not has_function_privilege('authenticated', 'public.' || n, 'execute') and not has_function_privilege('anon', 'public.' || n, 'execute')), '2',
+         (select count(*) from (values ('cotizacion_programa_reclamar(bigint,uuid,bigint,text,boolean,text,uuid,uuid,integer)'), ('cotizacion_programa_completar(bigint,uuid,text)')) f(n) where has_function_privilege('service_role', 'public.' || n, 'execute') and not has_function_privilege('authenticated', 'public.' || n, 'execute') and not has_function_privilege('anon', 'public.' || n, 'execute')) = 2
+  union all select 4, 'disparador de cerca activo en ventas (BEFORE INSERT, habilitado)', coalesce((select tgenabled::text from pg_trigger where tgname = 'trg_cotizacion_programa_cerca' and tgrelid = 'public.ventas'::regclass), 'sin disparador'), 'O',
+         coalesce((select tgenabled = 'O' from pg_trigger where tgname = 'trg_cotizacion_programa_cerca' and tgrelid = 'public.ventas'::regclass), false)
+  union all select 5, 'reclamar ya no vincula un encabezado antes de mirar el arrendamiento (orden de la 373)', (pg_get_functiondef('public.cotizacion_programa_reclamar(bigint, uuid, bigint, text, boolean, text, uuid, uuid, integer)'::regprocedure) like '%completo_en is not null%')::text, 'true',
+         pg_get_functiondef('public.cotizacion_programa_reclamar(bigint, uuid, bigint, text, boolean, text, uuid, uuid, integer)'::regprocedure) like '%completo_en is not null%'
+  union all select 6, 'toda identidad reclamada vigente está en el historial', (select count(*)::text from public.cotizacion_programa_conversiones v where not exists (select 1 from public.cotizacion_programa_contratos_reclamados h where h.contrato_uid = v.contrato_uid)), '0',
+         not exists (select 1 from public.cotizacion_programa_conversiones v where not exists (select 1 from public.cotizacion_programa_contratos_reclamados h where h.contrato_uid = v.contrato_uid))
+)
+select orden, control, observado, esperado, case when ok then 'OK' else 'FALLA' end as veredicto from c
+union all
+select 99, 'VEREDICTO GLOBAL', (select count(*) filter (where not ok) from c)::text || ' control(es) fallan', '0', case when exists (select 1 from c where not ok) then '373 CON FALLAS' else '373 CORRECTA' end
+order by 1;

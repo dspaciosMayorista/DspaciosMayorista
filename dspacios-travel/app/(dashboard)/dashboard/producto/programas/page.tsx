@@ -2,6 +2,7 @@ import Link from "next/link";
 import { createClient } from "@/lib/supabase/server";
 import { Button } from "@/components/ui/button";
 import { ProgramasLista, type ProgramaListado } from "./ProgramasLista";
+import { precioUnitarioCategoria, type ProgramaPrecioCabecera } from "@/lib/programas/precioReserva57";
 
 export const dynamic = "force-dynamic";
 
@@ -9,25 +10,36 @@ export default async function ProgramasPage() {
   const sb = await createClient();
   const { data: programas } = await sb
     .from("programas")
-    .select("id, nombre, subtitulo, dias, noches, moneda, publicado, activo, destino_fijo_id, proveedores!programas_proveedor_id_fkey(nombre), programa_destinos_fijos(nombre, es_provisional)")
+    .select("id, nombre, subtitulo, dias, noches, moneda, pct_mk, pct_fee_tarjeta, asistencia_medica_dia, modo_precio_matriz, publicado, activo, destino_fijo_id, proveedores!programas_proveedor_id_fkey(nombre), programa_destinos_fijos(nombre, es_provisional)")
     .order("created_at", { ascending: false });
 
   // Precio "desde" por programa (mínimo neto publicado, informativo).
   const ids = (programas ?? []).map((p) => p.id);
-  const desde = new Map<number, { neto: number; moneda: string }>();
+  const desde = new Map<number, { valor: number; moneda: string; tipo: "neto" | "pvp"; asistenciaAparte: boolean }>();
+  const programaPorId = new Map((programas ?? []).map((p) => [p.id, p] as const));
   const monedaPorPrograma = new Map((programas ?? []).map((p) => [p.id, p.moneda ?? "USD"] as const));
   if (ids.length) {
     const { data: precios } = await sb
       .from("programa_precios")
-      .select("neto, programa_categorias(programa_id)")
-      .eq("acomodacion", "doble") // «Desde» (TASKS #92): solo la tarifa DOBLE
-      .not("neto", "is", null);
+      .select("neto, pvp_proveedor, bajo_solicitud, programa_categorias(programa_id)")
+      .eq("acomodacion", "doble"); // «Desde» (TASKS #92): solo la tarifa DOBLE
     for (const row of precios ?? []) {
       const pid = (row.programa_categorias as unknown as { programa_id: number } | null)?.programa_id;
-      const neto = row.neto ?? 0;
-      if (pid == null || neto <= 0) continue;
+      if (pid == null) continue;
+      const prog = programaPorId.get(pid);
+      const moneda = monedaPorPrograma.get(pid) ?? "USD";
+      let valor = 0, tipo: "neto" | "pvp" = "neto";
+      if (prog?.modo_precio_matriz === "pvp_proveedor") {
+        // #461: con «Precio de venta del proveedor» el «desde» es el PVP al cliente con fee (la MISMA función que la ficha y la reserva), nunca el neto que el programa conserva de su modalidad anterior.
+        const u = precioUnitarioCategoria({ moneda, pct_mk: Number(prog.pct_mk) || 0, pct_fee_tarjeta: Number(prog.pct_fee_tarjeta) || 0, asistencia_medica_dia: Number(prog.asistencia_medica_dia) || 0, dias: prog.dias, modo_precio_matriz: "pvp_proveedor" } as ProgramaPrecioCabecera, { acomodacion: "doble", neto: row.neto, pvp_proveedor: row.pvp_proveedor, bajo_solicitud: row.bajo_solicitud });
+        if (!u) continue;
+        valor = u.pvp; tipo = "pvp";
+      } else {
+        valor = row.neto ?? 0;
+        if (valor <= 0) continue;
+      }
       const prev = desde.get(pid);
-      if (!prev || neto < prev.neto) desde.set(pid, { neto, moneda: monedaPorPrograma.get(pid) ?? "USD" });
+      if (!prev || valor < prev.valor) desde.set(pid, { valor, moneda, tipo, asistenciaAparte: tipo === "pvp" && (Number(prog?.asistencia_medica_dia) || 0) > 0 });
     }
   }
 

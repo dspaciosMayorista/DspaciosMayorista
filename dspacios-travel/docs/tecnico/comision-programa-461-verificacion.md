@@ -1,5 +1,7 @@
 # PR #461 — Programs B2B commission: hotfix and verification (migrations 355 [unchanged] / 360 / 361 / **362** + bootstrap)
 
+> **CURRENT STATE: see [`pr461-resumen-liberacion.md`](./pr461-resumen-liberacion.md) (authoritative release summary).** This file is the by-round history of rounds 1–9; scope statements below (for example «the cart/checkout and manual quotes do not process Programs» or «the allies do not reserve programs themselves») describe THAT round. Since rounds 12–15, Programs have their own quotation flow (anonymous, ally, internal) with optional services and conversion to a contract; the ally still does not create the contract by themselves.
+
 Status: implemented on branch `claude/461-comision-evidencia` (worktree `dspacios-travel/.worktrees/461-fix`), based on the PR head
 `f00f2f57564b7cf37111f7059ce5424c627f0a79`. **Nothing is staged, committed, pushed or deployed. No remote SQL was run. No production or
 shared-TEST data was read or copied.** Spanish owner walkthrough (Netlify / shared TEST): [`guia-dueno-461-comision-programas.md`](./guia-dueno-461-comision-programas.md).

@@ -7,11 +7,13 @@ import { esModoHotel, estadoItinerario, nochesIncluidasPrograma } from "@/lib/pr
 import { formatFecha } from "@/lib/utils";
 import { listarAliadosParaAsistencia } from "@/lib/cotizacion/asistidaB2BServidor";
 import { ProgramaReservaForm, type CategoriaReserva } from "./ProgramaReservaForm";
+import { cargarPrecargaCotizacionPrograma } from "@/lib/programas/precargaCotizacion.server";
 
 export const dynamic = "force-dynamic";
 
-export default async function ReservarProgramaPage({ params }: { params: Promise<{ id: string }> }) {
+export default async function ReservarProgramaPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ cotizacion?: string }> }) {
   const { id: idStr } = await params;
+  const { cotizacion: cotStr } = await searchParams;
   const id = Number(idStr);
   if (!Number.isFinite(id)) notFound();
 
@@ -37,6 +39,8 @@ export default async function ReservarProgramaPage({ params }: { params: Promise
   const listaAliados = await listarAliadosParaAsistencia(sb);
   const aliados = listaAliados.ok && listaAliados.puede ? listaAliados.aliados : [];
 
+  // #461 — CONVERSIÓN de una cotización de programa: precarga lo cotizado y detecta si el precio de HOY cambió (el servidor recalcula con el mismo cuerpo de la reserva).
+  const precarga = cotStr ? await cargarPrecargaCotizacionPrograma(sb, Number(cotStr), id) : null;
   const modoSalida = det.programa.modo_precio === "salida";
   // #88: programa por hotel y vigencia — tablas de PVP por hotel (nunca netos), calculadas en el servidor.
   const modoHotel = esModoHotel(det.programa.modo_precio);
@@ -113,6 +117,7 @@ export default async function ReservarProgramaPage({ params }: { params: Promise
           aliados={aliados}
           blackouts={det.blackouts}
           errorItinerarioPrograma={estadoItinerario(det.dias, det.programa.dias ?? null).mensaje}
+          precarga={precarga ?? undefined}
         />
       )}
     </div>

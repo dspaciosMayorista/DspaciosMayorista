@@ -1,6 +1,7 @@
 import { createAdminClient } from "@/lib/supabase/admin";
 import { notFound } from "next/navigation";
 import { ContratoDocumento } from "@/components/contrato/ContratoDocumento";
+import { InteresCotizacionPrograma } from "@/components/programas/InteresCotizacionPrograma";
 import { CotizacionManualDocumento } from "@/components/contrato/CotizacionManualDocumento";
 import { esSnapshotManual, itemsDeManual } from "@/lib/paqueteDinamico/documentoPublico";
 import { PrintButton } from "@/components/contrato/PrintButton";
@@ -20,7 +21,7 @@ import type { SnapshotPaquete } from "@/lib/cotizacion/tarifaPaquete";
 import { snapshotDelDocumentoPublico, terminosNetoAjusteDelDocumentoPublico } from "@/lib/cotizacion/paqueteSnapshotDocumento";
 import { cargarAgenciaDeCotizacion } from "@/lib/cotizacion/agenciaCotizacion";
 import { logoParaDocumentoPorToken, type AdminLogo } from "@/lib/aliados/logoServidor";
-import { abiertaConSalidaPasada, hoyBogota, MENSAJE_SALIDA_PASADA } from "@/lib/cotizacion/vigencia";
+import { abiertaConSalidaPasada, cotizacionVencida, hoyBogota, MENSAJE_SALIDA_PASADA } from "@/lib/cotizacion/vigencia";
 import { SolicitudPendiente, type DatosSolicitudHotel } from "@/components/cotizacion/SolicitudPendiente";
 import { estaPendienteTarifa } from "@/lib/reservar/solicitudHotel";
 
@@ -79,7 +80,7 @@ export default async function CotizacionPublicaPage({ params }: { params: Promis
 
   const { data: cot } = await sb
     .from("cotizaciones")
-    .select("codigo, detalle, vigencia_hasta, tenant, estado, fecha_salida")
+    .select("codigo, detalle, vigencia_hasta, tenant, estado, fecha_salida, tipo, numero_contrato")
     .eq("share_token", token)
     .maybeSingle();
 
@@ -110,8 +111,9 @@ export default async function CotizacionPublicaPage({ params }: { params: Promis
   // #32: logo del aliado dueño de la cotización (solo si la cotización es de un aliado que TIENE logo). El emisor legal (`agencia`) no cambia.
   const logoAliado = await logoParaDocumentoPorToken(sb as unknown as AdminLogo, token);
 
+  // R15-1: en una cotización de PROGRAMA el contenedor de pantalla (fondo gris, py-6 y min-h-screen) NO se imprime: ocupaba 2 × 24 px de franjas grises y, con min-h-screen (= alto útil de la hoja) más el relleno, garantizaba una 2.ª hoja.
   return (
-    <div className="min-h-screen bg-gray-100 py-6">
+    <div className={`min-h-screen bg-gray-100 py-6${cot.tipo === "programa" ? " print:min-h-0 print:bg-white print:py-0" : ""}`}>
       <div className="mx-auto mb-4 flex max-w-3xl items-center justify-end px-4 print:hidden">
         <PrintButton />
       </div>
@@ -122,6 +124,7 @@ export default async function CotizacionPublicaPage({ params }: { params: Promis
         </div>
       )}
 
+      {cot.tipo === "programa" && cot.estado === "abierta" && !cot.numero_contrato && !abiertaConSalidaPasada(cot, hoyBogota()) && <InteresCotizacionPrograma token={token} />}
       <div className="mx-auto max-w-3xl px-4 print:max-w-none print:px-0">
         <div className="overflow-hidden rounded-xl shadow-sm print:rounded-none print:shadow-none">
           {esManual ? (
@@ -150,6 +153,7 @@ export default async function CotizacionPublicaPage({ params }: { params: Promis
             esCotizacion
             codigo={cot.codigo}
             vigenciaHasta={cot.vigencia_hasta}
+            estadoCotizacion={cot.tipo === "programa" ? { estado: cot.numero_contrato || cot.estado === "convertida" ? "convertida" : cot.estado === "descartada" ? "descartada" : cotizacionVencida(cot.vigencia_hasta, hoyBogota()) ? "vencida" : "abierta", numeroContrato: cot.numero_contrato ?? null } : null}
             netoTotalExigible={netoTotalExigible}
             terminosNetoAjuste={terminosNetoAjuste}
             agencia={agencia}

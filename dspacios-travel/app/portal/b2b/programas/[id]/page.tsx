@@ -64,6 +64,11 @@ export default async function PortalComisionPrograma({
   return (
     <PortalShell nombre={ctx.nombre} rol={ctx.rol} cta={<BotonTarifario />}>
       <Titulo>Comisión del programa</Titulo>
+      <p className="mb-3">
+        <a href={`/portal/b2b/programas/${id}/cotizar`} className="inline-block rounded-lg px-4 py-2 text-sm font-semibold text-white" style={{ backgroundColor: "var(--brand-primary)" }} data-testid="enlace-cotizar-portal">
+          Cotizar este programa para un cliente →
+        </a>
+      </p>
       {!info ? (
         <Aviso>No hay comisión B2B configurada para este programa por ahora.</Aviso>
       ) : (

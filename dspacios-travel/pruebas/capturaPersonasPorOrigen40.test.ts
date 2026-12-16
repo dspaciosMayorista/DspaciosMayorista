@@ -162,7 +162,7 @@ describe("inventario de orígenes de cotización", () => {
     assert.deepEqual(encontrados, {
       "app/(dashboard)/dashboard/cotizaciones/din-actions.ts": 1,       // #82: paquete dinámico total (envuelve crear_cotizacion_manual; alta del titular al CRM)
       "app/(dashboard)/dashboard/cotizaciones/manual-actions.ts": 2,   // manual + comparativa manual
-      "app/(dashboard)/dashboard/reservar/actions.ts": 1,              // Reservar (tarifario)
+      "app/(dashboard)/dashboard/reservar/actions.ts": 2,              // Reservar (tarifario) + #461: cotización personalizada de Programas (el titular entra al registro de personas)
       "app/tarifario/checkout/actions.ts": 2,                          // carrito + comparativa del carrito
       "app/tarifario/solicitudHotelActions.ts": 1,                     // #120: solicitud de un hotel bajo solicitud (el titular entra al CRM al crearla y al registro de personas al valorarla)
     }, "apareció (o desapareció) un origen de cotizaciones: decide qué personas registra y actualiza este inventario");
@@ -172,7 +172,7 @@ describe("inventario de orígenes de cotización", () => {
     const inventario: [string, number][] = [
       ["app/(dashboard)/dashboard/cotizaciones/din-actions.ts", 1],
       ["app/(dashboard)/dashboard/cotizaciones/manual-actions.ts", 2],
-      ["app/(dashboard)/dashboard/reservar/actions.ts", 1],
+      ["app/(dashboard)/dashboard/reservar/actions.ts", 2],
       ["app/tarifario/checkout/actions.ts", 2],
       ["app/tarifario/solicitudHotelActions.ts", 1], // #1: la solicitud de hotel registra a su titular al crearse (antes esperaba a la neta)
     ];
@@ -193,7 +193,7 @@ describe("inventario de orígenes de cotización", () => {
       "app/(dashboard)/dashboard/cotizaciones/[id]/page.tsx": 1,       // «Reintentar»
       "app/(dashboard)/dashboard/cotizaciones/din-actions.ts": 1,       // #82: paquete dinámico total
       "app/(dashboard)/dashboard/cotizaciones/manual-actions.ts": 3,   // manual, comparativa, hija
-      "app/(dashboard)/dashboard/reservar/actions.ts": 1,              // Reservar (el alta de la solicitud al valorarla pasa por altaPersonasDeCotizacionGuardada, abajo)
+      "app/(dashboard)/dashboard/reservar/actions.ts": 2,              // Reservar (el alta de la solicitud al valorarla pasa por altaPersonasDeCotizacionGuardada, abajo) + #461: cotización personalizada de Programas
       "app/tarifario/checkout/actions.ts": 3,                          // carrito, comparativa, hija
       "app/tarifario/solicitudHotelActions.ts": 1,                     // #1: titular de la solicitud al crearla (migración 308)
       "lib/personas/altaGuardada.ts": 1,                               // #1: reparación al repetir una solicitud ya atendida (checkout con la misma clave, solicitud de hotel)

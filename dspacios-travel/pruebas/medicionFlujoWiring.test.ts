@@ -328,7 +328,7 @@ describe("ctx.tecnico (defecto 1) — un fallo TÉCNICO real de contexto (auth.g
     assert.ok(idxElevar < idxRet, "debe elevar el estado ANTES de devolver el rechazo");
     // La clasificación de la ETAPA "contexto" también distingue error de
     // rechazado (no solo el TOTAL) — mismo criterio, misma fuente (ctx.tecnico).
-    assert.match(cuerpo, /medir\(\s*"contexto"\s*,\s*\(\)\s*=>\s*contextoCrearContrato\([^)]*\)\s*,\s*\(r\)\s*=>\s*\(r\.ok\s*\?\s*"ok"\s*:\s*r\.tecnico\s*\?\s*"error"\s*:\s*"rechazado"\)\s*\)/);
+    assert.match(cuerpo, /medir\(\s*"contexto"\s*,\s*\(\)\s*=>\s*(?:\(externo \? contextoExterno\(externo\) : )?contextoCrearContrato\([^)]*\)\)?\s*,\s*\(r\)\s*=>\s*\(r\.ok\s*\?\s*"ok"\s*:\s*r\.tecnico\s*\?\s*"error"\s*:\s*"rechazado"\)\s*\)/);
   });
 
   test("reservarProgramaInterno: if (ctx.tecnico) elevarEstadoFlujo(estado, \"error\") ANTES de devolver el rechazo; el mensaje público (ctx.error) no cambia", () => {
@@ -340,7 +340,7 @@ describe("ctx.tecnico (defecto 1) — un fallo TÉCNICO real de contexto (auth.g
     assert.ok(idxElevar > -1, "falta 'if (ctx.tecnico) elevarEstadoFlujo(estado, \"error\")' tras el chequeo de ctx.ok");
     assert.ok(idxRet > -1, "el rechazo de contexto debe devolver exactamente ctx.error");
     assert.ok(idxElevar < idxRet, "debe elevar el estado ANTES de devolver el rechazo");
-    assert.match(cuerpo, /medir\(\s*"contexto"\s*,\s*\(\)\s*=>\s*contextoCrearContrato\([^)]*\)\s*,\s*\(r\)\s*=>\s*\(r\.ok\s*\?\s*"ok"\s*:\s*r\.tecnico\s*\?\s*"error"\s*:\s*"rechazado"\)\s*\)/);
+    assert.match(cuerpo, /medir\(\s*"contexto"\s*,\s*\(\)\s*=>\s*(?:\(externo \? contextoExterno\(externo\) : )?contextoCrearContrato\([^)]*\)\)?\s*,\s*\(r\)\s*=>\s*\(r\.ok\s*\?\s*"ok"\s*:\s*r\.tecnico\s*\?\s*"error"\s*:\s*"rechazado"\)\s*\)/);
   });
 });
 
@@ -410,10 +410,12 @@ describe("validacion_negocio/validacion_programa registran 'rechazado' en CADA r
   // (doble cobro, moneda, margen, tarifa…), proveedor del servicio inexistente y TRM de costos en USD: 42 → 47. La ronda 8b convierte los dos fallos TÉCNICOS de lectura (sin clave de servicio, error de lectura de la
   // configuración/catálogo) en errores que NO se cuentan como rechazos comerciales: 47 → 45.
   // #461 ronda 10 agrega 1 (el proveedor de asistencia del programa ya no existe en el catálogo, antes de numerar): 45 → 46.
-  test("reservarProgramaInterno: 46 puntos de rechazo pasan por _rechazarValidacionPrograma(); el log de éxito ('ok') aparece UNA sola vez", () => {
+  // #461 ronda 12 agrega 1 (la cotización calculada se detiene con el mismo rechazo envuelto, antes de numerar): 46 → 47.
+  // #461 ronda 13 agrega 5 (conversión de una cotización: id inválido, usuario no identificado, rechazo del reclamo, ya convertida y precio cambiado sin reconfirmación, todos antes de numerar): 47 → 52.
+  test("reservarProgramaInterno: 52 puntos de rechazo pasan por _rechazarValidacionPrograma(); el log de éxito ('ok') aparece UNA sola vez", () => {
     const cuerpo = cuerpoDeFuncion(leer(RESERVAR_ARCHIVO), "reservarProgramaInterno");
     const usos = [...cuerpo.matchAll(/return _rechazarValidacionPrograma\(/g)];
-    assert.equal(usos.length, 46, `se esperaban 46 puntos de rechazo envueltos, hubo ${usos.length}`);
+    assert.equal(usos.length, 52, `se esperaban 52 puntos de rechazo envueltos, hubo ${usos.length}`);
     const logsOk = [...cuerpo.matchAll(/registrarEtapa\("reservar_programa", flujoId, "validacion_programa", Math\.round\(performance\.now\(\) - _tValidacionProg0\), "ok"\)/g)];
     assert.equal(logsOk.length, 1, "el log de éxito de validacion_programa debe aparecer exactamente una vez (al final de la sección)");
     const logsRechazado = [...cuerpo.matchAll(/registrarEtapa\("reservar_programa", flujoId, "validacion_programa", Math\.round\(performance\.now\(\) - _tValidacionProg0\), "rechazado"\)/g)];

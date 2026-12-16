@@ -18,6 +18,7 @@
 //     Una conversión entre monedas distintas no tiene regla definida: se informa, nunca se inventa. La TRM de costos (provisional, se ingresa al generar el contrato) la maneja el flujo de siempre en la reserva.
 import { resolverTarifaServicio, costoServicioContrato, MENSAJE_SIN_TARIFA, type TemporadaServicioFila, type GrupoServicioFila } from "../calc/servicioTarifa.ts";
 import { pvpPrograma } from "../calc/programaPrecio.ts";
+import { sumarDiasIso } from "./estanciaHotel88.ts";
 import { redondearDecimalExacto } from "../calc/redondeoDecimalExacto.ts";
 import { redondearComisionOrdinaria } from "../reservar/comisionReserva.ts";
 import { normalizarCategoriaServicio, tipoProveedorCxpServicio, type CategoriaServicio } from "../reservar/serviciosPaquete.ts";
@@ -58,6 +59,11 @@ export type LineaServicioPrograma = {
   vigencia: string;
   /** Asistencia por día del programa: cuántos días y personas cubre (informativo). */
   diaria?: { dias: number; pax: number; valorPersonaDia: number };
+  /**
+   * Fechas REALES de cobertura (ISO, ambas inclusivas), persistidas al reservar en la línea del contrato. Solo para asistencia (su cobertura es el viaje, de la fecha de salida/entrada al último día cubierto);
+   * un servicio sin calendario propio (tour, traslado, «otro») NO lleva fechas: el documento dice «Por confirmar» y no se inventa ninguna.
+   */
+  fechas?: { desde: string; hasta: string };
 };
 
 /** Qué pasó con la asistencia por día del programa en esta liquidación. */
@@ -104,6 +110,8 @@ export function liquidarServiciosPrograma(e: {
   paxConSilla: number;
   infantes: number;
   hoy?: string;
+  /** Fecha ISO de salida/entrada (la misma de `fechaViaje`): con ella se calculan las fechas de cobertura de la asistencia. */
+  fechaIdaIso?: string;
   /** Asistencia por día del programa (solo «Precio de venta del proveedor»): personas que pagan, días de cobertura y proveedor de asistencia del programa. */
   asistenciaDiaria?: { pax: number; dias: number | null; proveedorId: number | null };
 }): ResultadoServiciosPrograma {
@@ -153,7 +161,7 @@ export function liquidarServiciosPrograma(e: {
 
   const lineas: LineaServicioPrograma[] = [];
   if (agregaDiaria) {
-    const d = lineaAsistenciaDiaria({ programa: e.programa, ...e.asistenciaDiaria! });
+    const d = lineaAsistenciaDiaria({ programa: e.programa, ...e.asistenciaDiaria!, fechaIdaIso: e.fechaIdaIso });
     if (!d.ok) return d;
     if (d.linea) lineas.push(d.linea);
   }
@@ -184,7 +192,11 @@ export function liquidarServiciosPrograma(e: {
     if (costo > 0 && !(pvp > 0)) return { ok: false, codigo: "sin_tarifa", error: `«${srv.nombre}»: la venta calculada no es válida.` };
     const feeBancario = r2(pvp * fee);
     const categoria = categoriaDe(c.servicioId);
+    // Asistencia del catálogo: cubre el viaje (de la salida/entrada al regreso = noches del viaje, adicionales incluidas). Cualquier otro servicio no tiene calendario propio: sin fechas.
+    const fechasAsistencia = categoria === "asistencia" && e.fechaIdaIso && /^\d{4}-\d{2}-\d{2}$/.test(e.fechaIdaIso)
+      ? { fechas: { desde: e.fechaIdaIso, hasta: sumarDiasIso(e.fechaIdaIso, Math.max(0, e.nochesViaje)) } } : {};
     lineas.push({
+      ...fechasAsistencia,
       servicioId: c.servicioId, nombre: srv.nombre, categoria, tipoCxp: tipoProveedorCxpServicio(categoria),
       origen: c.origen === "obligatorio" ? "obligatorio" : "opcional", modo, costo, pvp, feeBancario, ganancia: r2(pvp - costo - feeBancario),
       moneda, proveedorId: srv.proveedorId, paxConSilla: Math.max(0, e.paxConSilla), infantes: Math.max(0, e.infantes), vigencia: res.temporada,
@@ -206,6 +218,8 @@ export function liquidarServiciosPrograma(e: {
 export function lineaAsistenciaDiaria(e: {
   programa: { moneda: string; pct_mk: number; pct_fee_tarjeta?: number | null; asistencia_medica_dia?: number | null };
   pax: number; dias: number | null; proveedorId: number | null;
+  /** Fecha ISO de salida/entrada: con ella la línea lleva sus fechas de cobertura (días cubiertos desde esa fecha). */
+  fechaIdaIso?: string;
 }): { ok: true; linea: LineaServicioPrograma | null } | { ok: false; error: string; codigo: "invalido" | "sin_proveedor" } {
   const moneda = String(e.programa.moneda ?? "COP").toUpperCase();
   const mk = Number(e.programa.pct_mk);
@@ -226,6 +240,7 @@ export function lineaAsistenciaDiaria(e: {
       servicioId: null, nombre: "Asistencia médica", categoria: "asistencia", tipoCxp: "asistencia", origen: "obligatorio", modo: "persona",
       costo, pvp, feeBancario, ganancia: r2(pvp - costo - feeBancario), moneda, proveedorId: e.proveedorId, paxConSilla: pax, infantes: 0, vigencia: "General",
       diaria: { dias: Number(e.dias), pax, valorPersonaDia: valorDia },
+      ...(e.fechaIdaIso && /^\d{4}-\d{2}-\d{2}$/.test(e.fechaIdaIso) ? { fechas: { desde: e.fechaIdaIso, hasta: sumarDiasIso(e.fechaIdaIso, Number(e.dias) - 1) } } : {}),
     },
   };
 }

@@ -82,7 +82,8 @@ test("el formulario usa la misma aritmética que el servidor y exige aceptación
   // normal no reenvía el valor viejo…
   assert.match(form, /if \(cambioVigente \|\| cambioComisionVigente\) return;/);
   // #461: además, un contrato que quedó a medias (la reversión automática falló) bloquea el reenvío: no se crea un segundo contrato.
-  assert.match(form, /disabled=\{pending \|\| !!cambioVigente \|\| !!cambioComisionVigente \|\| !!contratoIncompleto\}/);
+  // #461 ronda 12: una cotización convertida cuyo precio cambió además exige la reconfirmación expresa (casilla) antes de generar.
+  assert.match(form, /disabled=\{pending \|\| !!cambioVigente \|\| !!cambioComisionVigente \|\| !!contratoIncompleto( \|\| \(!!precarga\?\.cambio && !reconfirmado\))?\}/);
   assert.match(form, /if \(contratoIncompleto\) return setError\(/, "el bloqueo está en el envío, no solo en el botón (Enter, otra pestaña)");
   // …y el nuevo importe solo se envía desde su propio botón de aceptación.
   const envios = [...form.matchAll(/(?<!function )enviar\(([^)]*)\)/g)].map((m) => m[1]);

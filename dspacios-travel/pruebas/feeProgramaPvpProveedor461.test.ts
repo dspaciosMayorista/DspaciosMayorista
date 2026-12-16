@@ -162,3 +162,25 @@ test("desglose conciliado (USD 200, fee 5 %): 400 + 21,05 + 0,95 = 422; con asis
   assert.deepEqual(con.filas.map((f) => f.importe), [400, 12.37, 1.63, 12, 3, 0.46, 0.54], "400 + 12,37 (fee) + 1,63 (redondeo) = 414 · 12 + 3 (MK) + 0,46 (fee) + 0,54 (redondeo) = 16");
   assert.equal(con.total, 430); assert.equal(con.conciliado, true);
 });
+
+// ── P8 (categoría, COP): precio del proveedor 1.000.000 · MK 20 % · fee 3 % · asistencia COP 1.000/día · 4 días ──────────────────────────────────────────────────
+import { precioUnitarioCategoria } from "../lib/programas/precioReserva57.ts";
+test("P8: el «PVP con fee» NUNCA es la tarifa original: 1.000.000 / 0,97 = 1.030.927,8 → 1.031.000; la asistencia (4.000 por persona) va APARTE: 2 personas → 8.000 → 8.000/0,8/0,97 = 10.309 → 11.000", () => {
+  const p = prog({ moneda: "COP", pct_fee_tarjeta: 0.03, asistencia_medica_dia: 1000, dias: 4 });
+  const u = precioUnitarioCategoria(p, { acomodacion: "doble", neto: 800_000, pvp_proveedor: 1_000_000, bajo_solicitud: false })!;
+  assert.equal(u.pvp, 1_031_000, "no 1.000.000");
+  assert.equal(u.tarifaProveedor, 1_000_000);
+  assert.equal(u.neto, 920_000, "obligación con el proveedor: de la tarifa original");
+  const liq = liquidarSeleccion({ programa: p, fuente: { modo: "categoria", precios: [{ acomodacion: "doble", neto: 800_000, pvp_proveedor: 1_000_000, bajo_solicitud: false }] }, habitaciones: { doble: 1 }, ninos: 0 });
+  assert.ok(liq.ok);
+  if (!liq.ok) return;
+  assert.equal(liq.precioVenta, 2_062_000, "el precio base NO incluye la asistencia");
+  const cob = coberturaDiariaAsistencia(liq);
+  assert.deepEqual([cob.pax, cob.dias], [2, 4]);
+  const r = lineaAsistenciaDiaria({ programa: p, pax: cob.pax, dias: cob.dias, proveedorId: 77, fechaIdaIso: "2027-03-15" });
+  assert.ok(r.ok && r.linea);
+  const l = r.linea!;
+  assert.deepEqual([l.costo, l.pvp, l.feeBancario, l.ganancia], [8000, 11000, 330, 2670], "costo 8.000 · venta 11.000 · fee 330 · ganancia 2.670 (aliado 1.335)");
+  assert.deepEqual(l.fechas, { desde: "2027-03-15", hasta: "2027-03-18" });
+  assert.equal(liq.precioVenta + l.pvp, 2_073_000, "total reservado = precio base + asistencia");
+});

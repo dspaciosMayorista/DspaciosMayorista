@@ -163,6 +163,9 @@ export default async function CotizacionDetallePage({
   // contrato (uno por destino) — no reutiliza CotizacionAcciones, que asume
   // un solo hotel.
   const esCarrito = c.tipo === "carrito";
+  // #461: cotización de PROGRAMA (B2B/B2C): se convierte en contrato por la reserva interna de siempre, precargada con lo cotizado (la compuerta de precio y la comisión B2B se recalculan allí).
+  const esPrograma = c.tipo === "programa";
+  const programaCotizado = esPrograma ? Number((c.payload as { programaCotizacion?: { programaId?: number } } | null)?.programaCotizacion?.programaId) || null : null;
   // Abierta con la salida ya pasada (día de negocio de Bogotá): no se continúa ni se convierte; se muestra como tal en vez de «abierta».
   const salidaPasada = abiertaConSalidaPasada(c, hoyBogota());
   const moneda = c.moneda ?? "COP";
@@ -533,6 +536,22 @@ export default async function CotizacionDetallePage({
             <p className="text-sm text-gray-600">Esta cotización no se puede continuar ni convertir en contrato: genera una cotización nueva.</p>
             {(esManual || esCarrito) && <DescartarBtn id={c.id} />}
           </div>
+        ) : esPrograma ? (
+          c.estado === "abierta" && programaCotizado ? (
+            <div className="flex flex-wrap items-center justify-between gap-3" data-testid="cotizacion-programa-acciones">
+              <p className="text-sm text-gray-600">Cotización de programa. Convertirla abre la reserva interna precargada: se vuelve a calcular el precio y, si cambió desde que se cotizó, se pide confirmarlo de forma expresa. No se crea nada hasta generar la reserva.</p>
+              <Link href={`/dashboard/reservar/programa/${programaCotizado}?cotizacion=${c.id}`}>
+                <Button style={{ backgroundColor: "var(--brand-primary)" }}>Convertir en contrato →</Button>
+              </Link>
+            </div>
+          ) : c.estado === "convertida" && c.numero_contrato ? (
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <p className="text-sm text-gray-600">Convertida en contrato <span className="font-mono font-medium text-gray-800">{c.numero_contrato}</span>.</p>
+              <Link href={`/dashboard/contratos/${encodeURIComponent(c.numero_contrato)}`}><Button style={{ backgroundColor: "var(--brand-primary)" }}>Ver contrato →</Button></Link>
+            </div>
+          ) : (
+            <p className="text-sm text-gray-500">Cotización cerrada.</p>
+          )
         ) : esManual ? (
           c.estado === "abierta" ? (
             <div className="flex flex-wrap items-center justify-between gap-3">
