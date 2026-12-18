@@ -1,0 +1,118 @@
+GoTrue real listo (migraciones propias aplicadas sobre auth)
+PostgREST real listo contra real461_f4be179f
+
+### Inicio de sesión real contra GoTrue (contraseña Prueba461!)
+OK    operaciones.461@t461.test: HTTP 200, sub = 46100000-0000-4000-8000-000000000001, JWT firmado por GoTrue (rol authenticated)
+OK    admin.min.461@t461.test: HTTP 200, sub = 46100000-0000-4000-8000-000000000002, JWT firmado por GoTrue (rol authenticated)
+OK    gerencia.461@t461.test: HTTP 200, sub = 46100000-0000-4000-8000-000000000003, JWT firmado por GoTrue (rol authenticated)
+OK    contraseña equivocada → rechazada por GoTrue (HTTP 400)
+OK    las 3 cuentas tienen su identidad de correo en auth.identities (creadas por la semilla)
+OK    la fila de usuarios de cada cuenta está activa y con rol
+next start (build GhlFyqSKcf3uVL8ftPg-I) en :3461
+
+### Inicio de sesión por la pantalla /login (GoTrue real, sin cookie fabricada)
+OK    contraseña equivocada en la pantalla → se queda en /login
+OK    operaciones.461 entra por la pantalla (ruta tras el login: /dashboard)
+OK    la pasarela registró el POST /auth/v1/token = 200 de GoTrue real
+OK    [escritorio] el formulario pide 3 pasajeros (2 adultos + 1 niño): 3
+OK    [escritorio] PVP = $ 2.500.000 ($ 2.500.000)
+OK    [escritorio] Monto no comisionable (todos los pasajeros) = $ 500.000, ya no 0 ($ 500.000)
+OK    [escritorio] Base comisionable = $ 2.000.000, con los 400.000 del niño ($ 2.000.000)
+OK    [escritorio] comisión B2B descontada = 100.000 (−$ 100.000)
+OK    [escritorio] Total exigible (NETO) = $ 2.400.000 ($ 2.400.000)
+OK    [escritorio] «Tu comisión por este programa es de $ 100.000»
+OK    [escritorio] sin desborde horizontal (0 px)
+OK    [intermedio] el formulario pide 3 pasajeros (2 adultos + 1 niño): 3
+OK    [intermedio] PVP = $ 2.500.000 ($ 2.500.000)
+OK    [intermedio] Monto no comisionable (todos los pasajeros) = $ 500.000, ya no 0 ($ 500.000)
+OK    [intermedio] Base comisionable = $ 2.000.000, con los 400.000 del niño ($ 2.000.000)
+OK    [intermedio] comisión B2B descontada = 100.000 (−$ 100.000)
+OK    [intermedio] Total exigible (NETO) = $ 2.400.000 ($ 2.400.000)
+OK    [intermedio] «Tu comisión por este programa es de $ 100.000»
+OK    [intermedio] sin desborde horizontal (0 px)
+OK    [movil] el formulario pide 3 pasajeros (2 adultos + 1 niño): 3
+OK    [movil] PVP = $ 2.500.000 ($ 2.500.000)
+OK    [movil] Monto no comisionable (todos los pasajeros) = $ 500.000, ya no 0 ($ 500.000)
+OK    [movil] Base comisionable = $ 2.000.000, con los 400.000 del niño ($ 2.000.000)
+OK    [movil] comisión B2B descontada = 100.000 (−$ 100.000)
+OK    [movil] Total exigible (NETO) = $ 2.400.000 ($ 2.400.000)
+OK    [movil] «Tu comisión por este programa es de $ 100.000»
+OK    [movil] sin desborde horizontal (0 px)
+
+### Envío real del formulario · N1 COP · agencia · PVP
+OK    pantalla antes de enviar: no comisionable $ 500.000 y base $ 2.000.000
+OK    se creó UN contrato (DTM-0001)
+OK    ventas.precio_venta = $ 2.500.000 (PVP)
+OK    ventas.comision_b2b = $ 100.000, COP, pax 3
+OK    ventas.impuesto sigue sin tocarse (solo importes fiscales verificables): 0
+OK    aliados_b2b.base_comision = $ 2.000.000 (incluye la base del niño)
+OK    aliados_b2b.comision_valor = $ 100.000, programa 46110
+OK    comisión pendiente, descontada_en_precio=false (PVP)
+OK    aliados_b2b.precio_venta = precio del contrato $ 2.500.000
+OK    obligación con el proveedor $ 2.300.000 (esperado $ 2.300.000) = PVP $ 2.500.000 − comisión del proveedor $ 200.000
+OK    contrato_items: 2 adultos + 1 niño, suma de líneas = $ 2.500.000 = PVP
+OK    3 pasajeros guardados (2 adultos + el niño)
+  recursos: 66 peticiones del navegador, 261 KiB, 15782 ms
+
+### Envío real del formulario · N1 COP · freelance · NETO
+OK    pantalla antes de enviar: no comisionable $ 500.000 y base $ 2.000.000
+OK    se creó UN contrato (DTM-0002)
+OK    ventas.precio_venta = $ 2.400.000 (PVP − comisión B2B)
+OK    ventas.comision_b2b = $ 100.000, COP, pax 3
+OK    ventas.impuesto sigue sin tocarse (solo importes fiscales verificables): 0
+OK    aliados_b2b.base_comision = $ 2.000.000 (incluye la base del niño)
+OK    aliados_b2b.comision_valor = $ 100.000, programa 46110
+OK    comisión pagada, descontada_en_precio=true (NETO)
+OK    aliados_b2b.precio_venta = precio del contrato $ 2.400.000 (PVP $ 2.500.000 − comisión descontada $ 100.000)
+OK    obligación con el proveedor $ 2.300.000 (esperado $ 2.300.000) = PVP $ 2.500.000 − comisión del proveedor $ 200.000
+OK    contrato_items: 2 adultos + 1 niño, suma de líneas = $ 2.500.000 = PVP
+OK    3 pasajeros guardados (2 adultos + el niño)
+  recursos: 64 peticiones del navegador, 84 KiB, 15939 ms
+
+### Envío real del formulario · N2 USD · agencia · NETO
+OK    pantalla antes de enviar: no comisionable USD 500.00 y base USD 2000.00
+OK    se creó UN contrato (DTM-0003)
+OK    ventas.precio_venta = USD 2400.00 (PVP − comisión B2B)
+OK    ventas.comision_b2b = USD 100.00, USD, pax 3
+OK    ventas.impuesto sigue sin tocarse (solo importes fiscales verificables): 0
+OK    aliados_b2b.base_comision = USD 2000.00 (incluye la base del niño)
+OK    aliados_b2b.comision_valor = USD 100.00, programa 46111
+OK    comisión pagada, descontada_en_precio=true (NETO)
+OK    aliados_b2b.precio_venta = precio del contrato USD 2400.00 (PVP USD 2500.00 − comisión descontada USD 100.00)
+OK    obligación con el proveedor USD 2300.00 (esperado USD 2300.00) = PVP USD 2500.00 − comisión del proveedor USD 200.00
+OK    contrato_items: 2 adultos + 1 niño, suma de líneas = USD 2500.00 = PVP
+OK    3 pasajeros guardados (2 adultos + el niño)
+  recursos: 64 peticiones del navegador, 73 KiB, 15927 ms
+
+### Envío real del formulario · N3 COP · 0 % explícito · agencia · PVP
+OK    pantalla antes de enviar: no comisionable $ 500.000 y base $ 2.000.000
+OK    se creó UN contrato (DTM-0004)
+OK    ventas.precio_venta = $ 2.500.000 (PVP)
+OK    ventas.comision_b2b = $ 0, COP, pax 3
+OK    ventas.impuesto sigue sin tocarse (solo importes fiscales verificables): 0
+OK    aliados_b2b.base_comision = $ 2.000.000 (incluye la base del niño)
+OK    aliados_b2b.comision_valor = $ 0, programa 46112
+OK    comisión pendiente, descontada_en_precio=false (PVP)
+OK    aliados_b2b.precio_venta = precio del contrato $ 2.500.000
+OK    obligación con el proveedor $ 2.500.000 (esperado $ 2.500.000) = PVP $ 2.500.000 − comisión del proveedor $ 0
+OK    contrato_items: 2 adultos + 1 niño, suma de líneas = $ 2.500.000 = PVP
+OK    3 pasajeros guardados (2 adultos + el niño)
+  recursos: 64 peticiones del navegador, 84 KiB, 15829 ms
+
+### Envío real · N4 matriz de neto con 10 % y niño (sin base verificable)
+OK    la pantalla muestra el bloqueo y NO ofrece una comisión de $0
+OK    no se creó ningún contrato
+OK    la numeración no se consumió (secuencia 4/true)
+OK    no hay comisión registrada para N4
+OK    [escritorio] la ficha de DTM-0002 se muestra
+OK    [escritorio] la ficha muestra el total NETO 2.400.000
+OK    [escritorio] ficha: desborde horizontal = 0 px
+OK    [intermedio] la ficha de DTM-0002 se muestra
+OK    [intermedio] la ficha muestra el total NETO 2.400.000
+OK    [intermedio] ficha: desborde horizontal = 0 px
+OK    [movil] la ficha de DTM-0002 se muestra
+OK    [movil] la ficha muestra el total NETO 2.400.000
+OK    [movil] ficha: desborde horizontal = 0 px
+RED DEL NAVEGADOR: 666 peticiones, 1482 KiB, 0 fallidas; pasarela (Auth+REST): 1019 peticiones
+pasarela por ruta (top): GET /rest/v1/usuarios×237 · GET /auth/v1/user×199 · GET /rest/v1/aliados×35 · GET /rest/v1/programas×25 · GET /rest/v1/programa_precios×25 · GET /rest/v1/programa_categorias×25 · GET /rest/v1/programa_dias×25 · GET /rest/v1/programa_blackouts×25
+=== 94 comprobaciones, 0 fallo(s)

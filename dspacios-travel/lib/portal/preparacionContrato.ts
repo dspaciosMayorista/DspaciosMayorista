@@ -19,7 +19,7 @@ export const MOTIVO_YA_TRAE_PASAJEROS = "Esta cotización ya trae sus pasajeros 
 
 /** Misma regla que la base (migración 325): solo el carrito y el tarifario SIN pasajeros previos consumen la lista; vaciarla siempre se permite. */
 export function capturaPasajerosAliado(tipo: string | null | undefined, nPasajerosExistentes: number): CapturaPasajeros {
-  if (tipo !== "carrito" && tipo !== "tarifario") return { ok: false, motivo: MOTIVO_SIN_CAPTURA };
+  if (tipo !== "carrito" && tipo !== "tarifario" && tipo !== "programa") return { ok: false, motivo: MOTIVO_SIN_CAPTURA };
   if (nPasajerosExistentes > 0) return { ok: false, motivo: MOTIVO_YA_TRAE_PASAJEROS };
   return { ok: true };
 }

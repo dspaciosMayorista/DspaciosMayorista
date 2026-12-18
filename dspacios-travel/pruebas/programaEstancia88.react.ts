@@ -67,8 +67,8 @@ beforeEach(() => reloj(MOMENTOS[0][1]));
 afterEach(async () => { await desmontar?.(); desmontar = undefined; soltarReloj(); });
 after(() => dom.window.close());
 
-async function montarForm(over: Fila = {}) {
-  const bd = usarBD(semilla(), RPCS);
+async function montarForm(over: Fila = {}, rpcs: Record<string, (args: Record<string, unknown>) => unknown> = {}) {
+  const bd = usarBD(semilla(), { ...RPCS, ...rpcs });
   const r = await cargarTablasPvp88(bd.sb as never, 3, programa as never);
   assert.equal(r.ok, true);
   if (!r.ok) throw new Error("tablas");
@@ -102,6 +102,12 @@ async function llenarCliente(raiz: HTMLElement) {
   const campo = (etq: string) => [...inputs.querySelectorAll("label")].find((l) => txt(l) === etq)!.parentElement!.querySelector("input") as HTMLInputElement;
   await escribir(campo("Nombres"), "Ana");
   await escribir(campo("Apellidos"), "Ruiz");
+  // #461: la base rechaza pasajeros sin nombre/documento/fecha (y la acción lo comprueba ANTES de numerar): se capturan como en la pantalla real.
+  const por = (ph: string) => [...raiz.querySelectorAll(`input[placeholder="${ph}"]`)] as HTMLInputElement[];
+  for (const [i, el] of por("Nombres").entries()) await escribir(el, `Pasajero${i + 1}`);
+  for (const [i, el] of por("Apellidos").entries()) await escribir(el, `Prueba${i + 1}`);
+  for (const [i, el] of por("Documento").entries()) await escribir(el, String(2000100 + i));
+  for (const el of [...raiz.querySelectorAll('input[aria-label="Fecha de nacimiento"]')] as HTMLInputElement[]) await escribir(el, "1985-06-15");
 }
 const botonGenerar = (raiz: Element) => [...raiz.querySelectorAll("button")].find((b) => /Generar reserva/.test(txt(b))) as HTMLButtonElement;
 
@@ -170,6 +176,65 @@ describe("formulario de reserva · programa por hotel y vigencia", () => {
     assert.equal(cxp.length, 2);
     assert.equal(cxp.find((c) => c.tipo_proveedor === "asistencia")?.valor_total, 56);
     assert.ok(cxp.every((c) => c.moneda === "USD" && c.trm_costo === 4000 && c.valor_cop_costo === Number(c.valor_total) * 4000));
+  });
+
+  test("#461: un menor con CC se rechaza ANTES de numerar: mensaje accionable, ninguna escritura y ningún número consumido; corregido a RC, reserva", async () => {
+    const { raiz, bd } = await montarForm();
+    await llenarSeleccion(raiz, "2027-03-01", "1");
+    await llenarCliente(raiz);
+    await llenarTrm(raiz);
+    const fechas = [...raiz.querySelectorAll('input[aria-label="Fecha de nacimiento"]')] as HTMLInputElement[];
+    await escribir(fechas[1], "2011-03-02"); // 15 años a la salida: adulto por composición (niño ≤ 11), pero menor de edad: con CC la base lo rechaza
+    await enviar(raiz.querySelector("form"));
+    await esperar(() => /un menor no puede tener CC/.test(txt(raiz)));
+    assert.match(txt(raiz.querySelector(".text-red-600")), /Pasajero 2: un menor no puede tener CC \(usa RC o TI\)\./);
+    for (const t of ["ventas", "cuentas_por_pagar", "contrato_items", "contrato_pasajeros", "contrato_programa_estancia", "aliados_b2b"]) assert.equal(bd.filas(t).length, 0, `${t}: nada se escribió`);
+    assert.deepEqual(bd.llamadasRpc.map((c) => c.fn).filter((f) => /numero|numer|comision|pasajeros/.test(f)), [], "no se numeró ni se llamó a pasajeros/comisión");
+    // Corregido el tipo de documento del menor, la misma reserva sí se crea (un solo contrato).
+    const tipos = [...raiz.querySelectorAll("fieldset select")].filter((s) => [...(s as HTMLSelectElement).options].some((o) => o.value === "RC")) as HTMLSelectElement[];
+    await cambiar(tipos[tipos.length - 1], "RC"); // el último select con RC es el del pasajero 2 (el primero es el del cliente)
+    await enviar(raiz.querySelector("form"));
+    await esperar(() => bd.filas("ventas").length > 0);
+    assert.equal(bd.filas("ventas").length, 1, "un solo contrato");
+  });
+
+  test("#461: si la escritura de pasajeros falla DESPUÉS de numerar y la reversión automática funciona: mensaje accionable, ningún contrato ni fila a medias, y el reintento crea UNO solo", async () => {
+    let falla = true;
+    const { raiz, bd } = await montarForm({}, { crear_pasajeros_contrato: () => (falla ? { __error: { message: "fallo simulado de pasajeros" } } : []) });
+    await llenarSeleccion(raiz, "2027-03-01", "1");
+    await llenarCliente(raiz);
+    await llenarTrm(raiz);
+    await enviar(raiz.querySelector("form"));
+    await esperar(() => /No fue posible guardar la reserva/.test(txt(raiz)));
+    assert.match(txt(raiz.querySelector(".text-red-600")), /No fue posible guardar la reserva\. Intenta nuevamente o contacta a soporte\.$/, "sin «creado a medias»: la reversión pudo deshacerlo");
+    assert.equal(raiz.querySelector('[data-testid="contrato-incompleto"]'), null);
+    for (const t of ["ventas", "cuentas_por_pagar", "contrato_items", "contrato_pasajeros", "contrato_programa_estancia", "aliados_b2b"]) assert.equal(bd.filas(t).length, 0, `${t}: no quedó nada`);
+    assert.equal(bd.llamadasRpc.filter((c) => c.fn === "revertir_contrato_incompleto").length, 1, "se intentó la reversión una vez");
+    assert.equal(botonGenerar(raiz).disabled, false, "se puede reintentar");
+    falla = false;
+    await enviar(raiz.querySelector("form"));
+    await esperar(() => bd.filas("ventas").length > 0);
+    assert.equal(bd.filas("ventas").length, 1, "el reintento crea UN solo contrato");
+  });
+
+  test("#461: si la reversión automática TAMBIÉN falla: se nombra el contrato, se bloquea el reenvío y un segundo envío no crea otro contrato", async () => {
+    const { raiz, bd } = await montarForm({}, {
+      crear_pasajeros_contrato: () => ({ __error: { message: "fallo simulado de pasajeros" } }),
+      revertir_contrato_incompleto: () => ({ __error: { message: "la reversión también falló" } }),
+    });
+    await llenarSeleccion(raiz, "2027-03-01", "1");
+    await llenarCliente(raiz);
+    await llenarTrm(raiz);
+    await enviar(raiz.querySelector("form"));
+    await esperar(() => /quedó creado a medias/.test(txt(raiz)));
+    const [venta] = bd.filas("ventas");
+    assert.equal(bd.filas("ventas").length, 1, "el contrato incompleto sigue ahí (para revisarlo)");
+    assert.match(txt(raiz.querySelector(".text-red-600")), new RegExp(`El contrato ${venta.numero_contrato} quedó creado a medias`));
+    assert.match(txt(raiz.querySelector('[data-testid="contrato-incompleto"]')), new RegExp(`${venta.numero_contrato} quedó a medias.*segundo contrato.*recarga`));
+    assert.equal(botonGenerar(raiz).disabled, true, "el formulario no se puede reenviar");
+    await enviar(raiz.querySelector("form"));
+    await esperar(() => false, 3);
+    assert.equal(bd.filas("ventas").length, 1, "no se creó un segundo contrato");
   });
 
   test("si la tarifa cambia entre la vista previa y la confirmación: aviso, nada se crea y solo aceptar el nuevo importe reserva", async () => {
@@ -245,7 +310,9 @@ describe("formulario de reserva · programa por hotel y vigencia", () => {
     await elegirTipo(raiz, /Agencia \(B2B\)/);
     assert.equal(radio(raiz, "PVP").checked || radio(raiz, "NETO").checked, false, "no hay modalidad por defecto");
     await cambiar(raiz.querySelector("#aliado-b2b") as HTMLSelectElement, "5");
-    assert.match(txt(raiz), /Comisión 10 % · porcentaje propio del aliado/);
+    // #461 ronda 2: en Programas la línea bajo el selector ya no afirma «Comisión 10 % · porcentaje propio del aliado» (la comisión sale del programa).
+    assert.match(txt(raiz), /En Programas la comisión sale del porcentaje del proveedor y la participación B2B del programa, no del porcentaje del aliado/);
+    assert.doesNotMatch(txt(raiz), /porcentaje propio del aliado/);
     await enviar(raiz.querySelector("form"));
     await esperar(() => false, 3);
     assert.match(txt(raiz), /Elige si el contrato se genera a PVP o a NETO/);
@@ -255,17 +322,38 @@ describe("formulario de reserva · programa por hotel y vigencia", () => {
     await esperarTerminos(raiz);
     const pvp = txt(raiz.querySelector('[data-testid="terminos-b2b-previa"]')) || `SIN PANEL: ${[...raiz.querySelectorAll("[role=status]")].map(txt).join(" | ")}`;
     assert.match(pvp, /Base comisionable/);
-    assert.match(pvp, /Impuesto no comisionable/);
-    assert.match(pvp, /10 %/);
-    assert.match(pvp, /Comisión/);
+    assert.match(pvp, /Impuesto no comisionable/, "modo hotel/vigencia: el rótulo de siempre (el monto no comisionable de todos los pasajeros es solo de la matriz «Precio de venta del proveedor»)");
+    assert.doesNotMatch(pvp, /Monto no comisionable \(todos los pasajeros\)/);
+    // #461: la comisión sale del PROGRAMA (% del proveedor × participación B2B), no del % propio del aliado (10 %). Este programa declara 0 % EXPLÍCITO ⇒ comisión $0.
+    assert.match(pvp, /Comisión efectiva del programa \(0 % del proveedor × 50 % de participación B2B\)/);
+    assert.doesNotMatch(pvp, /porcentaje propio del aliado/);
+    assert.match(pvp, /Comisión \(pendiente de liquidar\)USD \$0/);
     assert.match(pvp, /Viajes Sol/);
-    assert.match(pvp, /1[.,]496/, "PVP 748 × 2 pax");
+    assert.match(pvp, /Total exigible \(PVP\)USD \$1[.,]496/, "PVP 748 × 2 pax");
     await clic(radio(raiz, "NETO"), "NETO");
     await esperarReal(() => /Total exigible \(NETO\)/.test(txt(raiz.querySelector('[data-testid="terminos-b2b-previa"]'))));
     const neto = txt(raiz.querySelector('[data-testid="terminos-b2b-previa"]'));
-    assert.match(neto, /Total exigible \(NETO\)/);
-    assert.match(neto, /1[.,]346/, "1.496 − 10 % de comisión (150) = 1.346");
+    // NETO = PVP − comisión del programa: con comisión $0 el total exigible no baja. (Antes bajaba a 1.346 por el 10 % PROPIO del aliado, que ya no se usa.)
+    assert.match(neto, /Total exigible \(NETO\)USD \$1[.,]496/);
+    assert.doesNotMatch(neto, /1[.,]346/, "el 10 % propio del aliado ya no descuenta nada");
     assert.equal(bd.filas("ventas").length, 0, "la vista previa no creó nada");
+    assert.equal(bd.llamadasRpc.filter((c) => c.fn === "registrar_comision_b2b_reserva").length, 0);
+  });
+
+  test("B2B en modo hotel/vigencia con % del proveedor > 0 y SIN tarifa de proveedor: la vista previa se bloquea con el aviso de base verificable y no se crea nada", async () => {
+    const { raiz, bd } = await montarForm({ aliados: ALIADOS_UI });
+    bd.filas("programas")[0].regla_comisionable_pct_comision = 10; // el proveedor paga 10 %, pero los precios por hotel no traen tarifa de proveedor
+    await llenarSeleccion(raiz, "2027-03-01", "0");
+    await llenarCliente(raiz);
+    await elegirTipo(raiz, /Agencia \(B2B\)/);
+    await cambiar(raiz.querySelector("#aliado-b2b") as HTMLSelectElement, "5");
+    await clic(radio(raiz, "PVP"), "PVP");
+    await esperarReal(() => /No hay una base comisionable verificable del proveedor/.test(txt(raiz)));
+    assert.match(txt(raiz), /No se pueden mostrar los términos todavía: No hay una base comisionable verificable del proveedor/);
+    assert.equal(raiz.querySelector('[data-testid="terminos-b2b-previa"]'), null, "no se ofrece un panel con comisión $0 inventada");
+    await enviar(raiz.querySelector("form"));
+    await esperar(() => false, 3);
+    assert.equal(bd.filas("ventas").length, 0, "nada se creó");
     assert.equal(bd.llamadasRpc.filter((c) => c.fn === "registrar_comision_b2b_reserva").length, 0);
   });
 

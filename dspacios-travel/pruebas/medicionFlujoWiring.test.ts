@@ -302,7 +302,9 @@ describe("elevarEstadoFlujo(estado, \"error\") — fallos técnicos BLOQUEANTES 
     // #88: en el modo hotel el mensaje puede añadir el número del contrato que no se pudo revertir, pero se arma SOLO con el público fijo más ese
     // texto propio (`mensaje`): nunca error.message de Supabase/Postgres.
     assert.match(cuerpoErrorHijas, /let\s+mensaje\s*=\s*MSG_ERROR_GUARDAR_RESERVA/, "_errorHijas debe partir del mensaje público FIJO");
-    assert.match(cuerpoErrorHijas, /return\s*\{\s*ok:\s*false\s*as\s*const,\s*error:\s*mensaje\s*\}/, "_errorHijas debe devolver ese mensaje, nunca error.message crudo");
+    // #461: puede añadir SOLO el número del contrato que quedó a medias (`contratoIncompleto`, un dato propio) para que la pantalla bloquee el reenvío.
+    assert.match(cuerpoErrorHijas, /return\s*\{\s*ok:\s*false\s*as\s*const,\s*error:\s*mensaje,\s*\.\.\.\(contratoIncompleto\s*\?\s*\{\s*contratoIncompleto\s*\}\s*:\s*\{\}\)\s*\}/, "_errorHijas debe devolver ese mensaje (y, si la reversión falló, solo el número del contrato), nunca error.message crudo");
+    assert.match(cuerpoErrorHijas, /contratoIncompleto\s*=\s*numero/, "el número que se devuelve es el del contrato propio");
     assert.doesNotMatch(cuerpoErrorHijas, /error\.message|\$\{error/, "_errorHijas no expone el error crudo");
   });
 });
@@ -326,7 +328,7 @@ describe("ctx.tecnico (defecto 1) — un fallo TÉCNICO real de contexto (auth.g
     assert.ok(idxElevar < idxRet, "debe elevar el estado ANTES de devolver el rechazo");
     // La clasificación de la ETAPA "contexto" también distingue error de
     // rechazado (no solo el TOTAL) — mismo criterio, misma fuente (ctx.tecnico).
-    assert.match(cuerpo, /medir\(\s*"contexto"\s*,\s*\(\)\s*=>\s*contextoCrearContrato\([^)]*\)\s*,\s*\(r\)\s*=>\s*\(r\.ok\s*\?\s*"ok"\s*:\s*r\.tecnico\s*\?\s*"error"\s*:\s*"rechazado"\)\s*\)/);
+    assert.match(cuerpo, /medir\(\s*"contexto"\s*,\s*\(\)\s*=>\s*(?:\(externo \? contextoExterno\(externo\) : )?contextoCrearContrato\([^)]*\)\)?\s*,\s*\(r\)\s*=>\s*\(r\.ok\s*\?\s*"ok"\s*:\s*r\.tecnico\s*\?\s*"error"\s*:\s*"rechazado"\)\s*\)/);
   });
 
   test("reservarProgramaInterno: if (ctx.tecnico) elevarEstadoFlujo(estado, \"error\") ANTES de devolver el rechazo; el mensaje público (ctx.error) no cambia", () => {
@@ -338,7 +340,7 @@ describe("ctx.tecnico (defecto 1) — un fallo TÉCNICO real de contexto (auth.g
     assert.ok(idxElevar > -1, "falta 'if (ctx.tecnico) elevarEstadoFlujo(estado, \"error\")' tras el chequeo de ctx.ok");
     assert.ok(idxRet > -1, "el rechazo de contexto debe devolver exactamente ctx.error");
     assert.ok(idxElevar < idxRet, "debe elevar el estado ANTES de devolver el rechazo");
-    assert.match(cuerpo, /medir\(\s*"contexto"\s*,\s*\(\)\s*=>\s*contextoCrearContrato\([^)]*\)\s*,\s*\(r\)\s*=>\s*\(r\.ok\s*\?\s*"ok"\s*:\s*r\.tecnico\s*\?\s*"error"\s*:\s*"rechazado"\)\s*\)/);
+    assert.match(cuerpo, /medir\(\s*"contexto"\s*,\s*\(\)\s*=>\s*(?:\(externo \? contextoExterno\(externo\) : )?contextoCrearContrato\([^)]*\)\)?\s*,\s*\(r\)\s*=>\s*\(r\.ok\s*\?\s*"ok"\s*:\s*r\.tecnico\s*\?\s*"error"\s*:\s*"rechazado"\)\s*\)/);
   });
 });
 
@@ -390,10 +392,30 @@ describe("validacion_negocio/validacion_programa registran 'rechazado' en CADA r
   // PR #409 agrega 7 rechazos de la venta B2B de Programas (modalidad PVP/NETO sin elegir, aliado ausente, aliado no resoluble, tipo de aliado distinto,
   // plan de comisión inválido, y los dos de la vista previa de términos), todos ANTES de numerar y envueltos igual: 27 → 34.
   // PR #409 (blackouts con alcance e itinerario completo) agrega 2 más: itinerario incompleto fuera del modo hotel y blackout de alcance «viaje»: 34 → 36.
-  test("reservarProgramaInterno: 36 puntos de rechazo pasan por _rechazarValidacionPrograma(); el log de éxito ('ok') aparece UNA sola vez", () => {
+  // #57 agrega 2 más (precio distinto al confirmado — `confirmacion.error`/`cambioPrecio` — y "errorFechas" del neto vigente, ambos ANTES de numerar):
+  // 36 → 38. 355 (comisión B2B propia de Programas, ronda de atomicidad) agrega 1 más — el importe de la comisión cambió contra lo confirmado por el
+  // aliado, devuelto por la transacción atómica `programa_crear_venta_b2b_atomica` antes de numerar/crear nada: 38 → 39.
+  // 355 (ronda de seguridad — las dos RPC quedaron bloqueadas a `service_role`, así que ya no hay `mi_rol()`/JWT del que leer el actor; se resuelve
+  // `sb.auth.getUser()` ANTES de llamar vía admin-client) agrega 1 más: si no se puede identificar al usuario, se rechaza antes de numerar: 39 → 40.
+  // 355 (corrección de la base comisionable — ya no se llama a `planComisionReserva`, que es la fórmula de paquetes/tarifario; `planB2B` se construye
+  // directo con la base DEL PROVEEDOR) quita 1: ese `if (!plan.ok) return _rechazarValidacionPrograma(...)` nunca era alcanzable (el modo de compra ya
+  // se validó antes), así que desaparece junto con la llamada que lo producía: 40 → 39.
+  // 355 (0% configurado vs. sin configurar — distinción pedida por el dueño) agrega 1: un programa `modo_precio` distinto de "categoria" (no es de
+  // matriz) con `regla_comisionable_pct_comision is null` exige configurarlo antes de generar la reserva ("Configura la comisión del proveedor para
+  // este programa.") — nuevo punto de rechazo, `comisionPrograma.bloqueado`, ANTES de numerar: 39 → 40.
+  // #461 (tarea 19) agrega 1: `categoriaId` de OTRO programa (modo categoría/matriz) se rechaza ANTES de leer `programa_precios` y de numerar — antes
+  // solo se filtraba `programa_id` en la rama `modoSalida`, nunca en la de categoría: 40 → 41.
+  // #461 ronda 4 agrega 1: datos de pasajero que la base rechazaría al guardar (menor con CC, documento vacío/mal formado/repetido…) se rechazan ANTES de numerar: 41 → 42.
+  // #461 ronda 8 agrega 5 (servicios adicionales, todos antes de numerar y envueltos igual): falta la clave de servicio con servicios elegidos, lectura de la configuración, cálculo de los servicios
+  // (doble cobro, moneda, margen, tarifa…), proveedor del servicio inexistente y TRM de costos en USD: 42 → 47. La ronda 8b convierte los dos fallos TÉCNICOS de lectura (sin clave de servicio, error de lectura de la
+  // configuración/catálogo) en errores que NO se cuentan como rechazos comerciales: 47 → 45.
+  // #461 ronda 10 agrega 1 (el proveedor de asistencia del programa ya no existe en el catálogo, antes de numerar): 45 → 46.
+  // #461 ronda 12 agrega 1 (la cotización calculada se detiene con el mismo rechazo envuelto, antes de numerar): 46 → 47.
+  // #461 ronda 13 agrega 5 (conversión de una cotización: id inválido, usuario no identificado, rechazo del reclamo, ya convertida y precio cambiado sin reconfirmación, todos antes de numerar): 47 → 52.
+  test("reservarProgramaInterno: 52 puntos de rechazo pasan por _rechazarValidacionPrograma(); el log de éxito ('ok') aparece UNA sola vez", () => {
     const cuerpo = cuerpoDeFuncion(leer(RESERVAR_ARCHIVO), "reservarProgramaInterno");
     const usos = [...cuerpo.matchAll(/return _rechazarValidacionPrograma\(/g)];
-    assert.equal(usos.length, 36, `se esperaban 36 puntos de rechazo envueltos, hubo ${usos.length}`);
+    assert.equal(usos.length, 52, `se esperaban 52 puntos de rechazo envueltos, hubo ${usos.length}`);
     const logsOk = [...cuerpo.matchAll(/registrarEtapa\("reservar_programa", flujoId, "validacion_programa", Math\.round\(performance\.now\(\) - _tValidacionProg0\), "ok"\)/g)];
     assert.equal(logsOk.length, 1, "el log de éxito de validacion_programa debe aparecer exactamente una vez (al final de la sección)");
     const logsRechazado = [...cuerpo.matchAll(/registrarEtapa\("reservar_programa", flujoId, "validacion_programa", Math\.round\(performance\.now\(\) - _tValidacionProg0\), "rechazado"\)/g)];

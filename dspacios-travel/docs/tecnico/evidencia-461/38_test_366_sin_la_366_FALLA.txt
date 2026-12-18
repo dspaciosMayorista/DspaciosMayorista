@@ -1,0 +1,11 @@
+FALLO H1: {"id": 2, "desde": "2027-03-01", "hasta": "2027-03-31", "hotel_id": 2, "neto_nino": null, "neto_doble": null, "neto_triple": null, "neto_multiple": null, "neto_sencilla": null, "bajo_solicitud": false
+FALLO H2: {"id": 3, "desde": "2027-03-01", "hasta": "2027-03-31", "hotel_id": 3, "neto_nino": 300000.00, "neto_doble": 600000.00, "neto_triple": null, "neto_multiple": null, "neto_sencilla": null, "bajo_solicit
+FALLO H3
+FALLO S1: {"id": 2, "orden": 0, "noches": 3, "columna": null, "etiqueta": "S1", "neto_nino": null, "neto_doble": null, "fecha_desde": "2027-03-15", "fecha_hasta": "2027-03-31", "neto_triple": null, "programa_id
+FALLO S2: {"id": 3, "orden": 0, "noches": 3, "columna": null, "etiqueta": "S1", "neto_nino": 400000.00, "neto_doble": 920000.00, "fecha_desde": "2027-03-15", "fecha_hasta": "2027-03-31", "neto_triple": null, "p
+FALLO C1
+FALLO C2 (0)
+FALLO C3
+OK    V1: sin % de comisión explícito se sigue rechazando
+OK    V2: salidas: sin % de comisión explícito se sigue rechazando
+TEST 366: 8 FALLO(S)

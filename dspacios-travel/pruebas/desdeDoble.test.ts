@@ -125,6 +125,10 @@ describe("Programas: ninguna superficie rotula «Desde» un desde_precio manual 
   test("el resumen ya no deja ganar al manual y filtra bajo_solicitud en categorías", () => {
     const s = codigo("lib/programas.ts");
     assert.doesNotMatch(s, /desdeManual/);
-    assert.ok(s.includes('.select("categoria_id, acomodacion, neto, bajo_solicitud")'));
+    // #461 (migración 360): el select ahora también trae `pvp_proveedor` (modalidad "Precio
+    // de venta del proveedor"), pero sigue siendo la MISMA `precioUnitarioCategoria` (regla
+    // única de #57) la que decide — nunca un filtro bajo_solicitud duplicado acá.
+    assert.ok(s.includes('.select("categoria_id, acomodacion, neto, bajo_solicitud, pvp_proveedor")'));
+    assert.ok(s.includes("precioUnitarioCategoria("));
   });
 });

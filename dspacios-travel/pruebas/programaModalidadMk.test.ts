@@ -553,7 +553,8 @@ test("wiring (defecto 3): la Server Action valida cada tarifa con validarTarifaM
   const inicio = actionsSrc.indexOf("export async function guardarSalidas");
   const fin = actionsSrc.indexOf("const { error } = await sb.rpc(", inicio);
   const bloque = actionsSrc.slice(inicio, fin);
-  assert.match(bloque, /if\s*\(regla\.activa\)\s*\{/, "no gatea la validación de tarifas a regla.activa");
+  // #461 (364): en «Precio de venta del proveedor» la casilla histórica va apagada, así que la validación histórica se gatea a `regla.activa && !esPvpProveedor` (misma intención).
+  assert.match(bloque, /if\s*\(regla\.activa(\s*&&\s*!esPvpProveedor)?\)\s*\{/, "no gatea la validación de tarifas a regla.activa");
   assert.match(bloque, /validarTarifaModalidad\(/, "no llama a validarTarifaModalidad antes del RPC");
 });
 

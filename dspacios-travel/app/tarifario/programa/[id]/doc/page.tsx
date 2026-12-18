@@ -7,6 +7,7 @@ import { formatMoneda, formatFechaLarga } from "@/lib/utils";
 import { Logo } from "@/components/Logo";
 import { DocToolbar } from "./DocToolbar";
 import { desdeDobleDetallePrograma } from "@/lib/tarifario/desdeDoble";
+import { tarifaPublica, MENSAJE_TARIFA_NO_DISPONIBLE } from "@/lib/programas/tarifaPublica461";
 import { cargarTablasPvp88 } from "@/lib/programas/estanciaHotelDatos88";
 import { esModoHotel } from "@/lib/programas/estanciaHotel88";
 import { desdeDobleHoteles } from "@/lib/programas/precioReserva57";
@@ -184,6 +185,7 @@ export default async function ProgramaDocPage({
               {det.categorias.length > 0 && (
                 <section className="mb-5">
                   <h2 className="mb-2 text-sm font-bold uppercase tracking-wide text-gray-700">Precios por persona ({moneda})</h2>
+                  {det.tarifaPublicaNoDisponible && <p data-testid="tarifa-no-disponible" className="mb-2 text-xs text-amber-800">{MENSAJE_TARIFA_NO_DISPONIBLE}</p>}
                   <table className="w-full border-collapse text-xs">
                     <thead>
                       <tr className="border-b border-gray-300 text-left text-gray-500">
@@ -199,7 +201,7 @@ export default async function ProgramaDocPage({
                           {det.ciudades.map((c) => <td key={c.id} className="py-1 pr-2 text-gray-600">{cat.hoteles.find((h) => h.ciudad === c.nombre)?.hotel ?? "—"}</td>)}
                           {acomsCat.map((a) => {
                             const pr = cat.precios.find((x) => x.acomodacion === a);
-                            return <td key={a} className="py-1 pl-2 text-right tabular-nums" style={{ color: "var(--brand-primary)" }}>{pr?.bajo_solicitud ? "A solicitud" : pr?.pvp != null ? formatMoneda(pr.pvp, moneda) : "—"}</td>;
+                            return <td key={a} className="py-1 pl-2 text-right tabular-nums" style={{ color: "var(--brand-primary)" }}>{pr?.bajo_solicitud ? "A solicitud" : tarifaPublica(pr) != null ? formatMoneda(tarifaPublica(pr) as number, moneda) : "—"}</td>;
                           })}
                         </tr>
                       ))}
@@ -212,6 +214,7 @@ export default async function ProgramaDocPage({
               {det.salidas.length > 0 && (
                 <section className="mb-5">
                   <h2 className="mb-2 text-sm font-bold uppercase tracking-wide text-gray-700">Salidas y precios por persona ({moneda})</h2>
+                  {det.tarifaPublicaNoDisponible && <p data-testid="tarifa-no-disponible" className="mb-2 text-xs text-amber-800">{MENSAJE_TARIFA_NO_DISPONIBLE}</p>}
                   <table className="w-full border-collapse text-xs">
                     <thead>
                       <tr className="border-b border-gray-300 text-left text-gray-500">
@@ -238,7 +241,7 @@ export default async function ProgramaDocPage({
                           {haySalidaConHotel && <td className="py-1 pr-2 text-gray-600">{s.columna ?? "—"}</td>}
                           {acomsSal.map((a) => {
                             const pr = s.precios.find((x) => x.acomodacion === a);
-                            return <td key={a} className="py-1 pl-2 text-right tabular-nums" style={{ color: "var(--brand-primary)" }}>{s.bajo_solicitud ? "A solicitud" : pr?.pvp != null ? formatMoneda(pr.pvp, moneda) : "—"}</td>;
+                            return <td key={a} className="py-1 pl-2 text-right tabular-nums" style={{ color: "var(--brand-primary)" }}>{s.bajo_solicitud ? "A solicitud" : tarifaPublica(pr) != null ? formatMoneda(tarifaPublica(pr) as number, moneda) : "—"}</td>;
                           })}
                         </tr>
                       ))}

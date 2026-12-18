@@ -1,9 +1,10 @@
 import { BadgePercent } from "lucide-react";
-import { formatMoneda } from "@/lib/utils";
+import { formatMoneda, formatMonedaDocumento } from "@/lib/utils";
 import { ETIQUETA_MODO_B2B, ETIQUETA_ORIGEN_PCT, type PlanB2BCotizacion } from "@/lib/cotizacion/asistidaB2B";
 
 /** Lo que muestra el panel: el plan congelado completo, o (vista previa) solo los términos que el servidor liquida antes de generar. */
-export type TerminosVisibles = Pick<PlanB2BCotizacion, "aliado_nombre" | "tipo_asesor" | "modo_compra" | "moneda" | "pvp" | "impuesto" | "base" | "pct" | "pct_origen" | "comision" | "total_exigible"> & { origen?: PlanB2BCotizacion["origen"]; recobro?: PlanB2BCotizacion["recobro"] } & { asistido_por?: PlanB2BCotizacion["asistido_por"] };
+export type ServiciosTerminos = { venta: number; ganancia: number; participacion: number; pct: number; comision_programa: number };
+export type TerminosVisibles = Pick<PlanB2BCotizacion, "aliado_nombre" | "tipo_asesor" | "modo_compra" | "moneda" | "pvp" | "impuesto" | "base" | "pct" | "pct_origen" | "comision" | "total_exigible"> & { origen?: PlanB2BCotizacion["origen"]; recobro?: PlanB2BCotizacion["recobro"] } & { asistido_por?: PlanB2BCotizacion["asistido_por"] } & { /** Programas con servicios adicionales: ganancia de los servicios y la participación del aliado en ella (otra base que la comisión del programa). */ servicios?: ServiciosTerminos } & { /** Programas, matriz «Precio de venta del proveedor»: `impuesto` es el monto NO comisionable de todos los pasajeros y así se rotula. */ etiqueta_impuesto?: string };
 
 // #102 — Términos de una venta B2B ASISTIDA, CONGELADOS en la cotización. Es una vista INTERNA (personal autorizado): muestra
 // comisión y base, así que NO se usa en ningún documento que vea el comprador (esos usan solo el total exigible en NETO).
@@ -21,8 +22,10 @@ function Fila({ etiqueta, valor, destacado = false, testid }: { etiqueta: string
   );
 }
 
-export function TerminosB2BAsistido({ plan, previa = false }: { plan: TerminosVisibles; previa?: boolean }) {
-  const m = (n: number) => formatMoneda(n, plan.moneda);
+/** `etiquetaPct`: Programas calcula el % efectivo (proveedor × participación), no el propio del aliado; ese caso pasa su propia etiqueta. */
+export function TerminosB2BAsistido({ plan, previa = false, etiquetaPct }: { plan: TerminosVisibles; previa?: boolean; etiquetaPct?: string }) {
+  // USD con centavos (p. ej. participación de 7,50) se muestra EXACTA: `formatMoneda` redondea el USD al dólar entero y diría 108 donde se liquidan 107,50. Los importes enteros se muestran como siempre.
+  const m = (n: number) => (String(plan.moneda).toUpperCase() === "USD" && !Number.isInteger(n) ? formatMonedaDocumento(n, plan.moneda) : formatMoneda(n, plan.moneda));
   const neta = plan.modo_compra === "neta";
   const pctTexto = `${(plan.pct * 100).toLocaleString("es-CO", { maximumFractionDigits: 2 })} %`;
   const directo = plan.origen === "aliado_directo";
@@ -46,9 +49,9 @@ export function TerminosB2BAsistido({ plan, previa = false }: { plan: TerminosVi
         <Fila etiqueta="Aliado" valor={`${plan.aliado_nombre} · ${plan.tipo_asesor === "agencia" ? "Agencia" : "Freelance"}`} testid="b2b-aliado" />
         <Fila etiqueta="Modalidad" valor={ETIQUETA_MODO_B2B[plan.modo_compra]} testid="b2b-modalidad" />
         <Fila etiqueta={rec ? "PVP (con el recobro dentro de la tarifa de adulto)" : "PVP"} valor={m(plan.pvp)} testid="b2b-pvp" />
-        <Fila etiqueta="Impuesto no comisionable" valor={m(plan.impuesto)} testid="b2b-impuesto" />
+        <Fila etiqueta={plan.etiqueta_impuesto ?? "Impuesto no comisionable"} valor={m(plan.impuesto)} testid="b2b-impuesto" />
         <Fila etiqueta="Base comisionable" valor={m(plan.base)} testid="b2b-base" />
-        <Fila etiqueta={ETIQUETA_ORIGEN_PCT[plan.pct_origen]} valor={pctTexto} testid="b2b-pct" />
+        <Fila etiqueta={etiquetaPct ?? ETIQUETA_ORIGEN_PCT[plan.pct_origen]} valor={pctTexto} testid="b2b-pct" />
         {rec && <Fila etiqueta="Recobro incluido" valor={m(rec.total)} testid="b2b-recobro" />}
         {rec && (
           <Fila
@@ -60,8 +63,12 @@ export function TerminosB2BAsistido({ plan, previa = false }: { plan: TerminosVi
         {/* La parte que conserva la empresa es lectura del PERSONAL (liquidación interna, ya registrada en el contrato); el aliado ve su liquidación y su participación, no el margen de la empresa. */}
         {rec && !directo && <Fila etiqueta="Del recobro, para la empresa" valor={m(Math.max(rec.total - participacion, 0))} testid="b2b-recobro-empresa" />}
         {rec && <Fila etiqueta="Comisión ordinaria" valor={m(Math.max(plan.comision - participacion, 0))} testid="b2b-comision-ordinaria" />}
+        {plan.servicios && <Fila etiqueta="Venta de los servicios adicionales (incluida en el PVP; el precio del programa no cambia)" valor={m(plan.servicios.venta)} testid="b2b-venta-servicios" />}
+        {plan.servicios && <Fila etiqueta="Comisión del programa (base comisionable × % × participación)" valor={m(plan.servicios.comision_programa)} testid="b2b-comision-programa" />}
+        {plan.servicios && <Fila etiqueta="Ganancia de los servicios adicionales (venta − costo)" valor={m(plan.servicios.ganancia)} testid="b2b-ganancia-servicios" />}
+        {plan.servicios && <Fila etiqueta={`Participación del aliado en esa ganancia (${(plan.servicios.pct * 100).toLocaleString("es-CO", { maximumFractionDigits: 2 })} %)`} valor={m(plan.servicios.participacion)} testid="b2b-participacion-servicios" />}
         <Fila
-          etiqueta={(neta ? "Comisión (descontada del precio)" : "Comisión (pendiente de liquidar)") + (rec ? " · ordinaria + participación" : "")}
+          etiqueta={(neta ? "Comisión (descontada del precio)" : "Comisión (pendiente de liquidar)") + (rec ? " · ordinaria + participación" : plan.servicios ? " · programa + servicios" : "")}
           valor={neta ? `−${m(plan.comision)}` : m(plan.comision)}
           testid="b2b-comision"
         />

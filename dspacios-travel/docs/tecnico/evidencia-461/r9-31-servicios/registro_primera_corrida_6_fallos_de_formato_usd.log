@@ -1,0 +1,535 @@
+GoTrue real listo (migraciones propias aplicadas sobre auth)
+PostgREST real listo contra real461_7049988e
+
+### Inicio de sesión real contra GoTrue (contraseña Prueba461!)
+OK    operaciones.461@t461.test: HTTP 200, sub = 46100000-0000-4000-8000-000000000001, JWT firmado por GoTrue (rol authenticated)
+OK    admin.min.461@t461.test: HTTP 200, sub = 46100000-0000-4000-8000-000000000002, JWT firmado por GoTrue (rol authenticated)
+OK    gerencia.461@t461.test: HTTP 200, sub = 46100000-0000-4000-8000-000000000003, JWT firmado por GoTrue (rol authenticated)
+OK    contraseña equivocada → rechazada por GoTrue (HTTP 400)
+OK    las 3 cuentas tienen su identidad de correo en auth.identities (creadas por la semilla)
+OK    la fila de usuarios de cada cuenta está activa y con rol
+next start (build Cg3akqzSoer7OZznFreGz) en :3461
+
+### Inicio de sesión por la pantalla /login (GoTrue real, sin cookie fabricada)
+OK    contraseña equivocada en la pantalla → se queda en /login
+OK    operaciones.461 entra por la pantalla (ruta tras el login: /dashboard)
+OK    la pasarela registró el POST /auth/v1/token = 200 de GoTrue real
+
+### Envío real · S1 SALIDA precio de venta · venta directa · base + ASISTENCIA
+OK    se marca el servicio adicional «[461] Asistencia médica»
+OK    pantalla: el total incluye los servicios ($ 2.650.000)
+OK    pantalla: «[461] Asistencia médica» muestra su precio
+OK    se creó UN contrato (DTM-0001)
+OK    ventas: precio $ 2.650.000 · comisión B2B $ 0 (2650000.00 · 0 · 120000.00 · 2300000.00 · 3 · COP)
+OK    costos del contrato: asistencia $ 120.000 (su propia columna) · receptivo/programa $ 2.300.000 (120000.00 · 2300000.00)
+OK    obligaciones (cada servicio con SU proveedor y servicio_id): asistencia|120000|46131 ; programa|2300000|  (esperado asistencia|120000|46131 ; programa|2300000|)
+OK    ítems «Servicio · …»: 1 (venta de los servicios 150000.00)
+OK    la suma de los ítems = PVP total $ 2.650.000 (2650000.00)
+  recursos: 13857 ms
+OK    [contrato · escritorio] S1 SALIDA precio de venta · venta directa · base + ASISTENCIA: UNA fila «Paquete Turístico» con 2 adultos y 1 niño (["Paquete Turístico Destino sintético 461","2","1","—","—","$ 2.650.000"])
+OK    [contrato · escritorio] tarifas por persona y total exactos (— · — · $ 2.650.000)
+OK    [contrato · escritorio] sin filas técnicas, sin líneas de noches y sin precios de noches ni de servicios
+OK    [contrato · escritorio] sin desborde horizontal (0 px)
+OK    [enlace · escritorio] S1 SALIDA precio de venta · venta directa · base + ASISTENCIA: UNA fila «Paquete Turístico» con 2 adultos y 1 niño (["Paquete Turístico Destino sintético 461","2","1","—","—","$ 2.650.000"])
+OK    [enlace · escritorio] tarifas por persona y total exactos (— · — · $ 2.650.000)
+OK    [enlace · escritorio] sin filas técnicas, sin líneas de noches y sin precios de noches ni de servicios
+OK    [enlace · escritorio] sin desborde horizontal (0 px)
+OK    documento del cliente: los servicios adicionales se describen como incluidos
+OK    documento del cliente: sin tabla de servicios con precio
+
+### Envío real · S2 SALIDA precio de venta · venta directa · base + TOUR
+OK    se marca el servicio adicional «[461] Tour a las islas»
+OK    pantalla: el total incluye los servicios ($ 2.800.000)
+OK    pantalla: «[461] Tour a las islas» muestra su precio
+OK    se creó UN contrato (DTM-0002)
+OK    ventas: precio $ 2.800.000 · comisión B2B $ 0 (2800000.00 · 0 · 0.00 · 2540000.00 · 3 · COP)
+OK    costos del contrato: asistencia $ 0 (su propia columna) · receptivo/programa $ 2.540.000 (0.00 · 2540000.00)
+OK    obligaciones (cada servicio con SU proveedor y servicio_id): programa|2300000| ; receptivo|240000|46132  (esperado programa|2300000| ; receptivo|240000|46132)
+OK    ítems «Servicio · …»: 1 (venta de los servicios 300000.00)
+OK    la suma de los ítems = PVP total $ 2.800.000 (2800000.00)
+  recursos: 13387 ms
+OK    [contrato · escritorio] S2 SALIDA precio de venta · venta directa · base + TOUR: UNA fila «Paquete Turístico» con 2 adultos y 1 niño (["Paquete Turístico Destino sintético 461","2","1","—","—","$ 2.800.000"])
+OK    [contrato · escritorio] tarifas por persona y total exactos (— · — · $ 2.800.000)
+OK    [contrato · escritorio] sin filas técnicas, sin líneas de noches y sin precios de noches ni de servicios
+OK    [contrato · escritorio] sin desborde horizontal (0 px)
+OK    [enlace · escritorio] S2 SALIDA precio de venta · venta directa · base + TOUR: UNA fila «Paquete Turístico» con 2 adultos y 1 niño (["Paquete Turístico Destino sintético 461","2","1","—","—","$ 2.800.000"])
+OK    [enlace · escritorio] tarifas por persona y total exactos (— · — · $ 2.800.000)
+OK    [enlace · escritorio] sin filas técnicas, sin líneas de noches y sin precios de noches ni de servicios
+OK    [enlace · escritorio] sin desborde horizontal (0 px)
+OK    documento del cliente: los servicios adicionales se describen como incluidos
+OK    documento del cliente: sin tabla de servicios con precio
+
+### Envío real · S3 SALIDA precio de venta · venta directa · base + ASISTENCIA + TOUR
+OK    se marca el servicio adicional «[461] Asistencia médica»
+OK    se marca el servicio adicional «[461] Tour a las islas»
+OK    pantalla: el total incluye los servicios ($ 2.950.000)
+OK    pantalla: «[461] Asistencia médica» muestra su precio
+OK    pantalla: «[461] Tour a las islas» muestra su precio
+OK    se creó UN contrato (DTM-0003)
+OK    ventas: precio $ 2.950.000 · comisión B2B $ 0 (2950000.00 · 0 · 120000.00 · 2540000.00 · 3 · COP)
+OK    costos del contrato: asistencia $ 120.000 (su propia columna) · receptivo/programa $ 2.540.000 (120000.00 · 2540000.00)
+OK    obligaciones (cada servicio con SU proveedor y servicio_id): asistencia|120000|46131 ; programa|2300000| ; receptivo|240000|46132  (esperado asistencia|120000|46131 ; programa|2300000| ; receptivo|240000|46132)
+OK    ítems «Servicio · …»: 2 (venta de los servicios 450000.00)
+OK    la suma de los ítems = PVP total $ 2.950.000 (2950000.00)
+  recursos: 13333 ms
+OK    [contrato · escritorio] S3 SALIDA precio de venta · venta directa · base + ASISTENCIA + TOUR: UNA fila «Paquete Turístico» con 2 adultos y 1 niño (["Paquete Turístico Destino sintético 461","2","1","—","—","$ 2.950.000"])
+OK    [contrato · escritorio] tarifas por persona y total exactos (— · — · $ 2.950.000)
+OK    [contrato · escritorio] sin filas técnicas, sin líneas de noches y sin precios de noches ni de servicios
+OK    [contrato · escritorio] sin desborde horizontal (0 px)
+OK    [contrato · intermedio] S3 SALIDA precio de venta · venta directa · base + ASISTENCIA + TOUR: UNA fila «Paquete Turístico» con 2 adultos y 1 niño (["Paquete Turístico Destino sintético 461","2","1","—","—","$ 2.950.000"])
+OK    [contrato · intermedio] tarifas por persona y total exactos (— · — · $ 2.950.000)
+OK    [contrato · intermedio] sin filas técnicas, sin líneas de noches y sin precios de noches ni de servicios
+OK    [contrato · intermedio] sin desborde horizontal (0 px)
+OK    [contrato · movil] S3 SALIDA precio de venta · venta directa · base + ASISTENCIA + TOUR: UNA fila «Paquete Turístico» con 2 adultos y 1 niño (["Paquete Turístico Destino sintético 461","2","1","—","—","$ 2.950.000"])
+OK    [contrato · movil] tarifas por persona y total exactos (— · — · $ 2.950.000)
+OK    [contrato · movil] sin filas técnicas, sin líneas de noches y sin precios de noches ni de servicios
+OK    [contrato · movil] sin desborde horizontal (0 px)
+OK    [enlace · escritorio] S3 SALIDA precio de venta · venta directa · base + ASISTENCIA + TOUR: UNA fila «Paquete Turístico» con 2 adultos y 1 niño (["Paquete Turístico Destino sintético 461","2","1","—","—","$ 2.950.000"])
+OK    [enlace · escritorio] tarifas por persona y total exactos (— · — · $ 2.950.000)
+OK    [enlace · escritorio] sin filas técnicas, sin líneas de noches y sin precios de noches ni de servicios
+OK    [enlace · escritorio] sin desborde horizontal (0 px)
+OK    [enlace · intermedio] S3 SALIDA precio de venta · venta directa · base + ASISTENCIA + TOUR: UNA fila «Paquete Turístico» con 2 adultos y 1 niño (["Paquete Turístico Destino sintético 461","2","1","—","—","$ 2.950.000"])
+OK    [enlace · intermedio] tarifas por persona y total exactos (— · — · $ 2.950.000)
+OK    [enlace · intermedio] sin filas técnicas, sin líneas de noches y sin precios de noches ni de servicios
+OK    [enlace · intermedio] sin desborde horizontal (0 px)
+OK    [enlace · movil] S3 SALIDA precio de venta · venta directa · base + ASISTENCIA + TOUR: UNA fila «Paquete Turístico» con 2 adultos y 1 niño (["Paquete Turístico Destino sintético 461","2","1","—","—","$ 2.950.000"])
+OK    [enlace · movil] tarifas por persona y total exactos (— · — · $ 2.950.000)
+OK    [enlace · movil] sin filas técnicas, sin líneas de noches y sin precios de noches ni de servicios
+OK    [enlace · movil] sin desborde horizontal (0 px)
+OK    [impresión] medio «print»: tabla visible, tarjeta móvil oculta
+OK    [PDF] generado por el navegador: 250 KiB
+OK    documento del cliente: los servicios adicionales se describen como incluidos
+OK    documento del cliente: sin tabla de servicios con precio
+OK    [PDF] S3: 250 KiB
+
+### Envío real · S4 SALIDA precio de venta · agencia · NETO · base + ASISTENCIA (100.000 del programa + 15.000 de participación = 115.000)
+OK    se marca el servicio adicional «[461] Asistencia médica»
+OK    pantalla: el total incluye los servicios ($ 2.650.000)
+OK    pantalla: «[461] Asistencia médica» muestra su precio
+OK    pantalla: base comisionable SOLO del programa base = $ 2.000.000 ($ 2.000.000)
+OK    pantalla: monto no comisionable SOLO del programa base = $ 500.000
+OK    pantalla: comisión del programa $ 100.000 (base $ 2.000.000) + participación $ 15.000 sobre la ganancia de los servicios $ 30.000 (otra base)
+OK    pantalla: comisión TOTAL $ 115.000
+OK    pantalla: total exigible $ 2.535.000
+OK    se creó UN contrato (DTM-0004)
+OK    ventas: precio $ 2.535.000 · comisión B2B $ 115.000 (2535000.00 · 115000.00 · 120000.00 · 2300000.00 · 3 · COP)
+OK    costos del contrato: asistencia $ 120.000 (su propia columna) · receptivo/programa $ 2.300.000 (120000.00 · 2300000.00)
+OK    aliados_b2b: base comisionable del PROGRAMA $ 2.000.000 (sin servicios) · comisión total $ 115.000 (2000000.00 · 115000.00 · 100000.00 · 30000.00 · 0.500000 · 15000.00 · pagada)
+OK    aliados_b2b: componentes con SUS DOS bases — programa $ 100.000 (base $ 2.000.000) + servicios $ 15.000 (50 % de la ganancia $ 30.000) = total
+OK    estado de la comisión: pagada (NETO: ya descontada del precio)
+OK    obligaciones (cada servicio con SU proveedor y servicio_id): asistencia|120000|46131 ; programa|2300000|  (esperado asistencia|120000|46131 ; programa|2300000|)
+OK    ítems «Servicio · …»: 1 (venta de los servicios 150000.00)
+OK    la suma de los ítems = PVP total $ 2.650.000 (2650000.00)
+  recursos: 15153 ms
+OK    [contrato · escritorio] S4 SALIDA precio de venta · agencia · NETO · base + ASISTENCIA (100.000 del programa + 15.000 de participación = 115.000): UNA fila «Paquete Turístico» con 2 adultos y 1 niño (["Paquete Turístico Destino sintético 461","2","1","—","—","$ 2.535.000"])
+OK    [contrato · escritorio] tarifas por persona y total exactos (— · — · $ 2.535.000)
+OK    [contrato · escritorio] sin filas técnicas, sin líneas de noches y sin precios de noches ni de servicios
+OK    [contrato · escritorio] sin desborde horizontal (0 px)
+OK    [contrato · intermedio] S4 SALIDA precio de venta · agencia · NETO · base + ASISTENCIA (100.000 del programa + 15.000 de participación = 115.000): UNA fila «Paquete Turístico» con 2 adultos y 1 niño (["Paquete Turístico Destino sintético 461","2","1","—","—","$ 2.535.000"])
+OK    [contrato · intermedio] tarifas por persona y total exactos (— · — · $ 2.535.000)
+OK    [contrato · intermedio] sin filas técnicas, sin líneas de noches y sin precios de noches ni de servicios
+OK    [contrato · intermedio] sin desborde horizontal (0 px)
+OK    [contrato · movil] S4 SALIDA precio de venta · agencia · NETO · base + ASISTENCIA (100.000 del programa + 15.000 de participación = 115.000): UNA fila «Paquete Turístico» con 2 adultos y 1 niño (["Paquete Turístico Destino sintético 461","2","1","—","—","$ 2.535.000"])
+OK    [contrato · movil] tarifas por persona y total exactos (— · — · $ 2.535.000)
+OK    [contrato · movil] sin filas técnicas, sin líneas de noches y sin precios de noches ni de servicios
+OK    [contrato · movil] sin desborde horizontal (0 px)
+OK    [enlace · escritorio] S4 SALIDA precio de venta · agencia · NETO · base + ASISTENCIA (100.000 del programa + 15.000 de participación = 115.000): UNA fila «Paquete Turístico» con 2 adultos y 1 niño (["Paquete Turístico Destino sintético 461","2","1","—","—","$ 2.535.000"])
+OK    [enlace · escritorio] tarifas por persona y total exactos (— · — · $ 2.535.000)
+OK    [enlace · escritorio] sin filas técnicas, sin líneas de noches y sin precios de noches ni de servicios
+OK    [enlace · escritorio] sin desborde horizontal (0 px)
+OK    [enlace · intermedio] S4 SALIDA precio de venta · agencia · NETO · base + ASISTENCIA (100.000 del programa + 15.000 de participación = 115.000): UNA fila «Paquete Turístico» con 2 adultos y 1 niño (["Paquete Turístico Destino sintético 461","2","1","—","—","$ 2.535.000"])
+OK    [enlace · intermedio] tarifas por persona y total exactos (— · — · $ 2.535.000)
+OK    [enlace · intermedio] sin filas técnicas, sin líneas de noches y sin precios de noches ni de servicios
+OK    [enlace · intermedio] sin desborde horizontal (0 px)
+OK    [enlace · movil] S4 SALIDA precio de venta · agencia · NETO · base + ASISTENCIA (100.000 del programa + 15.000 de participación = 115.000): UNA fila «Paquete Turístico» con 2 adultos y 1 niño (["Paquete Turístico Destino sintético 461","2","1","—","—","$ 2.535.000"])
+OK    [enlace · movil] tarifas por persona y total exactos (— · — · $ 2.535.000)
+OK    [enlace · movil] sin filas técnicas, sin líneas de noches y sin precios de noches ni de servicios
+OK    [enlace · movil] sin desborde horizontal (0 px)
+OK    [impresión] medio «print»: tabla visible, tarjeta móvil oculta
+OK    [PDF] generado por el navegador: 252 KiB
+OK    documento del cliente: los servicios adicionales se describen como incluidos
+OK    documento del cliente: sin tabla de servicios con precio
+OK    [PDF] S4: 252 KiB
+
+### Envío real · S5 SALIDA precio de venta · freelance · PVP · base + ASISTENCIA + TOUR (100.000 + 45.000 pendientes)
+OK    se marca el servicio adicional «[461] Asistencia médica»
+OK    se marca el servicio adicional «[461] Tour a las islas»
+OK    pantalla: el total incluye los servicios ($ 2.950.000)
+OK    pantalla: «[461] Asistencia médica» muestra su precio
+OK    pantalla: «[461] Tour a las islas» muestra su precio
+OK    pantalla: base comisionable SOLO del programa base = $ 2.000.000 ($ 2.000.000)
+OK    pantalla: monto no comisionable SOLO del programa base = $ 500.000
+OK    pantalla: comisión del programa $ 100.000 (base $ 2.000.000) + participación $ 45.000 sobre la ganancia de los servicios $ 90.000 (otra base)
+OK    pantalla: comisión TOTAL $ 145.000
+OK    pantalla: total exigible $ 2.950.000
+OK    se creó UN contrato (DTM-0005)
+OK    ventas: precio $ 2.950.000 · comisión B2B $ 145.000 (2950000.00 · 145000.00 · 120000.00 · 2540000.00 · 3 · COP)
+OK    costos del contrato: asistencia $ 120.000 (su propia columna) · receptivo/programa $ 2.540.000 (120000.00 · 2540000.00)
+OK    aliados_b2b: base comisionable del PROGRAMA $ 2.000.000 (sin servicios) · comisión total $ 145.000 (2000000.00 · 145000.00 · 100000.00 · 90000.00 · 0.500000 · 45000.00 · pendiente)
+OK    aliados_b2b: componentes con SUS DOS bases — programa $ 100.000 (base $ 2.000.000) + servicios $ 45.000 (50 % de la ganancia $ 90.000) = total
+OK    estado de la comisión: pendiente (PVP: queda pendiente)
+OK    obligaciones (cada servicio con SU proveedor y servicio_id): asistencia|120000|46131 ; programa|2300000| ; receptivo|240000|46132  (esperado asistencia|120000|46131 ; programa|2300000| ; receptivo|240000|46132)
+OK    ítems «Servicio · …»: 2 (venta de los servicios 450000.00)
+OK    la suma de los ítems = PVP total $ 2.950.000 (2950000.00)
+  recursos: 14778 ms
+OK    [contrato · escritorio] S5 SALIDA precio de venta · freelance · PVP · base + ASISTENCIA + TOUR (100.000 + 45.000 pendientes): UNA fila «Paquete Turístico» con 2 adultos y 1 niño (["Paquete Turístico Destino sintético 461","2","1","—","—","$ 2.950.000"])
+OK    [contrato · escritorio] tarifas por persona y total exactos (— · — · $ 2.950.000)
+OK    [contrato · escritorio] sin filas técnicas, sin líneas de noches y sin precios de noches ni de servicios
+OK    [contrato · escritorio] sin desborde horizontal (0 px)
+OK    [enlace · escritorio] S5 SALIDA precio de venta · freelance · PVP · base + ASISTENCIA + TOUR (100.000 + 45.000 pendientes): UNA fila «Paquete Turístico» con 2 adultos y 1 niño (["Paquete Turístico Destino sintético 461","2","1","—","—","$ 2.950.000"])
+OK    [enlace · escritorio] tarifas por persona y total exactos (— · — · $ 2.950.000)
+OK    [enlace · escritorio] sin filas técnicas, sin líneas de noches y sin precios de noches ni de servicios
+OK    [enlace · escritorio] sin desborde horizontal (0 px)
+OK    documento del cliente: los servicios adicionales se describen como incluidos
+OK    documento del cliente: sin tabla de servicios con precio
+
+### Envío real · S6 HOTEL + VIGENCIA precio de venta · 2 noches adicionales · agencia · NETO · ASISTENCIA por 6 días (120.000 + 22.500 = 142.500)
+OK    se marca el servicio adicional «[461] Asistencia médica»
+OK    pantalla: el total incluye los servicios ($ 3.225.000)
+OK    pantalla: «[461] Asistencia médica» muestra su precio
+OK    pantalla: base comisionable SOLO del programa base = $ 2.400.000 ($ 2.400.000)
+OK    pantalla: monto no comisionable SOLO del programa base = $ 600.000
+OK    pantalla: comisión del programa $ 120.000 (base $ 2.400.000) + participación $ 22.500 sobre la ganancia de los servicios $ 45.000 (otra base)
+OK    pantalla: comisión TOTAL $ 142.500
+OK    pantalla: total exigible $ 3.082.500
+OK    se creó UN contrato (DTM-0006)
+OK    ventas: precio $ 3.082.500 · comisión B2B $ 142.500 (3082500.00 · 142500.00 · 180000.00 · 2760000.00 · 3 · COP)
+OK    costos del contrato: asistencia $ 180.000 (su propia columna) · receptivo/programa $ 2.760.000 (180000.00 · 2760000.00)
+OK    aliados_b2b: base comisionable del PROGRAMA $ 2.400.000 (sin servicios) · comisión total $ 142.500 (2400000.00 · 142500.00 · 120000.00 · 45000.00 · 0.500000 · 22500.00 · pagada)
+OK    aliados_b2b: componentes con SUS DOS bases — programa $ 120.000 (base $ 2.400.000) + servicios $ 22.500 (50 % de la ganancia $ 45.000) = total
+OK    estado de la comisión: pagada (NETO: ya descontada del precio)
+OK    obligaciones (cada servicio con SU proveedor y servicio_id): asistencia|180000|46131 ; programa|2760000|  (esperado asistencia|180000|46131 ; programa|2760000|)
+OK    ítems «Servicio · …»: 1 (venta de los servicios 225000.00)
+OK    la suma de los ítems = PVP total $ 3.225.000 (3225000.00)
+  recursos: 15583 ms
+OK    [contrato · escritorio] S6 HOTEL + VIGENCIA precio de venta · 2 noches adicionales · agencia · NETO · ASISTENCIA por 6 días (120.000 + 22.500 = 142.500): UNA fila «Paquete Turístico» con 2 adultos y 1 niño (["Paquete Turístico Destino sintético 461","2","1","—","—","$ 3.082.500"])
+OK    [contrato · escritorio] tarifas por persona y total exactos (— · — · $ 3.082.500)
+OK    [contrato · escritorio] sin filas técnicas, sin líneas de noches y sin precios de noches ni de servicios
+OK    [contrato · escritorio] sin desborde horizontal (0 px)
+OK    [contrato · intermedio] S6 HOTEL + VIGENCIA precio de venta · 2 noches adicionales · agencia · NETO · ASISTENCIA por 6 días (120.000 + 22.500 = 142.500): UNA fila «Paquete Turístico» con 2 adultos y 1 niño (["Paquete Turístico Destino sintético 461","2","1","—","—","$ 3.082.500"])
+OK    [contrato · intermedio] tarifas por persona y total exactos (— · — · $ 3.082.500)
+OK    [contrato · intermedio] sin filas técnicas, sin líneas de noches y sin precios de noches ni de servicios
+OK    [contrato · intermedio] sin desborde horizontal (0 px)
+OK    [contrato · movil] S6 HOTEL + VIGENCIA precio de venta · 2 noches adicionales · agencia · NETO · ASISTENCIA por 6 días (120.000 + 22.500 = 142.500): UNA fila «Paquete Turístico» con 2 adultos y 1 niño (["Paquete Turístico Destino sintético 461","2","1","—","—","$ 3.082.500"])
+OK    [contrato · movil] tarifas por persona y total exactos (— · — · $ 3.082.500)
+OK    [contrato · movil] sin filas técnicas, sin líneas de noches y sin precios de noches ni de servicios
+OK    [contrato · movil] sin desborde horizontal (0 px)
+OK    [enlace · escritorio] S6 HOTEL + VIGENCIA precio de venta · 2 noches adicionales · agencia · NETO · ASISTENCIA por 6 días (120.000 + 22.500 = 142.500): UNA fila «Paquete Turístico» con 2 adultos y 1 niño (["Paquete Turístico Destino sintético 461","2","1","—","—","$ 3.082.500"])
+OK    [enlace · escritorio] tarifas por persona y total exactos (— · — · $ 3.082.500)
+OK    [enlace · escritorio] sin filas técnicas, sin líneas de noches y sin precios de noches ni de servicios
+OK    [enlace · escritorio] sin desborde horizontal (0 px)
+OK    [enlace · intermedio] S6 HOTEL + VIGENCIA precio de venta · 2 noches adicionales · agencia · NETO · ASISTENCIA por 6 días (120.000 + 22.500 = 142.500): UNA fila «Paquete Turístico» con 2 adultos y 1 niño (["Paquete Turístico Destino sintético 461","2","1","—","—","$ 3.082.500"])
+OK    [enlace · intermedio] tarifas por persona y total exactos (— · — · $ 3.082.500)
+OK    [enlace · intermedio] sin filas técnicas, sin líneas de noches y sin precios de noches ni de servicios
+OK    [enlace · intermedio] sin desborde horizontal (0 px)
+OK    [enlace · movil] S6 HOTEL + VIGENCIA precio de venta · 2 noches adicionales · agencia · NETO · ASISTENCIA por 6 días (120.000 + 22.500 = 142.500): UNA fila «Paquete Turístico» con 2 adultos y 1 niño (["Paquete Turístico Destino sintético 461","2","1","—","—","$ 3.082.500"])
+OK    [enlace · movil] tarifas por persona y total exactos (— · — · $ 3.082.500)
+OK    [enlace · movil] sin filas técnicas, sin líneas de noches y sin precios de noches ni de servicios
+OK    [enlace · movil] sin desborde horizontal (0 px)
+OK    [impresión] medio «print»: tabla visible, tarjeta móvil oculta
+OK    [PDF] generado por el navegador: 310 KiB
+OK    documento del cliente: los servicios adicionales se describen como incluidos
+OK    documento del cliente: sin tabla de servicios con precio
+OK    [PDF] S6: 310 KiB
+
+### Envío real · S7 CATEGORÍA neto histórico · venta directa · base + ASISTENCIA (el precio base conserva su markup de siempre)
+OK    se marca el servicio adicional «[461] Asistencia médica»
+OK    pantalla: el total incluye los servicios ($ 2.650.000)
+OK    pantalla: «[461] Asistencia médica» muestra su precio
+OK    se creó UN contrato (DTM-0007)
+OK    ventas: precio $ 2.650.000 · comisión B2B $ 0 (2650000.00 · 0 · 120000.00 · 2000000.00 · 3 · COP)
+OK    costos del contrato: asistencia $ 120.000 (su propia columna) · receptivo/programa $ 2.000.000 (120000.00 · 2000000.00)
+OK    obligaciones (cada servicio con SU proveedor y servicio_id): asistencia|120000|46131 ; programa|2000000|  (esperado asistencia|120000|46131 ; programa|2000000|)
+OK    ítems «Servicio · …»: 1 (venta de los servicios 150000.00)
+OK    la suma de los ítems = PVP total $ 2.650.000 (2650000.00)
+  recursos: 13380 ms
+OK    [contrato · escritorio] S7 CATEGORÍA neto histórico · venta directa · base + ASISTENCIA (el precio base conserva su markup de siempre): UNA fila «Paquete Turístico» con 2 adultos y 1 niño (["Paquete Turístico Destino sintético 461","2","1","—","—","$ 2.650.000"])
+OK    [contrato · escritorio] tarifas por persona y total exactos (— · — · $ 2.650.000)
+OK    [contrato · escritorio] sin filas técnicas, sin líneas de noches y sin precios de noches ni de servicios
+OK    [contrato · escritorio] sin desborde horizontal (0 px)
+OK    [enlace · escritorio] S7 CATEGORÍA neto histórico · venta directa · base + ASISTENCIA (el precio base conserva su markup de siempre): UNA fila «Paquete Turístico» con 2 adultos y 1 niño (["Paquete Turístico Destino sintético 461","2","1","—","—","$ 2.650.000"])
+OK    [enlace · escritorio] tarifas por persona y total exactos (— · — · $ 2.650.000)
+OK    [enlace · escritorio] sin filas técnicas, sin líneas de noches y sin precios de noches ni de servicios
+OK    [enlace · escritorio] sin desborde horizontal (0 px)
+OK    documento del cliente: los servicios adicionales se describen como incluidos
+OK    documento del cliente: sin tabla de servicios con precio
+
+### Envío real · S9 SALIDA precio de venta · TOUR OBLIGATORIO (se agrega solo, sin marcarlo)
+OK    pantalla: el total incluye los servicios ($ 2.800.000)
+OK    se creó UN contrato (DTM-0008)
+OK    ventas: precio $ 2.800.000 · comisión B2B $ 0 (2800000.00 · 0 · 0.00 · 2540000.00 · 3 · COP)
+OK    costos del contrato: asistencia $ 0 (su propia columna) · receptivo/programa $ 2.540.000 (0.00 · 2540000.00)
+OK    obligaciones (cada servicio con SU proveedor y servicio_id): programa|2300000| ; receptivo|240000|46132  (esperado programa|2300000| ; receptivo|240000|46132)
+OK    ítems «Servicio · …»: 1 (venta de los servicios 300000.00)
+OK    la suma de los ítems = PVP total $ 2.800.000 (2800000.00)
+  recursos: 11783 ms
+OK    [contrato · escritorio] S9 SALIDA precio de venta · TOUR OBLIGATORIO (se agrega solo, sin marcarlo): UNA fila «Paquete Turístico» con 2 adultos y 1 niño (["Paquete Turístico Destino sintético 461","2","1","—","—","$ 2.800.000"])
+OK    [contrato · escritorio] tarifas por persona y total exactos (— · — · $ 2.800.000)
+OK    [contrato · escritorio] sin filas técnicas, sin líneas de noches y sin precios de noches ni de servicios
+OK    [contrato · escritorio] sin desborde horizontal (0 px)
+OK    [enlace · escritorio] S9 SALIDA precio de venta · TOUR OBLIGATORIO (se agrega solo, sin marcarlo): UNA fila «Paquete Turístico» con 2 adultos y 1 niño (["Paquete Turístico Destino sintético 461","2","1","—","—","$ 2.800.000"])
+OK    [enlace · escritorio] tarifas por persona y total exactos (— · — · $ 2.800.000)
+OK    [enlace · escritorio] sin filas técnicas, sin líneas de noches y sin precios de noches ni de servicios
+OK    [enlace · escritorio] sin desborde horizontal (0 px)
+OK    documento del cliente: los servicios adicionales se describen como incluidos
+OK    documento del cliente: sin tabla de servicios con precio
+
+### Envío real · S10 HOTEL USD precio de venta · venta directa · ASISTENCIA USD (TRM de costos 4.100)
+OK    se marca el servicio adicional «[461] Asistencia médica USD»
+OK    pantalla: el total incluye los servicios (USD 2575.00)
+OK    pantalla: «[461] Asistencia médica USD» muestra su precio
+OK    se creó UN contrato (DTM-0009)
+OK    ventas: precio USD 2575.00 · comisión B2B USD 0.00 (2575.00 · 0 · 60.00 · 2300.00 · 3 · USD)
+OK    costos del contrato: asistencia USD 60.00 (su propia columna) · receptivo/programa USD 2300.00 (60.00 · 2300.00)
+OK    obligaciones (cada servicio con SU proveedor y servicio_id): asistencia|60|46135 ; programa|2300|  (esperado asistencia|60|46135 ; programa|2300|)
+OK    USD: cada obligación en USD con su equivalente en COP a la TRM de costos 4.100 (246000, 9430000)
+OK    ítems «Servicio · …»: 1 (venta de los servicios 75.00)
+OK    la suma de los ítems = PVP total USD 2575.00 (2575.00)
+  recursos: 13689 ms
+OK    [contrato · escritorio] S10 HOTEL USD precio de venta · venta directa · ASISTENCIA USD (TRM de costos 4.100): UNA fila «Paquete Turístico» con 2 adultos y 1 niño (["Paquete Turístico Destino sintético 461","2","1","—","—","USD $2,575"])
+OK    [contrato · escritorio] tarifas por persona y total exactos (— · — · USD $2,575)
+OK    [contrato · escritorio] sin filas técnicas, sin líneas de noches y sin precios de noches ni de servicios
+OK    [contrato · escritorio] sin desborde horizontal (0 px)
+OK    [contrato · intermedio] S10 HOTEL USD precio de venta · venta directa · ASISTENCIA USD (TRM de costos 4.100): UNA fila «Paquete Turístico» con 2 adultos y 1 niño (["Paquete Turístico Destino sintético 461","2","1","—","—","USD $2,575"])
+OK    [contrato · intermedio] tarifas por persona y total exactos (— · — · USD $2,575)
+OK    [contrato · intermedio] sin filas técnicas, sin líneas de noches y sin precios de noches ni de servicios
+OK    [contrato · intermedio] sin desborde horizontal (0 px)
+OK    [contrato · movil] S10 HOTEL USD precio de venta · venta directa · ASISTENCIA USD (TRM de costos 4.100): UNA fila «Paquete Turístico» con 2 adultos y 1 niño (["Paquete Turístico Destino sintético 461","2","1","—","—","USD $2,575"])
+OK    [contrato · movil] tarifas por persona y total exactos (— · — · USD $2,575)
+OK    [contrato · movil] sin filas técnicas, sin líneas de noches y sin precios de noches ni de servicios
+OK    [contrato · movil] sin desborde horizontal (0 px)
+OK    [enlace · escritorio] S10 HOTEL USD precio de venta · venta directa · ASISTENCIA USD (TRM de costos 4.100): UNA fila «Paquete Turístico» con 2 adultos y 1 niño (["Paquete Turístico Destino sintético 461","2","1","—","—","USD $2,575"])
+OK    [enlace · escritorio] tarifas por persona y total exactos (— · — · USD $2,575)
+OK    [enlace · escritorio] sin filas técnicas, sin líneas de noches y sin precios de noches ni de servicios
+OK    [enlace · escritorio] sin desborde horizontal (0 px)
+OK    [enlace · intermedio] S10 HOTEL USD precio de venta · venta directa · ASISTENCIA USD (TRM de costos 4.100): UNA fila «Paquete Turístico» con 2 adultos y 1 niño (["Paquete Turístico Destino sintético 461","2","1","—","—","USD $2,575"])
+OK    [enlace · intermedio] tarifas por persona y total exactos (— · — · USD $2,575)
+OK    [enlace · intermedio] sin filas técnicas, sin líneas de noches y sin precios de noches ni de servicios
+OK    [enlace · intermedio] sin desborde horizontal (0 px)
+OK    [enlace · movil] S10 HOTEL USD precio de venta · venta directa · ASISTENCIA USD (TRM de costos 4.100): UNA fila «Paquete Turístico» con 2 adultos y 1 niño (["Paquete Turístico Destino sintético 461","2","1","—","—","USD $2,575"])
+OK    [enlace · movil] tarifas por persona y total exactos (— · — · USD $2,575)
+OK    [enlace · movil] sin filas técnicas, sin líneas de noches y sin precios de noches ni de servicios
+OK    [enlace · movil] sin desborde horizontal (0 px)
+OK    [impresión] medio «print»: tabla visible, tarjeta móvil oculta
+OK    [PDF] generado por el navegador: 290 KiB
+OK    documento del cliente: los servicios adicionales se describen como incluidos
+OK    documento del cliente: sin tabla de servicios con precio
+OK    [PDF] S10: 290 KiB
+
+### Envío real · S11 EJEMPLO DEL DUEÑO · SALIDA precio de venta · agencia · NETO · servicio de 100.000 → 125.000 (aliado 12.500)
+OK    se marca el servicio adicional «[461] Servicio ejemplo del dueño»
+OK    pantalla: el total incluye los servicios ($ 2.625.000)
+OK    pantalla: «[461] Servicio ejemplo del dueño» muestra su precio
+OK    pantalla: base comisionable SOLO del programa base = $ 2.000.000 ($ 2.000.000)
+OK    pantalla: monto no comisionable SOLO del programa base = $ 500.000
+OK    pantalla: comisión del programa $ 100.000 (base $ 2.000.000) + participación $ 12.500 sobre la ganancia de los servicios $ 25.000 (otra base)
+OK    pantalla: comisión TOTAL $ 112.500
+OK    pantalla: total exigible $ 2.512.500
+OK    se creó UN contrato (DTM-0010)
+OK    ventas: precio $ 2.512.500 · comisión B2B $ 112.500 (2512500.00 · 112500.00 · 0.00 · 2400000.00 · 3 · COP)
+OK    costos del contrato: asistencia $ 0 (su propia columna) · receptivo/programa $ 2.400.000 (0.00 · 2400000.00)
+OK    aliados_b2b: base comisionable del PROGRAMA $ 2.000.000 (sin servicios) · comisión total $ 112.500 (2000000.00 · 112500.00 · 100000.00 · 25000.00 · 0.500000 · 12500.00 · pagada)
+OK    aliados_b2b: componentes con SUS DOS bases — programa $ 100.000 (base $ 2.000.000) + servicios $ 12.500 (50 % de la ganancia $ 25.000) = total
+OK    estado de la comisión: pagada (NETO: ya descontada del precio)
+OK    obligaciones (cada servicio con SU proveedor y servicio_id): otro|100000|46136 ; programa|2300000|  (esperado otro|100000|46136 ; programa|2300000|)
+OK    ítems «Servicio · …»: 1 (venta de los servicios 125000.00)
+OK    la suma de los ítems = PVP total $ 2.625.000 (2625000.00)
+  recursos: 14726 ms
+OK    [contrato · escritorio] S11 EJEMPLO DEL DUEÑO · SALIDA precio de venta · agencia · NETO · servicio de 100.000 → 125.000 (aliado 12.500): UNA fila «Paquete Turístico» con 2 adultos y 1 niño (["Paquete Turístico Destino sintético 461","2","1","—","—","$ 2.512.500"])
+OK    [contrato · escritorio] tarifas por persona y total exactos (— · — · $ 2.512.500)
+OK    [contrato · escritorio] sin filas técnicas, sin líneas de noches y sin precios de noches ni de servicios
+OK    [contrato · escritorio] sin desborde horizontal (0 px)
+OK    [contrato · intermedio] S11 EJEMPLO DEL DUEÑO · SALIDA precio de venta · agencia · NETO · servicio de 100.000 → 125.000 (aliado 12.500): UNA fila «Paquete Turístico» con 2 adultos y 1 niño (["Paquete Turístico Destino sintético 461","2","1","—","—","$ 2.512.500"])
+OK    [contrato · intermedio] tarifas por persona y total exactos (— · — · $ 2.512.500)
+OK    [contrato · intermedio] sin filas técnicas, sin líneas de noches y sin precios de noches ni de servicios
+OK    [contrato · intermedio] sin desborde horizontal (0 px)
+OK    [contrato · movil] S11 EJEMPLO DEL DUEÑO · SALIDA precio de venta · agencia · NETO · servicio de 100.000 → 125.000 (aliado 12.500): UNA fila «Paquete Turístico» con 2 adultos y 1 niño (["Paquete Turístico Destino sintético 461","2","1","—","—","$ 2.512.500"])
+OK    [contrato · movil] tarifas por persona y total exactos (— · — · $ 2.512.500)
+OK    [contrato · movil] sin filas técnicas, sin líneas de noches y sin precios de noches ni de servicios
+OK    [contrato · movil] sin desborde horizontal (0 px)
+OK    [enlace · escritorio] S11 EJEMPLO DEL DUEÑO · SALIDA precio de venta · agencia · NETO · servicio de 100.000 → 125.000 (aliado 12.500): UNA fila «Paquete Turístico» con 2 adultos y 1 niño (["Paquete Turístico Destino sintético 461","2","1","—","—","$ 2.512.500"])
+OK    [enlace · escritorio] tarifas por persona y total exactos (— · — · $ 2.512.500)
+OK    [enlace · escritorio] sin filas técnicas, sin líneas de noches y sin precios de noches ni de servicios
+OK    [enlace · escritorio] sin desborde horizontal (0 px)
+OK    [enlace · intermedio] S11 EJEMPLO DEL DUEÑO · SALIDA precio de venta · agencia · NETO · servicio de 100.000 → 125.000 (aliado 12.500): UNA fila «Paquete Turístico» con 2 adultos y 1 niño (["Paquete Turístico Destino sintético 461","2","1","—","—","$ 2.512.500"])
+OK    [enlace · intermedio] tarifas por persona y total exactos (— · — · $ 2.512.500)
+OK    [enlace · intermedio] sin filas técnicas, sin líneas de noches y sin precios de noches ni de servicios
+OK    [enlace · intermedio] sin desborde horizontal (0 px)
+OK    [enlace · movil] S11 EJEMPLO DEL DUEÑO · SALIDA precio de venta · agencia · NETO · servicio de 100.000 → 125.000 (aliado 12.500): UNA fila «Paquete Turístico» con 2 adultos y 1 niño (["Paquete Turístico Destino sintético 461","2","1","—","—","$ 2.512.500"])
+OK    [enlace · movil] tarifas por persona y total exactos (— · — · $ 2.512.500)
+OK    [enlace · movil] sin filas técnicas, sin líneas de noches y sin precios de noches ni de servicios
+OK    [enlace · movil] sin desborde horizontal (0 px)
+OK    [impresión] medio «print»: tabla visible, tarjeta móvil oculta
+OK    [PDF] generado por el navegador: 252 KiB
+OK    documento del cliente: los servicios adicionales se describen como incluidos
+OK    documento del cliente: sin tabla de servicios con precio
+OK    [PDF] S11: 252 KiB
+
+### Envío real · S11b EJEMPLO DEL DUEÑO · SALIDA precio de venta · freelance · PVP · se cobra 2.625.000 y 112.500 quedan pendientes
+OK    se marca el servicio adicional «[461] Servicio ejemplo del dueño»
+OK    pantalla: el total incluye los servicios ($ 2.625.000)
+OK    pantalla: «[461] Servicio ejemplo del dueño» muestra su precio
+OK    pantalla: base comisionable SOLO del programa base = $ 2.000.000 ($ 2.000.000)
+OK    pantalla: monto no comisionable SOLO del programa base = $ 500.000
+OK    pantalla: comisión del programa $ 100.000 (base $ 2.000.000) + participación $ 12.500 sobre la ganancia de los servicios $ 25.000 (otra base)
+OK    pantalla: comisión TOTAL $ 112.500
+OK    pantalla: total exigible $ 2.625.000
+OK    se creó UN contrato (DTM-0011)
+OK    ventas: precio $ 2.625.000 · comisión B2B $ 112.500 (2625000.00 · 112500.00 · 0.00 · 2400000.00 · 3 · COP)
+OK    costos del contrato: asistencia $ 0 (su propia columna) · receptivo/programa $ 2.400.000 (0.00 · 2400000.00)
+OK    aliados_b2b: base comisionable del PROGRAMA $ 2.000.000 (sin servicios) · comisión total $ 112.500 (2000000.00 · 112500.00 · 100000.00 · 25000.00 · 0.500000 · 12500.00 · pendiente)
+OK    aliados_b2b: componentes con SUS DOS bases — programa $ 100.000 (base $ 2.000.000) + servicios $ 12.500 (50 % de la ganancia $ 25.000) = total
+OK    estado de la comisión: pendiente (PVP: queda pendiente)
+OK    obligaciones (cada servicio con SU proveedor y servicio_id): otro|100000|46136 ; programa|2300000|  (esperado otro|100000|46136 ; programa|2300000|)
+OK    ítems «Servicio · …»: 1 (venta de los servicios 125000.00)
+OK    la suma de los ítems = PVP total $ 2.625.000 (2625000.00)
+  recursos: 14712 ms
+OK    [contrato · escritorio] S11b EJEMPLO DEL DUEÑO · SALIDA precio de venta · freelance · PVP · se cobra 2.625.000 y 112.500 quedan pendientes: UNA fila «Paquete Turístico» con 2 adultos y 1 niño (["Paquete Turístico Destino sintético 461","2","1","—","—","$ 2.625.000"])
+OK    [contrato · escritorio] tarifas por persona y total exactos (— · — · $ 2.625.000)
+OK    [contrato · escritorio] sin filas técnicas, sin líneas de noches y sin precios de noches ni de servicios
+OK    [contrato · escritorio] sin desborde horizontal (0 px)
+OK    [enlace · escritorio] S11b EJEMPLO DEL DUEÑO · SALIDA precio de venta · freelance · PVP · se cobra 2.625.000 y 112.500 quedan pendientes: UNA fila «Paquete Turístico» con 2 adultos y 1 niño (["Paquete Turístico Destino sintético 461","2","1","—","—","$ 2.625.000"])
+OK    [enlace · escritorio] tarifas por persona y total exactos (— · — · $ 2.625.000)
+OK    [enlace · escritorio] sin filas técnicas, sin líneas de noches y sin precios de noches ni de servicios
+OK    [enlace · escritorio] sin desborde horizontal (0 px)
+OK    documento del cliente: los servicios adicionales se describen como incluidos
+OK    documento del cliente: sin tabla de servicios con precio
+
+### Envío real · S12 CATEGORÍA precio de venta (monto fijo no comisionable) · agencia · NETO · base + TOUR (110.000 + 30.000 = 140.000)
+OK    se marca el servicio adicional «[461] Tour a las islas»
+OK    pantalla: el total incluye los servicios ($ 2.800.000)
+OK    pantalla: «[461] Tour a las islas» muestra su precio
+OK    pantalla: base comisionable SOLO del programa base = $ 2.200.000 ($ 2.200.000)
+OK    pantalla: monto no comisionable SOLO del programa base = $ 300.000
+OK    pantalla: comisión del programa $ 110.000 (base $ 2.200.000) + participación $ 30.000 sobre la ganancia de los servicios $ 60.000 (otra base)
+OK    pantalla: comisión TOTAL $ 140.000
+OK    pantalla: total exigible $ 2.660.000
+OK    se creó UN contrato (DTM-0012)
+OK    ventas: precio $ 2.660.000 · comisión B2B $ 140.000 (2660000.00 · 140000.00 · 0.00 · 2520000.00 · 3 · COP)
+OK    costos del contrato: asistencia $ 0 (su propia columna) · receptivo/programa $ 2.520.000 (0.00 · 2520000.00)
+OK    aliados_b2b: base comisionable del PROGRAMA $ 2.200.000 (sin servicios) · comisión total $ 140.000 (2200000.00 · 140000.00 · 110000.00 · 60000.00 · 0.500000 · 30000.00 · pagada)
+OK    aliados_b2b: componentes con SUS DOS bases — programa $ 110.000 (base $ 2.200.000) + servicios $ 30.000 (50 % de la ganancia $ 60.000) = total
+OK    estado de la comisión: pagada (NETO: ya descontada del precio)
+OK    obligaciones (cada servicio con SU proveedor y servicio_id): programa|2280000| ; receptivo|240000|46132  (esperado programa|2280000| ; receptivo|240000|46132)
+OK    ítems «Servicio · …»: 1 (venta de los servicios 300000.00)
+OK    la suma de los ítems = PVP total $ 2.800.000 (2800000.00)
+  recursos: 15151 ms
+OK    [contrato · escritorio] S12 CATEGORÍA precio de venta (monto fijo no comisionable) · agencia · NETO · base + TOUR (110.000 + 30.000 = 140.000): UNA fila «Paquete Turístico» con 2 adultos y 1 niño (["Paquete Turístico Destino sintético 461","2","1","—","—","$ 2.660.000"])
+OK    [contrato · escritorio] tarifas por persona y total exactos (— · — · $ 2.660.000)
+OK    [contrato · escritorio] sin filas técnicas, sin líneas de noches y sin precios de noches ni de servicios
+OK    [contrato · escritorio] sin desborde horizontal (0 px)
+OK    [enlace · escritorio] S12 CATEGORÍA precio de venta (monto fijo no comisionable) · agencia · NETO · base + TOUR (110.000 + 30.000 = 140.000): UNA fila «Paquete Turístico» con 2 adultos y 1 niño (["Paquete Turístico Destino sintético 461","2","1","—","—","$ 2.660.000"])
+OK    [enlace · escritorio] tarifas por persona y total exactos (— · — · $ 2.660.000)
+OK    [enlace · escritorio] sin filas técnicas, sin líneas de noches y sin precios de noches ni de servicios
+OK    [enlace · escritorio] sin desborde horizontal (0 px)
+OK    documento del cliente: los servicios adicionales se describen como incluidos
+OK    documento del cliente: sin tabla de servicios con precio
+
+### Envío real · S13 HOTEL USD precio de venta · agencia · NETO · ASISTENCIA USD (100 + 7,50 = 107,50; TRM de costos 4.100)
+OK    se marca el servicio adicional «[461] Asistencia médica USD»
+OK    pantalla: el total incluye los servicios (USD 2575.00)
+OK    pantalla: «[461] Asistencia médica USD» muestra su precio
+OK    pantalla: base comisionable SOLO del programa base = $ 2.000 (USD $2,000)
+OK    pantalla: monto no comisionable SOLO del programa base = USD 500.00
+FALLO pantalla: comisión del programa USD 100.00 (base USD 2000.00) + participación USD 7.50 sobre la ganancia de los servicios USD 15.00 (otra base)
+FALLO pantalla: comisión TOTAL USD 107.50
+FALLO pantalla: total exigible USD 2467.50
+OK    se creó UN contrato (DTM-0013)
+OK    ventas: precio USD 2467.50 · comisión B2B USD 107.50 (2467.50 · 107.50 · 60.00 · 2300.00 · 3 · USD)
+OK    costos del contrato: asistencia USD 60.00 (su propia columna) · receptivo/programa USD 2300.00 (60.00 · 2300.00)
+OK    aliados_b2b: base comisionable del PROGRAMA USD 2000.00 (sin servicios) · comisión total USD 107.50 (2000.00 · 107.50 · 100.00 · 15.00 · 0.500000 · 7.50 · pagada)
+OK    aliados_b2b: componentes con SUS DOS bases — programa USD 100.00 (base USD 2000.00) + servicios USD 7.50 (50 % de la ganancia USD 15.00) = total
+OK    estado de la comisión: pagada (NETO: ya descontada del precio)
+OK    obligaciones (cada servicio con SU proveedor y servicio_id): asistencia|60|46135 ; programa|2300|  (esperado asistencia|60|46135 ; programa|2300|)
+OK    USD: cada obligación en USD con su equivalente en COP a la TRM de costos 4.100 (246000, 9430000)
+OK    ítems «Servicio · …»: 1 (venta de los servicios 75.00)
+OK    la suma de los ítems = PVP total USD 2575.00 (2575.00)
+  recursos: 15093 ms
+OK    [contrato · escritorio] S13 HOTEL USD precio de venta · agencia · NETO · ASISTENCIA USD (100 + 7,50 = 107,50; TRM de costos 4.100): UNA fila «Paquete Turístico» con 2 adultos y 1 niño (["Paquete Turístico Destino sintético 461","2","1","—","—","USD $2,467.50"])
+FALLO [contrato · escritorio] tarifas por persona y total exactos (— · — · USD $2,467.50)
+OK    [contrato · escritorio] sin filas técnicas, sin líneas de noches y sin precios de noches ni de servicios
+OK    [contrato · escritorio] sin desborde horizontal (0 px)
+OK    [enlace · escritorio] S13 HOTEL USD precio de venta · agencia · NETO · ASISTENCIA USD (100 + 7,50 = 107,50; TRM de costos 4.100): UNA fila «Paquete Turístico» con 2 adultos y 1 niño (["Paquete Turístico Destino sintético 461","2","1","—","—","USD $2,467.50"])
+FALLO [enlace · escritorio] tarifas por persona y total exactos (— · — · USD $2,467.50)
+OK    [enlace · escritorio] sin filas técnicas, sin líneas de noches y sin precios de noches ni de servicios
+OK    [enlace · escritorio] sin desborde horizontal (0 px)
+OK    documento del cliente: los servicios adicionales se describen como incluidos
+OK    documento del cliente: sin tabla de servicios con precio
+
+### Confirmación del contrato S6 (obligaciones previstas → reales)
+OK    se pulsa «Confirmar venta»
+OK    estado confirmado: 2 obligaciones reales (antes: 2 previstas)
+OK    las obligaciones confirmadas son EXACTAMENTE las previstas (programa y servicio, sin duplicar): antes [asistencia|180000|46131 ; programa|2760000|] · después [asistencia|180000|46131 ; programa|2760000|]
+OK    se marca el servicio adicional «[461] Asistencia médica»
+OK    asistencia ya incluida en el precio base (doble cobro): la pantalla lo explica (ya está incluida en el precio base)
+OK    asistencia ya incluida en el precio base (doble cobro): no se creó contrato, obligación ni ítem
+OK    se marca el servicio adicional «[461] Asistencia médica»
+FALLO servicio en COP en un programa en USD: la pantalla lo explica ()
+OK    servicio en COP en un programa en USD: no se creó contrato, obligación ni ítem
+
+### S8 · asistencia ya incluida en el precio base + TOUR (la asistencia NO se cobra)
+OK    se marca el servicio adicional «[461] Tour a las islas»
+OK    la pantalla informa «ya incluido en el precio base (no se cobra aparte)»
+OK    se creó UN contrato (DTM-0014)
+OK    S8: 2.500.000 + tour 300.000 = 2.800.000 y SIN costo de asistencia (2800000.00 · 0.00)
+OK    S8: ninguna obligación de asistencia
+
+### Falla de lectura · la configuración (programa_servicios) no se puede LEER (permiso)
+OK    la acción NO llega a un contrato; mensaje: No se pudo leer la configuración de servicios adicionales del programa. Por seguridad no se reserva sin ella: inténtalo de nuevo; si el prob
+OK    el mensaje explica que no se reserva sin leer los servicios
+OK    ninguna venta nueva
+OK    la numeración NO se consumió (secuencia 14/true)
+OK    ningún registro financiero, ítem, pasajero ni comisión escrito (ventas=16 aliados_b2b=9 cuentas_por_pagar=2 contrato_obligaciones_previstas=30 contrato_items=46 contrato_pasajeros=42)
+
+### Falla de lectura · la tabla programa_servicios NO EXISTE para PostgREST (PGRST205: lo que antes se tomaba por «sin servicios»)
+OK    la acción NO llega a un contrato; mensaje: No se pudo leer la configuración de servicios adicionales del programa. Por seguridad no se reserva sin ella: inténtalo de nuevo; si el prob
+OK    el mensaje explica que no se reserva sin leer los servicios
+OK    ninguna venta nueva
+OK    la numeración NO se consumió (secuencia 14/true)
+OK    ningún registro financiero, ítem, pasajero ni comisión escrito (ventas=16 aliados_b2b=9 cuentas_por_pagar=2 contrato_obligaciones_previstas=30 contrato_items=46 contrato_pasajeros=42)
+
+### Falla de lectura · el catálogo de servicios (servicios_adicionales) no se puede leer
+OK    la acción NO llega a un contrato; mensaje: No se pudo leer la configuración de servicios adicionales del programa. Por seguridad no se reserva sin ella: inténtalo de nuevo; si el prob
+OK    el mensaje explica que no se reserva sin leer los servicios
+OK    ninguna venta nueva
+OK    la numeración NO se consumió (secuencia 14/true)
+OK    ningún registro financiero, ítem, pasajero ni comisión escrito (ventas=16 aliados_b2b=9 cuentas_por_pagar=2 contrato_obligaciones_previstas=30 contrato_items=46 contrato_pasajeros=42)
+
+### Falla de lectura · las tarifas por grupo (servicio_tarifa_pax) no se pueden leer
+OK    la acción NO llega a un contrato; mensaje: No se pudo leer la configuración de servicios adicionales del programa. Por seguridad no se reserva sin ella: inténtalo de nuevo; si el prob
+OK    el mensaje explica que no se reserva sin leer los servicios
+OK    ninguna venta nueva
+OK    la numeración NO se consumió (secuencia 14/true)
+OK    ningún registro financiero, ítem, pasajero ni comisión escrito (ventas=16 aliados_b2b=9 cuentas_por_pagar=2 contrato_obligaciones_previstas=30 contrato_items=46 contrato_pasajeros=42)
+
+### Falla de lectura · las vigencias del servicio (servicio_temporadas) no se pueden leer
+OK    la acción NO llega a un contrato; mensaje: No se pudo leer la configuración de servicios adicionales del programa. Por seguridad no se reserva sin ella: inténtalo de nuevo; si el prob
+OK    el mensaje explica que no se reserva sin leer los servicios
+OK    ninguna venta nueva
+OK    la numeración NO se consumió (secuencia 14/true)
+OK    ningún registro financiero, ítem, pasajero ni comisión escrito (ventas=16 aliados_b2b=9 cuentas_por_pagar=2 contrato_obligaciones_previstas=30 contrato_items=46 contrato_pasajeros=42)
+
+### Control · todo restaurado: la misma pantalla reserva y el servicio obligatorio se cobra
+OK    se creó UN contrato (DTM-0015)
+OK    el tour OBLIGATORIO se cobró (2.800.000) y tiene su obligación (240.000, servicio 46132)
+
+### Páginas con la lectura rota (el usuario autenticado no puede leer programa_servicios)
+OK    la página de reserva muestra el aviso y NO ofrece el formulario
+OK    pestaña «Servicios adicionales»
+OK    el editor muestra el aviso y NO permite guardar (no se escribe una lista vacía encima)
+
+### Editor: guardado atómico sin margen por servicio, margen provisional conservado y falla inyectada entre la escritura y el borrado
+OK    el editor NO tiene campo de margen por servicio y avisa que el margen provisional anterior se conserva pero no se usa
+OK    se cambia el origen de la asistencia a «Obligatorio»
+OK    se pulsa «Guardar»
+OK    tras guardar: origen «obligatorio» y la fila CONSERVA su id
+OK    el margen provisional anterior (0,20 y 0,25) quedó INTACTO: sin pérdida de datos
+OK    tras recargar la pestaña muestra «obligatorio»
+OK    se vuelve a «Opcional» (se escribirá) …
+OK    … y se QUITA el último servicio (se borrará)
+OK    se pulsa «Guardar»
+OK    la pantalla informa el error: FALLO INYECTADO 461: borrado de servicios
+OK    la configuración anterior (TODAS las filas, incluidos los márgenes provisionales) quedó IDÉNTICA byte a byte (hash 72a36878de605decab7bb36619880f79)
+RED DEL NAVEGADOR: 3418 peticiones, 4396 KiB, 0 fallidas; pasarela (Auth+REST): 5117 peticiones
+pasarela por ruta (top): GET /rest/v1/usuarios×913 · GET /auth/v1/user×800 · GET /rest/v1/ventas×226 · GET /rest/v1/servicios_adicionales×158 · GET /rest/v1/programas×131 · GET /rest/v1/programa_servicios×99 · GET /rest/v1/ventas_basica×99 · GET /rest/v1/abonos×96
+=== 466 comprobaciones, 6 fallo(s)

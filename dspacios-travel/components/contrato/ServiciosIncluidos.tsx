@@ -1,8 +1,8 @@
 import { formatFechaLarga } from "@/lib/utils";
 import type { ServicioDocumento } from "@/lib/contrato/serviciosDocumento";
 
-// Sección «Servicios incluidos» del documento del cliente: qué incluye cada servicio, cuándo y a quién cubre. SIN importes: el valor de los servicios ya está dentro de las tarifas por
-// pasajero del paquete, así que no se repite ni se separa por servicio. Solo dibuja lo que le dan `serviciosDeDocumento`; no calcula nada.
+// Sección «Servicios incluidos» del documento del cliente: qué incluye cada servicio, cuándo y a quién cubre. SIN importes: el valor de los servicios ya está dentro del valor total del
+// paquete (con tarifas por persona visibles o con solo el total exacto), así que no se repite ni se separa por servicio. Solo dibuja lo que le dan `serviciosDeDocumento`; no calcula nada.
 function Fechas({ s }: { s: ServicioDocumento }) {
   if (!s.fechaIda) return <span className="text-gray-400">Por confirmar</span>;
   if (!s.fechaRegreso || s.fechaRegreso === s.fechaIda) return <>{formatFechaLarga(s.fechaIda)}</>;
@@ -44,7 +44,7 @@ export function ServiciosIncluidos({ servicios, color }: { servicios: readonly S
           </tbody>
         </table>
       </div>
-      <p className="mt-1 text-[11px] text-gray-500" data-testid="servicios-incluidos-nota">El valor de estos servicios está incluido en las tarifas por pasajero del paquete.</p>
+      <p className="mt-1 text-[11px] text-gray-500" data-testid="servicios-incluidos-nota">El valor de estos servicios está incluido en el valor total del paquete.</p>
     </div>
   );
 }

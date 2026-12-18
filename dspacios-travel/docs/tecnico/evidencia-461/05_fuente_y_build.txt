@@ -1,0 +1,8 @@
+build: MjgeF6IhwvbRvJKye5ZjE
+huella de fuente al compilar (calculada justo antes de 'next build'): a02840d6941855f085fc08ac45b6c7c5127b26deb38b30a02dc1b01e5b563e06 1053
+huella de fuente ahora (ronda 3: 355 restaurada, bootstrap, limpieza; sin cambios de entradas): a02840d6941855f085fc08ac45b6c7c5127b26deb38b30a02dc1b01e5b563e06 1053
+HEAD base: f00f2f57564b7cf37111f7059ce5424c627f0a79 (rama claude/461-comision-evidencia); cambios sin commit
+variables de compilación: NEXT_PUBLIC_SUPABASE_URL=http://127.0.0.1:54461 (pila local desechable), clave anon firmada con el secreto local de real_461_jwt.mjs
+bundle del servidor contiene 'Comisión efectiva del programa' (archivos): 2
+bundle del servidor contiene el aviso de base faltante (archivos): 6
+bundle contiene el texto viejo 'porcentaje propio del aliado' en la pantalla de Programas: 1 archivo(s) (el checkout de paquetes lo conserva a propósito)

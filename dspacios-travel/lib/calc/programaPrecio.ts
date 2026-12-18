@@ -1,3 +1,4 @@
+import { redondearDecimalExacto } from "./redondeoDecimalExacto.ts";
 // ─────────────────────────────────────────────────────────────────────────
 // Calculadora de precios de PROGRAMAS (terceros que dan tarifa comisionable)
 //
@@ -531,4 +532,19 @@ export function parseNumOrNull(s: string): number | null {
   if (s.trim() === "") return null;
   const n = Number(s);
   return Number.isFinite(n) ? n : null;
+}
+
+/**
+ * Venta de la ASISTENCIA POR DÍA de UNA persona (precio de venta del proveedor): costo = valor por persona y día × días de cobertura; venta = costo / (1 − MK) / (1 − fee) con el redondeo del programa, UNA vez.
+ * Es la ÚNICA fórmula: la línea de la reserva la multiplica por las personas que pagan y la tarifa PÚBLICA (listados, «Desde», fichas, PDF) la suma a la tarifa por persona; así lo mostrado × personas = lo cobrado.
+ * 0 si no aplica (modalidad de neto —la asistencia ya va dentro de su precio—, sin valor por día, sin días, o MK/fee inválidos).
+ */
+export function ventaAsistenciaDiariaPersona(programa: { moneda: string; pct_mk: number; pct_fee_tarjeta?: number | null; asistencia_medica_dia?: number | null; modo_precio_matriz?: string | null }, dias: number | null | undefined): number {
+  if (programa.modo_precio_matriz !== "pvp_proveedor") return 0;
+  const valorDia = Number(programa.asistencia_medica_dia) || 0;
+  const mk = Number(programa.pct_mk);
+  const fee = Number(programa.pct_fee_tarjeta) || 0;
+  if (!(valorDia > 0) || !(Number(dias) > 0) || !(Number.isFinite(mk) && mk >= 0 && mk < 1) || !(fee >= 0 && fee < 1)) return 0;
+  const costo = redondearDecimalExacto(valorDia * Number(dias), 2);
+  return pvpPrograma(costo, { pctMk: mk, pctFee: fee, asistenciaDia: 0, dias: 0, moneda: String(programa.moneda ?? "COP").toUpperCase() });
 }

@@ -42,7 +42,9 @@ export function formatMonedaDocumento(value: number, moneda?: string | null): st
 
 /** Formatea fecha ISO a texto legible en español */
 export function formatFecha(iso: string): string {
-  return new Date(iso).toLocaleDateString("es-CO", {
+  // Una fecha sola (YYYY-MM-DD) se interpreta como UTC y en Colombia (UTC-5) se mostraría un día antes: se ancla al mediodía local.
+  const d = /^\d{4}-\d{2}-\d{2}$/.test(iso) ? new Date(`${iso}T12:00:00`) : new Date(iso);
+  return d.toLocaleDateString("es-CO", {
     day: "2-digit",
     month: "short",
     year: "numeric",

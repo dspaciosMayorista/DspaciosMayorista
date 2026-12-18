@@ -1,0 +1,144 @@
+PostgREST en http://127.0.0.1:55039 contra r461_6e82f0704b80
+
+### P1 COP · agencia · PVP (comisionable)
+Reparsing as ES module because module syntax was detected. This incurs a performance overhead.
+To eliminate this warning, add "type": "module" to \\?\C:\Users\Usuario\Documents\DspaciosMayorista\dspacios-travel\.worktrees\461-orig\dspacios-travel\package.json.
+OK    la ficha muestra $ 2.276.000 por la habitación doble (esperado $ 2.276.000)
+OK    vista previa: base $ 1.800.000, comisión $ 90.000, total exigible $ 2.276.000
+  contrato DTM-0001: precio_venta $ 2.276.000 · comisión $ 90.000 (pendiente) · cobra al comprador $ 2.276.000 · CxP proveedor $ 1.820.000 · aliados_b2b base $ 1.800.000, 10.0000 % × 0.5
+OK    lo que se cobra al comprador = $ 2.276.000 (PVP completo)
+OK    venta releída: comisión $ 90.000, estado pendiente, modo comisionable, agencia, B2B, COP, aliado 46101
+OK    aliados_b2b: base $ 1.800.000 (del proveedor, NO del PVP), comisión $ 90.000, pendiente
+OK    CxP al proveedor releída = $ 1.820.000 (costo neto, sin tocar por la comisión B2B)
+OK    sin aviso interno de configuración
+  recursos: 37 peticiones REST/GoTrue, 1100 ms de reloj (preview + reservar + relecturas SQL)
+
+### P1 COP · agencia · NETO
+OK    la ficha muestra $ 2.276.000 por la habitación doble (esperado $ 2.276.000)
+OK    vista previa: base $ 1.800.000, comisión $ 90.000, total exigible $ 2.186.000
+  contrato DTM-0002: precio_venta $ 2.186.000 · comisión $ 90.000 (descontada) · cobra al comprador $ 2.186.000 · CxP proveedor $ 1.820.000 · aliados_b2b base $ 1.800.000, 10.0000 % × 0.5
+OK    lo que se cobra al comprador = $ 2.186.000 (PVP − comisión)
+OK    venta releída: comisión $ 90.000, estado descontada, modo neta, agencia, B2B, COP, aliado 46101
+OK    aliados_b2b: base $ 1.800.000 (del proveedor, NO del PVP), comisión $ 90.000, pagada/descontada
+OK    CxP al proveedor releída = $ 1.820.000 (costo neto, sin tocar por la comisión B2B)
+OK    sin aviso interno de configuración
+  recursos: 37 peticiones REST/GoTrue, 983 ms de reloj (preview + reservar + relecturas SQL)
+
+### P1 COP · freelance · PVP (comisionable)
+OK    la ficha muestra $ 2.276.000 por la habitación doble (esperado $ 2.276.000)
+OK    vista previa: base $ 1.800.000, comisión $ 90.000, total exigible $ 2.276.000
+  contrato DTM-0003: precio_venta $ 2.276.000 · comisión $ 90.000 (pendiente) · cobra al comprador $ 2.276.000 · CxP proveedor $ 1.820.000 · aliados_b2b base $ 1.800.000, 10.0000 % × 0.5
+OK    lo que se cobra al comprador = $ 2.276.000 (PVP completo)
+OK    venta releída: comisión $ 90.000, estado pendiente, modo comisionable, freelance, B2B, COP, aliado 46102
+OK    aliados_b2b: base $ 1.800.000 (del proveedor, NO del PVP), comisión $ 90.000, pendiente
+OK    CxP al proveedor releída = $ 1.820.000 (costo neto, sin tocar por la comisión B2B)
+OK    sin aviso interno de configuración
+  recursos: 37 peticiones REST/GoTrue, 1008 ms de reloj (preview + reservar + relecturas SQL)
+
+### P1 COP · freelance · NETO
+OK    la ficha muestra $ 2.276.000 por la habitación doble (esperado $ 2.276.000)
+OK    vista previa: base $ 1.800.000, comisión $ 90.000, total exigible $ 2.186.000
+  contrato DTM-0004: precio_venta $ 2.186.000 · comisión $ 90.000 (descontada) · cobra al comprador $ 2.186.000 · CxP proveedor $ 1.820.000 · aliados_b2b base $ 1.800.000, 10.0000 % × 0.5
+OK    lo que se cobra al comprador = $ 2.186.000 (PVP − comisión)
+OK    venta releída: comisión $ 90.000, estado descontada, modo neta, freelance, B2B, COP, aliado 46102
+OK    aliados_b2b: base $ 1.800.000 (del proveedor, NO del PVP), comisión $ 90.000, pagada/descontada
+OK    CxP al proveedor releída = $ 1.820.000 (costo neto, sin tocar por la comisión B2B)
+OK    sin aviso interno de configuración
+  recursos: 37 peticiones REST/GoTrue, 973 ms de reloj (preview + reservar + relecturas SQL)
+
+### P2 USD · agencia · PVP
+OK    la ficha muestra USD 1138.00 por la habitación doble (esperado USD 1138.00)
+OK    vista previa: base USD 900.00, comisión USD 45.00, total exigible USD 1138.00
+  contrato DTM-0005: precio_venta USD 1138.00 · comisión USD 45.00 (pendiente) · cobra al comprador USD 1138.00 · CxP proveedor USD 910.00 · aliados_b2b base USD 900.00, 10.0000 % × 0.5
+OK    lo que se cobra al comprador = USD 1138.00 (PVP completo)
+OK    venta releída: comisión USD 45.00, estado pendiente, modo comisionable, agencia, B2B, USD, aliado 46101
+OK    aliados_b2b: base USD 900.00 (del proveedor, NO del PVP), comisión USD 45.00, pendiente
+OK    CxP al proveedor releída = USD 910.00 (costo neto, sin tocar por la comisión B2B)
+OK    sin aviso interno de configuración
+  recursos: 38 peticiones REST/GoTrue, 1053 ms de reloj (preview + reservar + relecturas SQL)
+
+### P2 USD · freelance · NETO
+OK    la ficha muestra USD 1138.00 por la habitación doble (esperado USD 1138.00)
+OK    vista previa: base USD 900.00, comisión USD 45.00, total exigible USD 1093.00
+  contrato DTM-0006: precio_venta USD 1093.00 · comisión USD 45.00 (descontada) · cobra al comprador USD 1093.00 · CxP proveedor USD 910.00 · aliados_b2b base USD 900.00, 10.0000 % × 0.5
+OK    lo que se cobra al comprador = USD 1093.00 (PVP − comisión)
+OK    venta releída: comisión USD 45.00, estado descontada, modo neta, freelance, B2B, USD, aliado 46102
+OK    aliados_b2b: base USD 900.00 (del proveedor, NO del PVP), comisión USD 45.00, pagada/descontada
+OK    CxP al proveedor releída = USD 910.00 (costo neto, sin tocar por la comisión B2B)
+OK    sin aviso interno de configuración
+  recursos: 38 peticiones REST/GoTrue, 953 ms de reloj (preview + reservar + relecturas SQL)
+
+### P3 COP · 0 % explícito · agencia · PVP
+OK    la ficha muestra $ 2.500.000 por la habitación doble (esperado $ 2.500.000)
+OK    vista previa: base $ 2.000.000, comisión $ 0, total exigible $ 2.500.000
+  contrato DTM-0007: precio_venta $ 2.500.000 · comisión $ 0 (pendiente) · cobra al comprador $ 2.500.000 · CxP proveedor $ 2.000.000 · aliados_b2b base $ 2.000.000, 0.0000 % × 0.5
+OK    lo que se cobra al comprador = $ 2.500.000 (PVP completo)
+OK    venta releída: comisión $ 0, estado pendiente, modo comisionable, agencia, B2B, COP, aliado 46101
+OK    aliados_b2b: base $ 2.000.000 (del proveedor, NO del PVP), comisión $ 0, pendiente
+OK    CxP al proveedor releída = $ 2.000.000 (costo neto, sin tocar por la comisión B2B)
+OK    sin aviso interno de configuración
+  recursos: 37 peticiones REST/GoTrue, 979 ms de reloj (preview + reservar + relecturas SQL)
+
+### P8 COP · matriz PVP del proveedor · agencia · PVP
+OK    la ficha muestra $ 2.000.000 por la habitación doble (esperado $ 2.000.000)
+OK    vista previa: base $ 2.000.000, comisión $ 100.000, total exigible $ 2.000.000
+  contrato DTM-0008: precio_venta $ 2.000.000 · comisión $ 100.000 (pendiente) · cobra al comprador $ 2.000.000 · CxP proveedor $ 1.800.000 · aliados_b2b base $ 2.000.000, 10.0000 % × 0.5
+OK    lo que se cobra al comprador = $ 2.000.000 (PVP completo)
+OK    venta releída: comisión $ 100.000, estado pendiente, modo comisionable, agencia, B2B, COP, aliado 46101
+OK    aliados_b2b: base $ 2.000.000 (del proveedor, NO del PVP), comisión $ 100.000, pendiente
+OK    CxP al proveedor releída = $ 1.800.000 (costo neto, sin tocar por la comisión B2B)
+OK    sin aviso interno de configuración
+  recursos: 39 peticiones REST/GoTrue, 1013 ms de reloj (preview + reservar + relecturas SQL)
+
+### P8 COP · matriz PVP del proveedor · freelance · NETO
+OK    la ficha muestra $ 2.000.000 por la habitación doble (esperado $ 2.000.000)
+OK    vista previa: base $ 2.000.000, comisión $ 100.000, total exigible $ 1.900.000
+  contrato DTM-0009: precio_venta $ 1.900.000 · comisión $ 100.000 (descontada) · cobra al comprador $ 1.900.000 · CxP proveedor $ 1.800.000 · aliados_b2b base $ 2.000.000, 10.0000 % × 0.5
+OK    lo que se cobra al comprador = $ 1.900.000 (PVP − comisión)
+OK    venta releída: comisión $ 100.000, estado descontada, modo neta, freelance, B2B, COP, aliado 46102
+OK    aliados_b2b: base $ 2.000.000 (del proveedor, NO del PVP), comisión $ 100.000, pagada/descontada
+OK    CxP al proveedor releída = $ 1.800.000 (costo neto, sin tocar por la comisión B2B)
+OK    sin aviso interno de configuración
+  recursos: 39 peticiones REST/GoTrue, 961 ms de reloj (preview + reservar + relecturas SQL)
+
+### P9 USD · matriz PVP del proveedor · agencia · NETO
+OK    la ficha muestra USD 1000.00 por la habitación doble (esperado USD 1000.00)
+OK    vista previa: base USD 1000.00, comisión USD 50.00, total exigible USD 950.00
+  contrato DTM-0010: precio_venta USD 950.00 · comisión USD 50.00 (descontada) · cobra al comprador USD 950.00 · CxP proveedor USD 900.00 · aliados_b2b base USD 1000.00, 10.0000 % × 0.5
+OK    lo que se cobra al comprador = USD 950.00 (PVP − comisión)
+OK    venta releída: comisión USD 50.00, estado descontada, modo neta, agencia, B2B, USD, aliado 46101
+OK    aliados_b2b: base USD 1000.00 (del proveedor, NO del PVP), comisión USD 50.00, pagada/descontada
+OK    CxP al proveedor releída = USD 900.00 (costo neto, sin tocar por la comisión B2B)
+OK    sin aviso interno de configuración
+  recursos: 40 peticiones REST/GoTrue, 956 ms de reloj (preview + reservar + relecturas SQL)
+
+### P6 COP · matriz de neto SIN % (excepción: $0 + aviso interno) · freelance · PVP
+OK    la ficha muestra $ 2.000.000 por la habitación doble (esperado $ 2.000.000)
+OK    vista previa: base $ 0, comisión $ 0, total exigible $ 2.000.000
+  advertencias: Configura la comisión del proveedor para este programa.
+  contrato DTM-0011: precio_venta $ 2.000.000 · comisión $ 0 (pendiente) · cobra al comprador $ 2.000.000 · CxP proveedor $ 1.600.000 · aliados_b2b base $ 0, NULL % × 0.5
+OK    lo que se cobra al comprador = $ 2.000.000 (PVP completo)
+OK    venta releída: comisión $ 0, estado pendiente, modo comisionable, freelance, B2B, COP, aliado 46102
+OK    aliados_b2b: base $ 0 (del proveedor, NO del PVP), comisión $ 0, pendiente
+OK    CxP al proveedor releída = $ 1.600.000 (costo neto, sin tocar por la comisión B2B)
+OK    excepción de matriz: % persistido NULL (≠ 0 %) y 1 aviso(s) interno(s) para otro personal
+  recursos: 39 peticiones REST/GoTrue, 1014 ms de reloj (preview + reservar + relecturas SQL)
+
+=== Casos que deben RECHAZARSE sin crear nada
+OK    P4 sin configurar (regla inactiva, % vacío) → exige configurar: vista previa y reserva rechazan («Configura la comisión del proveedor para este programa.…»); sin venta, sin comisión, sin número consumido
+FALLO P5 10 % pero SIN tarifa de proveedor en la doble → sin evidencia de base: vista previa y reserva rechazan («(se creó)…»); sin venta, sin comisión, sin número consumido
+FALLO P7 matriz de neto con 10 % configurado → sin evidencia de base: vista previa y reserva rechazan («(se creó)…»); sin venta, sin comisión, sin número consumido
+
+=== Interno (B2C) sin cambios
+OK    venta interna B2C: precio $ 2.276.000, sin comisión B2B ni fila en aliados_b2b
+
+=== Términos obsoletos (la participación cambió tras la vista previa)
+OK    la comisión pasó de $ 90.000 a $ 108.000: la acción devuelve el cambio y NO crea ni numera nada (cambio informado)
+
+=== Contratos existentes y comisiones de paquetes: sin cambios
+OK    DTM-9461 (programa) y DTM-9462 (paquete, comisión general 12 %) + sus filas de aliados_b2b: huella idéntica antes y después de TODO el recorrido
+OK    registrar_comision_b2b_reserva (205, tarifario/paquetes) idéntica antes y después
+OK    la comisión de paquete DTM-9462 sigue sin columnas de programa (no se mezclaron las dos patas)
+
+RECURSOS (todo el recorrido): 572 peticiones por el proxy, 103.9 KiB de respuesta; ruta más repetida: GET /programas × 47
+=== 85 comprobaciones, 2 fallo(s)

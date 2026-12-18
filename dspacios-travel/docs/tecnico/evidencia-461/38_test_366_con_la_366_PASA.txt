@@ -1,0 +1,11 @@
+OK    H1: guardar en precio de venta conserva los NETOS de la estancia y de la noche (y guarda los precios de venta)
+OK    H2: volver a NETO conserva los PRECIOS DE VENTA de la estancia y de la noche (NETO → venta → NETO)
+OK    H3: precio de venta → NETO → precio de venta conserva ambos juegos (estancia y noche por habitación)
+OK    S1: guardar en precio de venta conserva neto, tarifa e impuesto de la salida (la casilla histórica queda apagada: exclusión mutua)
+OK    S2: volver a NETO conserva los precios de venta de la salida (NETO → venta → NETO)
+OK    C1: guardar en precio de venta conserva el NETO de la categoría
+OK    C2: volver a NETO conserva los precios de venta de la categoría
+OK    C3: una celda con solo precio de venta se conserva aunque el programa esté en NETO
+OK    V1: sin % de comisión explícito se sigue rechazando
+OK    V2: salidas: sin % de comisión explícito se sigue rechazando
+TEST 366: TODO OK

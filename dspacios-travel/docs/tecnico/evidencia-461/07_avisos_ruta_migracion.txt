@@ -1,0 +1,46 @@
+== G · el bootstrap es la derivación EXACTA de la 355 original (y la 355 original no se tocó)
+  OK    G la 355 del árbol de trabajo es byte a byte la del PR (hash de blob)
+  OK    G el bootstrap versionado = generar_bootstrap_355.mjs (derivación exacta)
+== A · LÍNEA BASE main: la 355 ORIGINAL funciona → 360 → 361 → 362
+  OK    A preflight_355 = usar la 355 ORIGINAL (la base solo admite los 3 tipos de la 323)
+  OK    A tipos tras la 355 original = 3 base + programa_comision_sin_configurar
+  OK    A filas de avisos conservadas (2)
+  OK    A postcheck_355 = CORRECTA
+  OK    A preflight_362 = NO NECESARIA
+  OK    A la 362 no cambia nada cuando ya está todo (idempotente)
+  OK    A postcheck_362 = 362 CORRECTA
+  OK    A preflight_355 sobre la base ya migrada = YA APLICADA
+  OK    A el bootstrap se NIEGA donde la 355 ya corrió y no cambia nada
+== A2 · el bootstrap en la línea base deja EXACTAMENTE el mismo esquema que la 355 original
+  OK    A2 huella del esquema público (sin avisos_tipo_check) = la de la 355 original
+  OK    A2 tipos de aviso = los de la 355 original
+== B · CONSOLIDADA con filas de 340/343 (la 355 original NO corrió): preflight → bootstrap → 360 → 361 → 362
+  OK    B antes: la consolidada admite cotizacion_publica y compra_por_vencer
+  OK    B preflight_355 detecta la incompatibilidad y manda a USAR el bootstrap
+  OK    B preflight_355 fila 7 lista los tipos que la original borraría/rompería
+  OK    B la 355 ORIGINAL falla en esta base (no es camino válido)
+  OK    B tras ese fallo no cambió nada (4 filas idénticas, CHECK igual)
+  OK    B tipos tras el bootstrap = todos conservados + programa
+  OK    B las 4 filas de avisos siguen BYTE A BYTE idénticas
+  OK    B el CHECK de compra_por_vencer (343) sigue intacto
+  OK    B postcheck_355 = CORRECTA
+  OK    B preflight_362 = NO NECESARIA
+  OK    B la 362 posterior no cambia nada
+  OK    B se pueden insertar los tres tipos nuevos de nuevo
+== C · tras una 355 original que FALLÓ, el bootstrap igual funciona (no es una reparación posterior)
+  OK    C la 355 original falla
+  OK    C no quedaron columnas a medias de la 355
+  OK    C el bootstrap se aplica y conserva tipos y filas
+== D · consolidada SIN filas: el bootstrap = la 355 original en TODO excepto en conservar los tipos
+  OK    D la 355 ORIGINAL (sin filas de 340/343) borra dos tipos
+  OK    D preflight_362 detecta el daño (base donde la original YA corrió)
+  OK    D la 362 restaura la unión (camino de reparación para bases donde la original ya corrió)
+  OK    D postcheck_362 = 362 CORRECTA
+  OK    D2 huella del esquema (sin avisos_tipo_check) con el bootstrap = con la 355 original, sobre el esquema consolidado
+== E · ORDEN INVERTIDO: 355 original y DESPUÉS la 340 (lista fija) → la 362 repara
+  OK    E la 340 aplicada después borra programa_comision_sin_configurar
+  OK    E preflight_362 lo detecta
+  OK    E la 362 restaura la unión
+  OK    E postcheck_362 = 362 CORRECTA
+──────────
+avisos_tipo_check · ruta de migración con la 355 SIN EDITAR: 37/37 comprobaciones OK, 0 fallos

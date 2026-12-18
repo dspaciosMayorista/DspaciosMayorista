@@ -67,3 +67,43 @@ export function errorDocumentoTitular(tipo: string, numero: string): string | nu
   if (tipo.trim() === "") return /^\d+$/.test(n) ? null : "Elige el tipo de documento: un número con letras solo es válido como Pasaporte o PPT.";
   return documentoClienteAdmitido(tipo, n) ? null : "El número de documento debe ser solo números (excepto Pasaporte y PPT).";
 }
+
+/**
+ * #461 — reglas de `_reemplazar_pasajeros_nucleo` (migración 167) que la reserva de Programas puede comprobar ANTES de numerar, para que un dato
+ * inválido se rechace sin consumir número ni escribir nada (la base las repite al guardar: esto no sustituye su validación, solo la adelanta).
+ * `edad` = años cumplidos a la fecha de salida (null si no hay fecha). Devuelve el mensaje accionable del primer problema, o null.
+ */
+export function errorPasajeroReserva(
+  p: { nombres?: string | null; apellidos?: string | null; tipoDoc?: string | null; numeroDoc?: string | null; fechaNacimiento?: string | null },
+  indice: number,
+  edad: number | null,
+): string | null {
+  const n = indice + 1;
+  if (!`${p.nombres ?? ""}${p.apellidos ?? ""}`.trim()) return `Pasajero ${n}: el nombre es obligatorio.`;
+  const tipo = (p.tipoDoc ?? "").trim() || "CC"; // el servidor también asume CC si no llega tipo
+  const numero = (p.numeroDoc ?? "").trim();
+  if (!(TIPOS_DOC_PASAJERO as readonly string[]).includes(tipo)) return `Pasajero ${n}: el tipo de documento no es válido.`;
+  if (numero === "") return `Pasajero ${n}: el número de documento es obligatorio.`;
+  if (!documentoPasajeroAdmitido(tipo, numero)) return `Pasajero ${n}: el documento debe ser solo números (excepto Pasaporte) y de máximo 30 caracteres.`;
+  if (!(p.fechaNacimiento ?? "").trim()) return `Pasajero ${n}: la fecha de nacimiento es obligatoria.`;
+  if (edad != null && edad < 18 && tipo === "CC") return `Pasajero ${n}: un menor no puede tener CC (usa RC o TI).`;
+  return null;
+}
+
+/** Primer error de la lista (cada pasajero + documento repetido, como la base) o null. */
+export function errorPasajerosReserva(
+  pasajeros: readonly { nombres?: string | null; apellidos?: string | null; tipoDoc?: string | null; numeroDoc?: string | null; fechaNacimiento?: string | null }[],
+  edades: readonly (number | null)[],
+): string | null {
+  for (let i = 0; i < pasajeros.length; i++) {
+    const e = errorPasajeroReserva(pasajeros[i], i, edades[i] ?? null);
+    if (e) return e;
+  }
+  const vistos = new Set<string>();
+  for (const p of pasajeros) {
+    const clave = `${(p.tipoDoc ?? "").trim() || "CC"}|${(p.numeroDoc ?? "").trim()}`;
+    if (vistos.has(clave)) return "Documento repetido en la lista de pasajeros.";
+    vistos.add(clave);
+  }
+  return null;
+}

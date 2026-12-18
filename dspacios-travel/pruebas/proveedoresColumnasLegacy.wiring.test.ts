@@ -197,7 +197,8 @@ test("reservar: los embeds de proveedores van por service-role, salvo reservarPr
     if (!usaAdmin && !enPrograma) conUsuario.push(`línea ${i + 1}: ${linea.trim().slice(0, 90)}`);
   }
   assert.deepEqual(conUsuario, [], "embeds de proveedores con el cliente del usuario en flujos alcanzables por B2B");
-  const programa = src.slice(inicioPrograma, inicioPrograma + 4000);
+  // #461 ronda 8: entre el envoltorio `reservarPrograma` y el cuerpo `reservarProgramaInterno` vive `cotizarServiciosPrograma` (solo lectura); la ventana cubre ambos.
+  const programa = src.slice(inicioPrograma, inicioPrograma + 10000); // ronda 10: `cotizarServiciosPrograma` (entre ambos) ganó la cobertura de la asistencia por día
   assert.match(programa, /contextoCrearContrato\("reservar_programa"/, "reservarPrograma exige el contexto interno");
 });
 

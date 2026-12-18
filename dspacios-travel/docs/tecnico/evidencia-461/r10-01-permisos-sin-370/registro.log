@@ -1,0 +1,23 @@
+GoTrue real listo (migraciones propias aplicadas sobre auth)
+PostgREST real listo contra real461_5aac9be4
+--import 'data:text/javascript,import { register } from "node:module"; import { pathToFileURL } from "node:url"; register("./pruebas/support/aliasLoader.mjs", pathToFileURL("./"));'
+Reparsing as ES module because module syntax was detected. This incurs a performance overhead.
+To eliminate this warning, add "type": "module" to \\?\C:\Users\Usuario\Documents\DspaciosMayorista\dspacios-travel\.worktrees\461-fix\dspacios-travel\package.json.
+  ✓ operaciones.461 inicia sesión con GoTrue real
+
+== Privilegios de tabla/función (catálogo de la base) ==
+  programa_servicios: service_role select=false · authenticated select=true insert=false · anon select=false
+  ✓ 369/368: programa_guardar_servicios — la ejecuta authenticated y NO anon
+  ✓ 369: programa_crear_venta_b2b_atomica (13 parámetros) — solo service_role
+  ✓ 369: registrar_comision_b2b_programa (11 parámetros) — solo service_role
+
+== Lecturas con los clientes reales ==
+  ✓ usuario (operaciones.461, RLS): lee la configuración de servicios (4 fila(s)) — la ficha y el editor usan este cliente
+  ✓ anon: NO lee la configuración (error 42501)
+  clave de servicio, lectura directa de programa_servicios: ERROR código 42501
+  cargarServiciosPrograma(admin, 46120) → FALLA CERRADO · etapa=programa_servicios · código=42501 · «No se pudo leer la configuración de servicios adicionales del programa…»
+  ✓ BASELINE sin la 370: la clave de servicio recibe 42501 (permission denied) al leer programa_servicios (42501)
+  ✓ BASELINE: el cargador FALLA CERRADO con etapa «programa_servicios» y código 42501 (el diagnóstico técnico lo identifica)
+
+TODO OK (sin la migración 370)
+exit=0

@@ -1,0 +1,38 @@
+INICIO editores 13:35:47
+FIN editores exit=0 === 84 comprobaciones, 0 fallo(s)
+INICIO estructuras 13:39:14
+FIN estructuras exit=0 === 178 comprobaciones, 0 fallo(s)
+INICIO documento 13:44:19
+FIN documento exit=0 === 103 comprobaciones, 0 fallo(s)
+INICIO nino 13:47:49
+FIN nino exit=0 === 94 comprobaciones, 0 fallo(s)
+INICIO recorrer 13:50:54
+FIN recorrer exit=0 === 80 comprobaciones, 0 fallo(s)
+INICIO A_fallo_inyectado 13:55:43
+FIN A_fallo_inyectado exit=0 === 57 comprobaciones, 0 fallo(s)
+INICIO B_sin_363 14:02:27
+FIN B_sin_363 exit=0 === 61 comprobaciones, 0 fallo(s)
+SERIE COMPLETA 14:08:33
+
+Memoria libre observada (MB): antes del build 4.365; antes de la serie 3.0-4.7 GB; durante la serie hasta 1.084 MB (el sistema detuvo solo mi shell de espera; las corridas continuaron).
+--- estructuras
+RED DEL NAVEGADOR: 1551 peticiones, 2530 KiB, 0 fallidas; pasarela (Auth+REST): 2381 peticiones
+pasarela por ruta (top): GET /rest/v1/usuarios×461 · GET /auth/v1/user×384 · GET /rest/v1/ventas×75 · GET /rest/v1/aliados×64 · GET /rest/v1/programas×61 · GET /rest/v1/programa_dias×48 · GET /rest/v1/programa_blackouts×48 · GET /rest/v1/parametr
+--- editores
+RED DEL NAVEGADOR: 1191 peticiones, 2272 KiB, 0 fallidas; pasarela (Auth+REST): 1871 peticiones
+pasarela por ruta (top): GET /rest/v1/usuarios×460 · GET /auth/v1/user×397 · GET /rest/v1/programas×50 · GET /rest/v1/programa_blackouts×49 · GET /rest/v1/programa_dias×48 · GET /rest/v1/programa_salidas×44 · GET /rest/v1/proveedores×44 · GET /re
+--- documento
+RED DEL NAVEGADOR: 1069 peticiones, 2005 KiB, 0 fallidas; pasarela (Auth+REST): 1802 peticiones
+pasarela por ruta (top): GET /rest/v1/usuarios×347 · GET /auth/v1/user×291 · GET /rest/v1/ventas×61 · GET /rest/v1/aliados×48 · GET /rest/v1/programas×43 · GET /rest/v1/aliados_b2b×38 · GET /rest/v1/parametros_tributarios×33 · GET /rest/v1/progra
+--- nino
+RED DEL NAVEGADOR: 665 peticiones, 1471 KiB, 0 fallidas; pasarela (Auth+REST): 1023 peticiones
+pasarela por ruta (top): GET /rest/v1/usuarios×239 · GET /auth/v1/user×201 · GET /rest/v1/aliados×35 · GET /rest/v1/programas×25 · GET /rest/v1/programa_categorias×25 · GET /rest/v1/programa_precios×25 · GET /rest/v1/programa_dias×25 · GET /rest/
+--- recorrer
+RED DEL NAVEGADOR: 672 peticiones, 1474 KiB, 0 fallidas; pasarela (Auth+REST): 978 peticiones
+pasarela por ruta (top): GET /rest/v1/usuarios×236 · GET /auth/v1/user×201 · GET /rest/v1/aliados×34 · GET /rest/v1/programas×25 · GET /rest/v1/programa_dias×25 · GET /rest/v1/programa_salidas×25 · GET /rest/v1/programa_blackouts×25 · GET /rest/v
+--- A_fallo_inyectado
+RED DEL NAVEGADOR: 547 peticiones, 1355 KiB, 0 fallidas; pasarela (Auth+REST): 989 peticiones
+pasarela por ruta (top): GET /rest/v1/usuarios×225 · GET /auth/v1/user×208 · GET /rest/v1/aliados×36 · GET /rest/v1/programas×29 · GET /rest/v1/programa_blackouts×29 · GET /rest/v1/programa_dias×29 · GET /rest/v1/programa_precios×29 · GET /rest/v
+--- B_sin_363
+RED DEL NAVEGADOR: 467 peticiones, 1009 KiB, 0 fallidas; pasarela (Auth+REST): 518 peticiones
+pasarela por ruta (top): GET /rest/v1/usuarios×136 · GET /auth/v1/user×128 · GET /rest/v1/programas×21 · GET /rest/v1/programa_precios×21 · GET /rest/v1/programa_categorias×21 · GET /rest/v1/programa_dias×21 · GET /rest/v1/programa_blackouts×21 ·

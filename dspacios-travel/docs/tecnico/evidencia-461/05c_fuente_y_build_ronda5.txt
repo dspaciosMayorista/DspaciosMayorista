@@ -1,0 +1,4 @@
+RONDA 5 — correspondencia fuente ↔ build
+build: 5cJHPnP69FwxvCLQ37pgH
+huella al compilar y al terminar: 9a9ee21d57bd29b6eae3a8d9941fabf56e40e401cc5688ba5df85481a4ba0c3f 1053
+entradas modificadas en esta ronda: lib/personas/tiposDocumento.ts, app/(dashboard)/dashboard/reservar/actions.ts

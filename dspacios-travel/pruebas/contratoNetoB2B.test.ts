@@ -221,7 +221,7 @@ test("documentos de cotización: solo reciben el total exigible NETO de una vent
     assert.doesNotMatch(src, /netoTotalExigibleDeContrato|desgloseNetoB2B|esVentaNetoDescontada|comision_b2b/, rel);
   }
   // El enlace público no lee `payload` en su consulta PRINCIPAL (datos personales y términos internos): el select no cambió — el ajuste lo relee aparte, por su propia función dedicada (mismo criterio que `paqueteSnapshot`).
-  assert.match(leer("app/cot/[token]/page.tsx"), /\.select\("codigo, detalle, vigencia_hasta(, tenant)?(, estado, fecha_salida)?"\)/);
+  assert.match(leer("app/cot/[token]/page.tsx"), /\.select\("codigo, detalle, vigencia_hasta(, tenant)?(, estado, fecha_salida)?(, tipo, numero_contrato)?"\)/);
 });
 
 // ── Ediciones posteriores: la modalidad no cambia sola ──────────────────────
