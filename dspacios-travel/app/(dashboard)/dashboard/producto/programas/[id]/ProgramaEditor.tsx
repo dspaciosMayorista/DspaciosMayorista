@@ -22,6 +22,7 @@ import {
   guardarMatriz,
   guardarInclusiones,
   guardarTours,
+  guardarServiciosPrograma,
   guardarBlackouts,
   setPublicado,
   eliminarPrograma,
@@ -56,7 +57,7 @@ type Ciudad = { id: number; nombre: string; codigo_iata: string | null; noches: 
 type Dia = { dia: number; tipo_tramo?: "dia" | "traslado_previo" | "traslado_posterior"; titulo: string | null; desayuno: boolean; almuerzo: boolean; cena: boolean; descripcion: string | null };
 type Categoria = { id: number; nombre: string | null; orden: number };
 type HotelRow = { categoria_id: number; ciudad: string; hotel: string | null; orden: number };
-type PrecioRow = { categoria_id: number; acomodacion: string; neto: number | null; bajo_solicitud: boolean };
+type PrecioRow = { categoria_id: number; acomodacion: string; neto: number | null; bajo_solicitud: boolean; pvp_proveedor?: number | null };
 type SalidaRow = {
   etiqueta: string | null; fecha_desde: string | null; fecha_hasta: string | null; noches: number | null; columna: string | null;
   neto_sencilla: number | null; neto_doble: number | null; neto_triple: number | null; neto_multiple: number | null; neto_nino: number | null; bajo_solicitud: boolean;
@@ -64,6 +65,8 @@ type SalidaRow = {
   // origen del neto de arriba, se persiste aparte y nunca se reconstruye.
   tarifa_sencilla: number | null; tarifa_doble: number | null; tarifa_triple: number | null; tarifa_multiple: number | null;
   impuesto_sencilla: number | null; impuesto_doble: number | null; impuesto_triple: number | null; impuesto_multiple: number | null;
+  // #461 (migración 364): precio de venta del proveedor por acomodación (solo con la modalidad «Precio de venta del proveedor»).
+  pvp_proveedor_sencilla?: number | null; pvp_proveedor_doble?: number | null; pvp_proveedor_triple?: number | null; pvp_proveedor_multiple?: number | null; pvp_proveedor_nino?: number | null;
 };
 type Inclusion = { ciudad: string | null; tipo: string; texto: string };
 type Tour = { ciudad: string | null; nombre: string; precio: number | null; min_pax: number; dias_operacion: string | null; descripcion: string | null };
@@ -83,6 +86,7 @@ const TABS = [
   { key: "matriz", label: "Hoteles y precios" },
   { key: "inclusiones", label: "Incluye / No incluye" },
   { key: "tours", label: "Tours opcionales" },
+  { key: "servicios", label: "Servicios adicionales" },
   { key: "blackouts", label: "Blackouts" },
 ] as const;
 
@@ -98,6 +102,11 @@ export function ProgramaEditor(props: {
   inclusiones: Inclusion[];
   tours: Tour[];
   blackouts: Blackout[];
+  /** #461: catálogo de servicios y configuración guardada del programa (servicios adicionales de otro proveedor). */
+  serviciosCatalogo?: ServicioCatalogoEditor[];
+  serviciosConfig?: ServicioConfigEditor[];
+  /** #461: la lectura de la configuración/catálogo de servicios falló: la pestaña lo dice y NO permite guardar (nunca se guarda una lista vacía por un error de lectura). */
+  serviciosError?: boolean;
   destinos?: DestinoOpt[];
   /** Lista fija "destino de programas" (migración 213). */
   destinosFijos?: { id: number; nombre: string; es_provisional?: boolean | null }[];
@@ -148,6 +157,17 @@ export function ProgramaEditor(props: {
   const [impuestoPorAcomodacion, setImpuestoPorAcomodacion] = useState(
     programa.regla_comisionable_impuesto_por_acomodacion === true
   );
+  // #461 (migración 360) — modalidad de la matriz ('neto' default, histórica,
+  // o 'pvp_proveedor'). Vive a nivel de programa, igual que `modo_precio`, y
+  // SOLO tiene efecto cuando `modoSalidaTabs`/`modoHotelTabs` son false (la
+  // pestaña "Hoteles y precios" es la única donde se edita). Se lifta aquí
+  // por el MISMO motivo que `reglaOn`/`cModo`/`cValor`/`cComision`: reusa esos
+  // mismos tres campos (modo/valor/%comisión) para la comisión del proveedor
+  // en esta modalidad — un programa solo usa un `modo_precio` a la vez, así
+  // que nunca hay conflicto entre lo que edita "Salidas y precios" y esto.
+  const [modoMatriz, setModoMatriz] = useState<"neto" | "pvp_proveedor">(
+    programa.modo_precio_matriz === "pvp_proveedor" ? "pvp_proveedor" : "neto"
+  );
 
   // Al DESACTIVAR el check, se descarta cualquier borrador (válido o no) y se
   // vuelve a la última configuración YA GUARDADA en BD (`programa.regla_
@@ -185,6 +205,7 @@ export function ProgramaEditor(props: {
     maxPax: programa.max_pax,
     pctMk: programa.pct_mk,
     pctFeeTarjeta: programa.pct_fee_tarjeta,
+    pctParticipacionB2b: programa.pct_participacion_b2b ?? 0.5,
     ninoEdadMax: programa.nino_edad_max,
     ninoValorServicios: programa.nino_valor_servicios,
     edadNinoMin: programa.edad_nino_min,
@@ -318,8 +339,11 @@ export function ProgramaEditor(props: {
             pct_fee_tarjeta: programa.pct_fee_tarjeta,
             asistencia_medica_dia: programa.asistencia_medica_dia,
             dias: programa.dias,
+            proveedor_id: programa.proveedor_id ?? null,
+            modo_precio_matriz: programa.modo_precio_matriz ?? null,
           }}
           proveedores={props.proveedores}
+          precio={{ modo: modoMatriz, setModo: setModoMatriz, reglaModo: cModo, setReglaModo: setCModo, valor: cValor, setValor: setCValor, pctComision: cComision, setPctComision: setCComision }}
           catalogo={props.catalogoHoteles ?? { hoteles: [], base: [], noches: [] }}
           dias={props.dias.map((d) => ({ dia: d.dia, tipo_tramo: d.tipo_tramo, titulo: d.titulo, desayuno: d.desayuno, almuerzo: d.almuerzo, cena: d.cena, descripcion: d.descripcion }))}
         />
@@ -336,6 +360,7 @@ export function ProgramaEditor(props: {
             cComision={cComision} setCComision={setCComision}
             modalidadMk={modalidadMk} setModalidadMk={setModalidadMk}
             impuestoPorAcomodacion={impuestoPorAcomodacion} setImpuestoPorAcomodacion={setImpuestoPorAcomodacion}
+            modoMatriz={modoMatriz} setModoMatriz={setModoMatriz}
             pvpOpt={{
               pctMk: programa.pct_mk,
               asistenciaDia: programa.asistencia_medica_dia,
@@ -359,10 +384,15 @@ export function ProgramaEditor(props: {
               pctFee: programa.pct_fee_tarjeta,
               moneda: programa.moneda,
             }}
+            modoMatriz={modoMatriz} setModoMatriz={setModoMatriz}
+            cModo={cModo} setCModo={setCModo}
+            cValor={cValor} setCValor={setCValor}
+            cComision={cComision} setCComision={setCComision}
           />
         ))}
       {tab === "inclusiones" && <InclusionesEditor programaId={programa.id} ciudades={props.ciudades} inclusiones={props.inclusiones} />}
       {tab === "tours" && <ToursEditor programaId={programa.id} ciudades={props.ciudades} tours={props.tours} />}
+      {tab === "servicios" && <ServiciosAdicionalesEditor programaId={programa.id} moneda={programa.moneda} catalogo={props.serviciosCatalogo ?? []} config={props.serviciosConfig ?? []} errorLectura={props.serviciosError === true} />}
       {tab === "blackouts" && <BlackoutsEditor programaId={programa.id} blackouts={props.blackouts} />}
 
       {/* Eliminar */}
@@ -572,7 +602,10 @@ export function ItinerarioEditor({ programaId, dias, totalDias, publicado = fals
 }
 
 // ── Matriz: categorías × (hoteles por ciudad + precios) ────────────────────────
-type CatState = { nombre: string; hoteles: Record<string, string>; precios: Record<string, { neto: string; bs: boolean }> };
+// #461 (migración 360): `precios[acom]` guarda SIEMPRE las dos celdas (`neto`
+// y `pvp`) aunque solo una se edite según `modoMatriz` — así cambiar de
+// modalidad y volver no pierde lo ya cargado en la otra.
+type CatState = { nombre: string; hoteles: Record<string, string>; precios: Record<string, { neto: string; pvp: string; bs: boolean }> };
 
 function MatrizEditor({
   programaId,
@@ -582,6 +615,14 @@ function MatrizEditor({
   precios,
   moneda,
   pvpOpt,
+  modoMatriz,
+  setModoMatriz,
+  cModo,
+  setCModo,
+  cValor,
+  setCValor,
+  cComision,
+  setCComision,
 }: {
   programaId: number;
   ciudades: Ciudad[];
@@ -590,21 +631,30 @@ function MatrizEditor({
   precios: PrecioRow[];
   moneda: string;
   pvpOpt: PvpOpciones;
+  modoMatriz: "neto" | "pvp_proveedor";
+  setModoMatriz: (v: "neto" | "pvp_proveedor") => void;
+  cModo: ModoBaseComisionable;
+  setCModo: (v: ModoBaseComisionable) => void;
+  cValor: string;
+  setCValor: (v: string) => void;
+  cComision: string;
+  setCComision: (v: string) => void;
 }) {
   const ciudadNames = ciudades.map((c) => c.nombre);
   const initialCats: CatState[] = categorias.map((cat) => {
     const hot: Record<string, string> = {};
     for (const h of hoteles.filter((x) => x.categoria_id === cat.id)) hot[h.ciudad] = h.hotel ?? "";
-    const pre: Record<string, { neto: string; bs: boolean }> = {};
-    for (const p of precios.filter((x) => x.categoria_id === cat.id)) pre[p.acomodacion] = { neto: p.neto != null ? String(p.neto) : "", bs: p.bajo_solicitud };
+    const pre: Record<string, { neto: string; pvp: string; bs: boolean }> = {};
+    for (const p of precios.filter((x) => x.categoria_id === cat.id))
+      pre[p.acomodacion] = { neto: p.neto != null ? String(p.neto) : "", pvp: p.pvp_proveedor != null ? String(p.pvp_proveedor) : "", bs: p.bajo_solicitud };
     return { nombre: cat.nombre ?? "", hoteles: hot, precios: pre };
   });
   const [cats, setCats] = useState<CatState[]>(initialCats);
 
   const updCat = (i: number, patch: Partial<CatState>) => setCats((p) => p.map((c, j) => (j === i ? { ...c, ...patch } : c)));
   const updHotel = (i: number, ciudad: string, v: string) => updCat(i, { hoteles: { ...cats[i].hoteles, [ciudad]: v } });
-  const updPrecio = (i: number, acom: string, field: "neto" | "bs", v: string | boolean) =>
-    updCat(i, { precios: { ...cats[i].precios, [acom]: { ...(cats[i].precios[acom] ?? { neto: "", bs: false }), [field]: v } } });
+  const updPrecio = (i: number, acom: string, field: "neto" | "pvp" | "bs", v: string | boolean) =>
+    updCat(i, { precios: { ...cats[i].precios, [acom]: { ...(cats[i].precios[acom] ?? { neto: "", pvp: "", bs: false }), [field]: v } } });
 
   const addCat = () => setCats((p) => [...p, { nombre: "", hoteles: {}, precios: {} }]);
 
@@ -614,9 +664,32 @@ function MatrizEditor({
     precios: ACOMS.map((acom) => ({
       acomodacion: acom,
       neto: c.precios[acom]?.neto ? Number(c.precios[acom].neto) : null,
+      pvpProveedor: c.precios[acom]?.pvp ? Number(c.precios[acom].pvp) : null,
       bajoSolicitud: !!c.precios[acom]?.bs,
     })),
   }));
+
+  // Regla comisionable (misma de "Salidas y precios", § comentario de #461 en
+  // ProgramaEditor): válida solo si modo/valor están completos; sin % de
+  // comisión configurado (`cComision` vacío) sigue siendo una configuración
+  // válida — es la "excepción de matriz" (355): se monta como neto completo,
+  // con aviso interno, nunca bloquea.
+  const reglaMatriz = (() => {
+    const valorNum = parseNumOrNull(cValor);
+    if (cModo !== "ninguno" && valorNum == null) return null;
+    const pctNum = parseNumOrNull(cComision);
+    return { modo: cModo, valor: valorNum ?? 0, pctComision: pctNum };
+  })();
+  const previsualizarPvpProveedor = (tarifaStr: string) => {
+    const tarifa = Number(tarifaStr);
+    if (!(tarifa > 0) || !reglaMatriz) return null;
+    const calc = calcularNetoPrograma({ modo: reglaMatriz.modo, valor: reglaMatriz.valor, pctComision: reglaMatriz.pctComision ?? 0, tarifa });
+    return { ...calc, configurado: reglaMatriz.pctComision != null };
+  };
+
+  const regla = "mb-5 rounded-xl border border-gray-200 bg-gray-50 p-3";
+
+  const guardar = () => guardarMatriz(programaId, payload, modoMatriz, { modo: cModo, valor: parseNumOrNull(cValor), pctComision: parseNumOrNull(cComision) });
 
   if (!ciudadNames.length) {
     return <p className="rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800">Define primero la <b>Ruta</b> (ciudades). Las columnas de hoteles salen de ahí.</p>;
@@ -624,16 +697,68 @@ function MatrizEditor({
 
   return (
     <div>
-      <p className="mb-1 text-sm text-gray-500">
-        Cada categoría define qué hotel se usa en cada ciudad y su precio <b>neto</b> por acomodación (en {moneda}).
-      </p>
-      <p className="mb-3 text-xs text-gray-400">
-        Precio de venta (PVP) = (neto
-        {pvpOpt.asistenciaDia ? ` + asistencia ${formatMoneda(pvpOpt.asistenciaDia, moneda)}/día × ${pvpOpt.dias ?? 0} días` : ""}
-        ) + markup {Math.round((pvpOpt.pctMk ?? 0) * 100)}%
-        {pvpOpt.pctFee ? ` + fee bancario ${Math.round((pvpOpt.pctFee ?? 0) * 100)}%` : ""}. La asistencia es un costo más: entra
-        antes del markup, así que también deja margen. Ajusta esos valores en la pestaña General.
-      </p>
+      <div className="mb-4">
+        <div className={lbl}>Modalidad de matriz</div>
+        <select value={modoMatriz} onChange={(e) => setModoMatriz(e.target.value as "neto" | "pvp_proveedor")} className={sel + " w-64"}>
+          <option value="neto">Neto del proveedor</option>
+          <option value="pvp_proveedor">Precio de venta del proveedor</option>
+        </select>
+      </div>
+
+      {modoMatriz === "neto" ? (
+        <>
+          <p className="mb-1 text-sm text-gray-500">
+            Cada categoría define qué hotel se usa en cada ciudad y su precio <b>neto</b> por acomodación (en {moneda}).
+          </p>
+          <p className="mb-3 text-xs text-gray-400">
+            Precio de venta (PVP) = (neto
+            {pvpOpt.asistenciaDia ? ` + asistencia ${formatMoneda(pvpOpt.asistenciaDia, moneda)}/día × ${pvpOpt.dias ?? 0} días` : ""}
+            ) + markup {Math.round((pvpOpt.pctMk ?? 0) * 100)}%
+            {pvpOpt.pctFee ? ` + fee bancario ${Math.round((pvpOpt.pctFee ?? 0) * 100)}%` : ""}. La asistencia es un costo más: entra
+            antes del markup, así que también deja margen. Ajusta esos valores en la pestaña General.
+          </p>
+        </>
+      ) : (
+        <>
+          <p className="mb-1 text-sm text-gray-500">
+            Cada categoría define qué hotel se usa en cada ciudad y el <b>precio de venta (PVP)</b> por acomodación (en {moneda}) que carga el
+            proveedor — se publica tal cual en la ficha pública, el portal y la cotización: <b>no se le suma markup</b>: al cliente se le cobra con el fee bancario del programa como margen (precio / (1 − fee)) y la asistencia por día de General se suma aparte, con MK y fee.
+          </p>
+          <div className={regla}>
+            <div className={lbl}>Comisión del proveedor (lo que D&apos;spacios se queda de ese PVP)</div>
+            <div className="flex flex-wrap items-end gap-3">
+              <div>
+                <div className="mb-1 text-xs text-gray-500">Base comisionable</div>
+                <select value={cModo} onChange={(e) => setCModo(e.target.value as ModoBaseComisionable)} className={sel + " w-48"}>
+                  <option value="ninguno">Tarifa completa</option>
+                  <option value="pct">Tarifa − % </option>
+                  <option value="impuesto">Tarifa − impuesto</option>
+                </select>
+              </div>
+              {cModo !== "ninguno" && (
+                <div>
+                  <div className="mb-1 text-xs text-gray-500">{cModo === "pct" ? "% a restar" : `Impuesto (${moneda})`}</div>
+                  <Input type="number" value={cValor} onChange={(e) => setCValor(e.target.value)} className="w-28" />
+                </div>
+              )}
+              <div>
+                <div className="mb-1 text-xs text-gray-500">% de comisión sobre esa base</div>
+                <Input type="number" value={cComision} onChange={(e) => setCComision(e.target.value)} placeholder="sin configurar" className="w-32" />
+              </div>
+            </div>
+            {!reglaMatriz || reglaMatriz.pctComision == null ? (
+              <p className="mt-2 text-xs text-amber-700">
+                Sin % de comisión: cada celda se monta como neto completo (comisión $0) hasta que lo configures — el personal interno verá un aviso al reservar.
+              </p>
+            ) : (
+              <p className="mt-2 text-xs text-gray-400">
+                Por cada PVP cargado: comisión = base comisionable × {reglaMatriz.pctComision}%. Lo que queda (PVP − comisión) es el neto a pagar al proveedor (la cuenta por pagar).
+              </p>
+            )}
+          </div>
+        </>
+      )}
+
       <div className="space-y-6">
         {cats.map((c, i) => (
           <div key={i} className="rounded-xl border border-gray-200 bg-white p-4">
@@ -655,28 +780,45 @@ function MatrizEditor({
             </div>
 
             <div>
-              <div className={lbl}>Precio neto por acomodación ({moneda})</div>
+              <div className={lbl}>{modoMatriz === "neto" ? `Precio neto por acomodación (${moneda})` : `Precio de venta (PVP) por acomodación (${moneda})`}</div>
+              {modoMatriz === "pvp_proveedor" && (Number(pvpOpt.asistenciaDia) || 0) > 0 && (
+                <p className="mb-2 text-xs text-gray-500" data-testid="nota-asistencia-matriz">
+                  El precio de venta del proveedor <b>no lleva</b> la asistencia por día de General; esta se suma a la tarifa pública: {formatMoneda(Number(pvpOpt.asistenciaDia), moneda)} por persona y día × {pvpOpt.dias ?? "?"} día(s) = costo de {formatMoneda((Number(pvpOpt.asistenciaDia) || 0) * (Number(pvpOpt.dias) || 0), moneda)} por persona que paga, con el MK y el fee del programa, una sola vez: {formatMoneda(pvpPrograma((Number(pvpOpt.asistenciaDia) || 0) * (Number(pvpOpt.dias) || 0), { ...pvpOpt, asistenciaDia: 0, dias: 0 }), moneda)} por persona en la tarifa pública y en la reserva (donde se detalla como una línea). Si en la pestaña Servicios hay una asistencia incluida en el precio base u obligatoria, la tarifa pública usa esa configuración en lugar de la asistencia por día (la ficha pública, el listado y el PDF la resuelven en el servidor).
+                </p>
+              )}
               <div className="flex flex-wrap gap-3">
-                {ACOMS.map((acom) => (
-                  <div key={acom} className="w-32">
-                    <div className="mb-1 text-xs text-gray-500">{ACOM_LABEL[acom]}</div>
-                    <Input
-                      type="number"
-                      value={c.precios[acom]?.neto ?? ""}
-                      onChange={(e) => updPrecio(i, acom, "neto", e.target.value)}
-                      placeholder="0"
-                      disabled={!!c.precios[acom]?.bs}
-                    />
-                    {!c.precios[acom]?.bs && Number(c.precios[acom]?.neto) > 0 && (
-                      <div className="mt-1 text-xs font-medium" style={{ color: "var(--brand-primary)" }}>
-                        PVP {formatMoneda(pvpPrograma(Number(c.precios[acom].neto), pvpOpt), moneda)}
-                      </div>
-                    )}
-                    <label className="mt-1 flex items-center gap-1 text-xs text-gray-500">
-                      <input type="checkbox" checked={!!c.precios[acom]?.bs} onChange={(e) => updPrecio(i, acom, "bs", e.target.checked)} /> bajo solicitud
-                    </label>
-                  </div>
-                ))}
+                {ACOMS.map((acom) => {
+                  const previa = modoMatriz === "pvp_proveedor" ? previsualizarPvpProveedor(c.precios[acom]?.pvp ?? "") : null;
+                  return (
+                    <div key={acom} className="w-36">
+                      <div className="mb-1 text-xs text-gray-500">{ACOM_LABEL[acom]}</div>
+                      <Input
+                        type="number"
+                        value={modoMatriz === "neto" ? c.precios[acom]?.neto ?? "" : c.precios[acom]?.pvp ?? ""}
+                        onChange={(e) => updPrecio(i, acom, modoMatriz === "neto" ? "neto" : "pvp", e.target.value)}
+                        placeholder="0"
+                        disabled={!!c.precios[acom]?.bs}
+                      />
+                      {modoMatriz === "neto" && !c.precios[acom]?.bs && Number(c.precios[acom]?.neto) > 0 && (
+                        <div className="mt-1 text-xs font-medium" style={{ color: "var(--brand-primary)" }}>
+                          PVP {formatMoneda(pvpPrograma(Number(c.precios[acom].neto), pvpOpt), moneda)}
+                        </div>
+                      )}
+                      {modoMatriz === "pvp_proveedor" && !c.precios[acom]?.bs && previa && (
+                        <div className="mt-1 text-xs" style={{ color: "var(--brand-primary)" }}>
+                          <div>PVP al cliente (con fee, sin asistencia) {formatMoneda(pvpPrograma(Number(c.precios[acom].pvp), { ...pvpOpt, pctMk: 0, asistenciaDia: 0, dias: 0 }), moneda)}</div>
+                          {(Number(pvpOpt.asistenciaDia) || 0) > 0 && <div data-testid="pvp-publico-matriz">Tarifa pública (con asistencia por día) {formatMoneda(pvpPrograma(Number(c.precios[acom].pvp), { ...pvpOpt, pctMk: 0, asistenciaDia: 0, dias: 0 }) + pvpPrograma((Number(pvpOpt.asistenciaDia) || 0) * (Number(pvpOpt.dias) || 0), { ...pvpOpt, asistenciaDia: 0, dias: 0 }), moneda)}</div>}
+                          <div>Comisión {formatMoneda(previa.comision, moneda)}</div>
+                          <div>CxP (neto a pagar) {formatMoneda(previa.neto, moneda)}</div>
+                          {!previa.configurado && <div className="text-amber-700">sin % configurado</div>}
+                        </div>
+                      )}
+                      <label className="mt-1 flex items-center gap-1 text-xs text-gray-500">
+                        <input type="checkbox" checked={!!c.precios[acom]?.bs} onChange={(e) => updPrecio(i, acom, "bs", e.target.checked)} /> bajo solicitud
+                      </label>
+                    </div>
+                  );
+                })}
               </div>
             </div>
           </div>
@@ -685,7 +827,7 @@ function MatrizEditor({
       <div className="mt-3">
         <AddBtn onClick={addCat}>+ Agregar categoría</AddBtn>
       </div>
-      <SaveBar onSave={() => guardarMatriz(programaId, payload)} />
+      <SaveBar onSave={guardar} />
     </div>
   );
 }
@@ -698,6 +840,8 @@ type SalidaState = {
   // 151) — produce el neto de arriba y se persiste aparte, separada de él.
   tarifaSencilla: string; tarifaDoble: string; tarifaTriple: string; tarifaMultiple: string;
   impuestoSencilla: string; impuestoDoble: string; impuestoTriple: string; impuestoMultiple: string;
+  // #461 (364): precio de venta del proveedor (modalidad «Precio de venta del proveedor»).
+  pvpSencilla: string; pvpDoble: string; pvpTriple: string; pvpMultiple: string; pvpNino: string;
 };
 
 function SalidasEditor({
@@ -711,6 +855,7 @@ function SalidasEditor({
   cComision, setCComision,
   modalidadMk, setModalidadMk,
   impuestoPorAcomodacion, setImpuestoPorAcomodacion,
+  modoMatriz, setModoMatriz,
 }: {
   programaId: number;
   salidas: SalidaRow[];
@@ -724,6 +869,8 @@ function SalidasEditor({
   cComision: string; setCComision: (v: string) => void;
   modalidadMk: ModalidadMk; setModalidadMk: (v: ModalidadMk) => void;
   impuestoPorAcomodacion: boolean; setImpuestoPorAcomodacion: (v: boolean) => void;
+  // #461 (364): modalidad de precio del proveedor del programa ('neto' histórica | 'pvp_proveedor'); la misma que usa la matriz.
+  modoMatriz: "neto" | "pvp_proveedor"; setModoMatriz: (v: "neto" | "pvp_proveedor") => void;
 }) {
   const toState = (s: SalidaRow): SalidaState => ({
     etiqueta: s.etiqueta ?? "",
@@ -747,6 +894,11 @@ function SalidasEditor({
     impuestoDoble: s.impuesto_doble != null ? String(s.impuesto_doble) : "",
     impuestoTriple: s.impuesto_triple != null ? String(s.impuesto_triple) : "",
     impuestoMultiple: s.impuesto_multiple != null ? String(s.impuesto_multiple) : "",
+    pvpSencilla: s.pvp_proveedor_sencilla != null ? String(s.pvp_proveedor_sencilla) : "",
+    pvpDoble: s.pvp_proveedor_doble != null ? String(s.pvp_proveedor_doble) : "",
+    pvpTriple: s.pvp_proveedor_triple != null ? String(s.pvp_proveedor_triple) : "",
+    pvpMultiple: s.pvp_proveedor_multiple != null ? String(s.pvp_proveedor_multiple) : "",
+    pvpNino: s.pvp_proveedor_nino != null ? String(s.pvp_proveedor_nino) : "",
   });
   const [rows, setRows] = useState<SalidaState[]>(salidas.map(toState));
   const upd = (i: number, k: keyof SalidaState, v: unknown) => setRows((p) => p.map((r, j) => (j === i ? { ...r, [k]: v } : r)));
@@ -967,6 +1119,11 @@ function SalidasEditor({
     impuestoDoble: nOrNull(r.impuestoDoble),
     impuestoTriple: nOrNull(r.impuestoTriple),
     impuestoMultiple: nOrNull(r.impuestoMultiple),
+    pvpProveedorSencilla: nOrNull(r.pvpSencilla),
+    pvpProveedorDoble: nOrNull(r.pvpDoble),
+    pvpProveedorTriple: nOrNull(r.pvpTriple),
+    pvpProveedorMultiple: nOrNull(r.pvpMultiple),
+    pvpProveedorNino: nOrNull(r.pvpNino),
   }));
 
   // Se guarda SIEMPRE con la configuración actual, esté prendida o no: apagar
@@ -974,18 +1131,36 @@ function SalidasEditor({
   // verse exactamente lo que había (§ punto 6/7 del pedido original).
   // `parseNumOrNull` (no `Number(x) || 0`): un campo vacío o con texto no
   // numérico manda `null`, nunca `0` — mismo criterio que usa la validación.
+  const esPvp = modoMatriz === "pvp_proveedor";
   const reglaPayload: ReglaComisionableInput = {
-    activa: reglaOn,
+    // #461 (364): con «Precio de venta del proveedor» la casilla histórica no aplica (excluyentes): se guarda apagada.
+    activa: esPvp ? false : reglaOn,
     modo: cModo,
     valor: parseNumOrNull(cValor),
     pctComision: parseNumOrNull(cComision),
     modalidadMk,
-    impuestoPorAcomodacion: cModo === "impuesto" && impuestoPorAcomodacion,
+    impuestoPorAcomodacion: !esPvp && cModo === "impuesto" && impuestoPorAcomodacion,
+    modoPrecioProveedor: modoMatriz,
   };
+  // #461: en «Precio de venta del proveedor» el % de comisión es OBLIGATORIO (0 explícito) y el monto no comisionable debe ser válido: se corta ANTES de guardar.
+  const pvpInvalidoError = esPvp
+    ? (() => {
+        const pct = parseNumOrNull(cComision), valor = parseNumOrNull(cValor);
+        if (pct == null || pct < 0 || pct > 100) return "Indica el % de comisión del proveedor (0 si no paga comisión), entre 0 y 100.";
+        if (cModo === "pct" && (valor == null || valor < 0 || valor > 100)) return "El % a restar debe estar entre 0 y 100.";
+        if (cModo === "impuesto" && (valor == null || valor < 0)) return "El monto no comisionable debe ser mayor o igual a 0.";
+        for (const r of rows) for (const [k, nombre] of [["pvpSencilla", "sencilla"], ["pvpDoble", "doble"], ["pvpTriple", "triple"], ["pvpMultiple", "múltiple"], ["pvpNino", "niño"]] as const) {
+          const v = parseNumOrNull(r[k]);
+          if (v != null && v < 0) return `El precio de venta ${nombre} no puede ser negativo.`;
+          if (v != null && v > 0 && cModo === "impuesto" && valor != null && valor > v) return `El monto no comisionable (${valor}) supera el precio de venta ${nombre} (${v}).`;
+        }
+        return null;
+      })()
+    : null;
   // Con la regla PRENDIDA, no se permite guardar una configuración inválida
   // (campo vacío, fuera de rango, etc.) — se corta ANTES de llamar al
   // servidor, que igual repite esta misma validación (no depende del navegador).
-  const reglaInvalidaError = reglaOn
+  const reglaInvalidaError = reglaOn && !esPvp
     ? (() => {
         const v = validarReglaComisionable({ activa: true, modo: cModo, valor: reglaPayload.valor, pctComision: reglaPayload.pctComision, modalidadMk: reglaPayload.modalidadMk });
         return v.ok ? null : v.error;
@@ -999,7 +1174,7 @@ function SalidasEditor({
   // preexistentes. Solo corre si `reglaInvalidaError` ya pasó (una regla
   // inválida se corrige primero, antes de poder evaluar tarifas puntuales).
   const tarifaInvalidaError =
-    reglaOn && !reglaInvalidaError
+    reglaOn && !esPvp && !reglaInvalidaError
       ? (() => {
           const regla = reglaActualValida();
           if (!regla) return null;
@@ -1045,7 +1220,17 @@ function SalidasEditor({
         Usa <b>Columna</b> si el proveedor da varias columnas de precio por fecha (ej. distintos hoteles: Zuruma / Siami / Waira) → crea una fila por columna con la misma etiqueta de fecha.
       </p>
 
-      {/* Regla comisionable: convierte tarifa del proveedor → neto */}
+      {/* #461 (364): modalidad de precio del proveedor, la misma de la matriz y de hotel + vigencia. El neto histórico no cambia. */}
+      <div className="mb-3">
+        <div className={lbl}>Precio que da el proveedor</div>
+        <select aria-label="Precio que da el proveedor" value={modoMatriz} onChange={(e) => setModoMatriz(e.target.value as "neto" | "pvp_proveedor")} className={sel + " w-72"}>
+          <option value="neto">Neto del proveedor (como siempre)</option>
+          <option value="pvp_proveedor">Precio de venta del proveedor</option>
+        </select>
+        {esPvp && <p className="mt-1 text-xs text-gray-500">El precio que ingresas es el precio de venta del proveedor (sin markup; al cliente se le suma el fee bancario como margen y la asistencia por día aparte). De ese precio original salen la base comisionable, la comisión del proveedor, lo que se le paga al proveedor y la comisión B2B. No se combina con «tarifa comisionable».</p>}
+      </div>
+
+      {!esPvp && (
       <div className="mb-4 rounded-lg border border-gray-100 bg-gray-50 p-3">
         <label className="flex items-center gap-2 text-sm font-medium text-gray-700">
           <input type="checkbox" checked={reglaOn} onChange={(e) => setReglaOn(e.target.checked)} />
@@ -1102,6 +1287,32 @@ function SalidasEditor({
           </div>
         )}
       </div>
+      )}
+      {esPvp && (
+        <div className="mb-4 rounded-lg border border-gray-100 bg-gray-50 p-3" data-testid="regla-pvp-salidas">
+          <div className="flex flex-wrap items-end gap-3">
+            <div>
+              <div className={lbl}>Base comisionable</div>
+              <select aria-label="Base comisionable" value={cModo} onChange={(e) => setCModo(e.target.value as ModoBaseComisionable)} className={sel + " w-56"}>
+                <option value="pct">Tarifa − %</option>
+                <option value="impuesto">Tarifa − monto no comisionable</option>
+                <option value="ninguno">Tarifa completa</option>
+              </select>
+            </div>
+            {cModo !== "ninguno" && (
+              <div>
+                <div className={lbl}>{cModo === "pct" ? "% a restar" : `Monto no comisionable (${moneda})`}</div>
+                <Input aria-label="Valor de la regla" type="number" value={cValor} onChange={(e) => setCValor(e.target.value)} className="w-32" />
+              </div>
+            )}
+            <div>
+              <div className={lbl}>% comisión del proveedor</div>
+              <Input aria-label="% comisión del proveedor" type="number" value={cComision} onChange={(e) => setCComision(e.target.value)} className="w-28" />
+            </div>
+            {pvpInvalidoError && <p className="w-full text-xs font-medium text-red-600">{pvpInvalidoError} No se puede guardar hasta corregirlo.</p>}
+          </div>
+        </div>
+      )}
 
       <div className="space-y-3">
         {rows.map((r, i) => (
@@ -1120,6 +1331,23 @@ function SalidasEditor({
             </div>
             <div className="flex flex-wrap gap-3">
               {COLS.map(([k, label, tarifaKey, impuestoKey]) => {
+                if (esPvp) {
+                  // #461 (364): UN precio de venta por acomodación (el niño incluido) + el desglose que sale de la regla guardada.
+                  const kp = ({ netoSencilla: "pvpSencilla", netoDoble: "pvpDoble", netoTriple: "pvpTriple", netoMultiple: "pvpMultiple", netoNino: "pvpNino" } as const)[k as "netoSencilla"];
+                  const t = parseNumOrNull(r[kp]);
+                  const des = t != null && t > 0 && pvpInvalidoError == null ? calcularNetoPrograma({ tarifa: t, modo: cModo, valor: parseNumOrNull(cValor) ?? 0, pctComision: parseNumOrNull(cComision) ?? 0 }) : null;
+                  return (
+                    <div key={k} className="w-36">
+                      <div className="mb-1 text-xs text-gray-500">{label}</div>
+                      <Input aria-label={`Precio de venta ${label}`} type="number" value={r[kp]} onChange={(e) => upd(i, kp, e.target.value)} placeholder="precio de venta" disabled={r.bs} className="border-[#1D7C9A]/40" />
+                      {des && t != null && (
+                        <div className="mt-1 text-[10px] leading-tight text-gray-500" data-testid="desglose-pvp-salida">
+                          No comisionable {formatMoneda(t - des.baseComisionable, moneda)} · Base {formatMoneda(des.baseComisionable, moneda)} · Com. proveedor {formatMoneda(des.comision, moneda)} · A pagar {formatMoneda(des.neto, moneda)}
+                        </div>
+                      )}
+                    </div>
+                  );
+                }
                 const d = reglaOn && tarifaKey ? desgloseTarifa(r[tarifaKey] as string, impuestoKey ? (r[impuestoKey] as string) : "") : null;
                 return (
                   <div key={k} className="w-32">
@@ -1177,6 +1405,7 @@ function SalidasEditor({
                 netoSencilla: "", netoDoble: "", netoTriple: "", netoMultiple: "", netoNino: "", bs: false,
                 tarifaSencilla: "", tarifaDoble: "", tarifaTriple: "", tarifaMultiple: "",
                 impuestoSencilla: "", impuestoDoble: "", impuestoTriple: "", impuestoMultiple: "",
+                pvpSencilla: "", pvpDoble: "", pvpTriple: "", pvpMultiple: "", pvpNino: "",
               },
             ])
           }
@@ -1186,7 +1415,9 @@ function SalidasEditor({
       </div>
       <SaveBar
         onSave={() =>
-          reglaInvalidaError
+          pvpInvalidoError
+            ? Promise.resolve({ ok: false, error: pvpInvalidoError })
+            : reglaInvalidaError
             ? Promise.resolve({ ok: false, error: reglaInvalidaError })
             : tarifaInvalidaError
               ? Promise.resolve({ ok: false, error: tarifaInvalidaError })
@@ -1271,6 +1502,70 @@ function ToursEditor({ programaId, ciudades, tours }: { programaId: number; ciud
         <AddBtn onClick={() => setRows((p) => [...p, { ciudad: "", nombre: "", precio: null, minPax: 2, diasOperacion: "", descripcion: "" }])}>+ Agregar tour</AddBtn>
       </div>
       <SaveBar onSave={() => guardarTours(programaId, rows)} />
+    </div>
+  );
+}
+
+// ── Servicios adicionales (#461): asistencia médica de otro proveedor y demás servicios del catálogo ─────────────────────────────
+export type ServicioCatalogoEditor = { id: number; nombre: string; categoria: string | null; moneda: string | null; proveedor: string | null };
+export type ServicioConfigEditor = { servicio_id: number; origen: string; modo: string; pct_mk: number | null };
+const ORIGEN_ETIQUETA: Record<string, string> = { opcional: "Opcional (lo elige el comprador)", obligatorio: "Obligatorio (se agrega siempre)", incluido_en_precio_base: "Ya incluido en el precio base (no se cobra aparte)" };
+function ServiciosAdicionalesEditor({ programaId, moneda, catalogo, config, errorLectura = false }: { programaId: number; moneda: string; catalogo: ServicioCatalogoEditor[]; config: ServicioConfigEditor[]; errorLectura?: boolean }) {
+  if (errorLectura) {
+    return (
+      <div data-testid="servicios-adicionales" role="alert" className="rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">
+        No se pudo leer la configuración de servicios adicionales de este programa. Por seguridad no se muestra ni se puede guardar desde aquí (se podría borrar la configuración real). Recarga la página; si el problema continúa, avisa a soporte.
+      </div>
+    );
+  }
+  const [rows, setRows] = useState(config.map((c) => ({ servicioId: c.servicio_id as number | null, origen: c.origen, modo: c.modo, anterior: c.pct_mk })));
+  const hayAnterior = config.some((c) => c.pct_mk != null);
+  const upd = (i: number, k: string, v: unknown) => setRows((p) => p.map((r, j) => (j === i ? { ...r, [k]: v } : r)));
+  const porId = new Map(catalogo.map((c) => [c.id, c]));
+  return (
+    <div data-testid="servicios-adicionales">
+      {hayAnterior && (
+        <p className="mb-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800" data-testid="margen-provisional-anterior">
+          Esta configuración trae un <b>margen provisional por servicio</b> de una versión anterior. Se conserva guardado (no se borra) pero <b>ya no se usa</b>: el precio de los servicios sale del MK del programa.
+        </p>
+      )}
+      <p className="mb-2 text-sm text-gray-600">
+        El «Precio de venta del proveedor» es el precio del <b>programa base</b>: no impide agregar asistencia médica u otros servicios de otro proveedor. Aquí elige cuáles pueden o deben acompañar a este programa.
+      </p>
+      <ul className="mb-3 list-disc space-y-1 pl-5 text-xs text-gray-500">
+        <li>Precio, cobertura por pasajero (adultos y niños desde 2 años a la tarifa de persona; menores de 2 a su tarifa de infante), vigencias, moneda y proveedor salen del catálogo de servicios; no se vuelven a escribir aquí.</li>
+        <li>La <b>venta</b> de cada servicio usa el <b>MK del programa</b> y su fee bancario (todo porcentaje es margen: venta = costo / (1 − MK) / (1 − fee)); no hay un margen por servicio. El precio base del programa no cambia: la venta del servicio se suma al PVP del paquete.</li>
+        <li>El <b>aliado gana el 50 % de la ganancia</b> del servicio (venta − costo), además de la comisión base del programa. La obligación con el proveedor del servicio es su costo.</li>
+        <li>La comisión del proveedor del programa <b>no</b> se aplica a estos servicios.</li>
+        <li>«Ya incluido en el precio base» sirve para que no se cobre dos veces (p. ej. la asistencia que el proveedor del programa ya incluye): no se cobra ni genera obligación, y bloquea otra asistencia.</li>
+        <li>Los servicios deben estar en {moneda} (la moneda del programa). Los traslados por alcance o con suplemento por horario solo se venden desde el carrito.</li>
+      </ul>
+      <div className="space-y-3">
+        {rows.map((r, i) => {
+          const s = r.servicioId != null ? porId.get(r.servicioId) : undefined;
+          return (
+            <div key={i} className="rounded-lg border border-gray-200 bg-white p-3" data-testid="fila-servicio-programa">
+              <div className="mb-2 flex flex-wrap items-center gap-2">
+                <select aria-label="Servicio" value={r.servicioId ?? ""} onChange={(e) => upd(i, "servicioId", e.target.value ? Number(e.target.value) : null)} className="min-w-[16rem] flex-1 rounded-lg border border-gray-300 bg-white px-2 py-2 text-sm">
+                  <option value="">— Servicio del catálogo —</option>
+                  {catalogo.map((c) => <option key={c.id} value={c.id}>{c.nombre} · {c.categoria ?? "otro"} · {c.moneda ?? "COP"}</option>)}
+                </select>
+                <select aria-label="Origen de la inclusión" value={r.origen} onChange={(e) => upd(i, "origen", e.target.value)} className="w-72 rounded-lg border border-gray-300 bg-white px-2 py-2 text-sm">
+                  {Object.entries(ORIGEN_ETIQUETA).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
+                </select>
+                <select aria-label="Cobro del servicio" value={r.modo} onChange={(e) => upd(i, "modo", e.target.value)} disabled={r.origen === "incluido_en_precio_base"} className="w-36 rounded-lg border border-gray-300 bg-white px-2 py-2 text-sm">
+                  <option value="persona">Por persona</option>
+                  <option value="grupo">Por grupo</option>
+                </select>
+                <DelBtn onClick={() => setRows((p) => p.filter((_, j) => j !== i))} />
+              </div>
+              {s && <p className="text-xs text-gray-500">Proveedor del servicio: {s.proveedor ?? "— (sin proveedor: no se podrá vender)"} · Moneda: {s.moneda ?? "COP"}</p>}
+            </div>
+          );
+        })}
+      </div>
+      <div className="mt-3"><AddBtn onClick={() => setRows((p) => [...p, { servicioId: null, origen: "opcional", modo: "persona", anterior: null as number | null }])}>+ Agregar servicio</AddBtn></div>
+      <SaveBar onSave={() => guardarServiciosPrograma(programaId, rows.filter((r) => r.servicioId != null).map((r) => ({ servicioId: r.servicioId as number, origen: r.origen, modo: r.modo })))} />
     </div>
   );
 }

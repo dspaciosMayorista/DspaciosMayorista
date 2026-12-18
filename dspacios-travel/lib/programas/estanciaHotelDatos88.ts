@@ -14,6 +14,8 @@ import {
   type PorAcom,
   type UnidadCobro,
 } from "./estanciaHotel88.ts";
+import { cargarConfigAsistenciaPublica } from "./asistenciaCubierta461.ts";
+import type { ConfigAsistenciaPublica } from "./asistenciaPublica461.ts";
 import { construirTablaHotelPvp, desdeDobleHoteles, type ProgramaPrecioCabecera, type TablaHotelPvp } from "./precioReserva57.ts";
 import { MODO_PRECIO_HOTEL } from "./estanciaHotel88.ts";
 import type { ResultadoProgramasResumen } from "@/lib/programas";
@@ -32,6 +34,16 @@ const netos = (r: FilaNetos): PorAcom => ({
   ...vacioPorAcom(),
   sencilla: n(r.neto_sencilla), doble: n(r.neto_doble), triple: n(r.neto_triple), multiple: n(r.neto_multiple), nino: n(r.neto_nino),
 });
+
+// #461 (365): precio de venta del proveedor (solo se lee con `modo_precio_matriz = 'pvp_proveedor'`); si ninguna columna trae valor → undefined (nunca un objeto lleno de null).
+type FilaPvps = {
+  pvp_proveedor_sencilla?: number | string | null; pvp_proveedor_doble?: number | string | null; pvp_proveedor_triple?: number | string | null;
+  pvp_proveedor_multiple?: number | string | null; pvp_proveedor_nino?: number | string | null;
+};
+const pvps = (r: FilaPvps): PorAcom | undefined => {
+  const o: PorAcom = { ...vacioPorAcom(), sencilla: n(r.pvp_proveedor_sencilla), doble: n(r.pvp_proveedor_doble), triple: n(r.pvp_proveedor_triple), multiple: n(r.pvp_proveedor_multiple), nino: n(r.pvp_proveedor_nino) };
+  return Object.values(o).some((v) => v != null) ? o : undefined;
+};
 
 /**
  * Cliente con el que se leen los netos: el de servicio si existe la clave (la ficha
@@ -54,12 +66,12 @@ export async function cargarCatalogoHoteles88(cliente: SB, programaId: number): 
   const [{ data: base, error: eB }, { data: noches, error: eN }] = await Promise.all([
     cliente
       .from("programa_hotel_precios")
-      .select("id, hotel_id, desde, hasta, modalidad_servicios, bajo_solicitud, neto_sencilla, neto_doble, neto_triple, neto_multiple, neto_nino")
+      .select("id, hotel_id, desde, hasta, modalidad_servicios, bajo_solicitud, neto_sencilla, neto_doble, neto_triple, neto_multiple, neto_nino, pvp_proveedor_sencilla, pvp_proveedor_doble, pvp_proveedor_triple, pvp_proveedor_multiple, pvp_proveedor_nino")
       .in("hotel_id", ids)
       .order("desde"),
     cliente
       .from("programa_hotel_noches")
-      .select("id, hotel_id, desde, hasta, unidad_cobro, neto_sencilla, neto_doble, neto_triple, neto_multiple, neto_nino")
+      .select("id, hotel_id, desde, hasta, unidad_cobro, neto_sencilla, neto_doble, neto_triple, neto_multiple, neto_nino, pvp_proveedor_sencilla, pvp_proveedor_doble, pvp_proveedor_triple, pvp_proveedor_multiple, pvp_proveedor_nino")
       .in("hotel_id", ids)
       .order("desde"),
   ]);
@@ -74,10 +86,10 @@ export async function cargarCatalogoHoteles88(cliente: SB, programaId: number): 
       })),
       base: (base ?? []).map((b) => ({
         id: b.id, hotelId: b.hotel_id, desde: b.desde, hasta: b.hasta,
-        modalidad: b.modalidad_servicios as ModalidadServicios, bajoSolicitud: b.bajo_solicitud, neto: netos(b),
+        modalidad: b.modalidad_servicios as ModalidadServicios, bajoSolicitud: b.bajo_solicitud, neto: netos(b), pvp: pvps(b),
       })),
       noches: (noches ?? []).map((t) => ({
-        id: t.id, hotelId: t.hotel_id, desde: t.desde, hasta: t.hasta, unidad: t.unidad_cobro as UnidadCobro, neto: netos(t),
+        id: t.id, hotelId: t.hotel_id, desde: t.desde, hasta: t.hasta, unidad: t.unidad_cobro as UnidadCobro, neto: netos(t), pvp: pvps(t),
       })),
     },
   };
@@ -86,11 +98,17 @@ export async function cargarCatalogoHoteles88(cliente: SB, programaId: number): 
 /** Tablas de PVP (una por hotel) para la ficha y el formulario. Nunca lleva netos. */
 export async function cargarTablasPvp88(
   sesion: SB, programaId: number, programa: ProgramaPrecioCabecera,
+  /** Si el llamador ya resolvió la configuración de asistencia de varios programas (listado), no se vuelve a leer por programa. */
+  configAsistencia?: ConfigAsistenciaPublica,
 ): Promise<{ ok: true; tablas: TablaHotelPvp[] } | { ok: false; error: unknown }> {
   const r = await cargarCatalogoHoteles88(clienteCatalogoHoteles(sesion), programaId);
   if (!r.ok) return r;
   const { hoteles, base, noches } = r.catalogo;
-  return { ok: true, tablas: hoteles.map((h) => construirTablaHotelPvp(programa, h, base, noches)) };
+  // #461: la tarifa pública incluye la asistencia por día salvo que la configuración de servicios ya la cubra (misma condición que la reserva). Un fallo de lectura la incluye (el caso común).
+  const cfg: ConfigAsistenciaPublica = configAsistencia ?? (programa.modo_precio_matriz === "pvp_proveedor"
+    ? (await cargarConfigAsistenciaPublica([programaId])).porPrograma.get(programaId) ?? { tipo: "no_disponible" }
+    : { tipo: "sin_configuracion" });
+  return { ok: true, tablas: hoteles.map((h) => construirTablaHotelPvp(programa, h, base, noches, { cfg, noches: (programa as { noches?: number | null }).noches ?? null })) };
 }
 
 /**
@@ -105,15 +123,17 @@ export async function completarDesdeHoteles88(sesion: SB, r: ResultadoProgramasR
   const cliente = clienteCatalogoHoteles(sesion);
   const { data: filas, error } = await cliente
     .from("programas")
-    .select("id, moneda, pct_mk, pct_fee_tarjeta, asistencia_medica_dia, dias")
+    .select("id, moneda, pct_mk, pct_fee_tarjeta, asistencia_medica_dia, dias, noches, modo_precio_matriz, proveedor_id, regla_comisionable, regla_comisionable_modo, regla_comisionable_valor, regla_comisionable_pct_comision")
     .in("id", r.programas.map((p) => p.id))
     .eq("modo_precio", MODO_PRECIO_HOTEL);
   if (error) return { ...r, error: r.error ?? error };
   if (!filas?.length) return r;
   const desde = new Map<number, number | null>();
   let falla: unknown = null;
+  // UNA sola lectura de la configuración de servicios para TODOS los programas por hotel del listado (no una por programa).
+  const { porPrograma } = await cargarConfigAsistenciaPublica(filas.filter((f) => f.modo_precio_matriz === "pvp_proveedor").map((f) => f.id));
   for (const f of filas) {
-    const t = await cargarTablasPvp88(sesion, f.id, f);
+    const t = await cargarTablasPvp88(sesion, f.id, f, f.modo_precio_matriz === "pvp_proveedor" ? porPrograma.get(f.id) ?? { tipo: "no_disponible" } : { tipo: "sin_configuracion" });
     if (t.ok) desde.set(f.id, desdeDobleHoteles(t.tablas));
     else { falla ??= t.error; desde.set(f.id, null); }
   }

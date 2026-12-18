@@ -963,7 +963,7 @@ export type Database = {
         Row: {
           id: number;
           usuario_id: string;
-          tipo: "soporte_pago_nuevo" | "soporte_pago_reemplazado";
+          tipo: "soporte_pago_nuevo" | "soporte_pago_reemplazado" | "solicitud_contrato" | "programa_comision_sin_configurar";
           numero_contrato: string;
           soporte_id: number | null;
           creado_en: string;
@@ -1102,6 +1102,18 @@ export type Database = {
           created_at: string;
           tenant: string;
           aliado_id: number | null;
+          // Migración 355: comisión B2B de Programas — programa de origen y los
+          // % congelados al confirmar (auditoría, no se usan para recalcular).
+          programa_id: number | null;
+          programa_pct_proveedor: number | null;
+          programa_pct_participacion: number | null;
+          /** Migración 369 (#461): componentes de la comisión (programa y participación en los servicios adicionales, con bases distintas); `comision_valor` es el TOTAL. */
+          comision_programa: number | null;
+          base_servicios: number | null;
+          pct_participacion_servicios: number | null;
+          comision_servicios: number | null;
+          /** Migración 374 (#461, ronda 16b): base comisionable congelada por clase de pasajero y noches adicionales; NULL = histórica. */
+          evidencia_clases: Json | null;
         };
         Insert: {
           id?: number;
@@ -1125,6 +1137,14 @@ export type Database = {
           created_at?: string;
           tenant?: string;
           aliado_id?: number | null;
+          programa_id?: number | null;
+          programa_pct_proveedor?: number | null;
+          programa_pct_participacion?: number | null;
+          comision_programa?: number | null;
+          base_servicios?: number | null;
+          pct_participacion_servicios?: number | null;
+          comision_servicios?: number | null;
+          evidencia_clases?: Json | null;
         };
         Update: Partial<Database["public"]["Tables"]["aliados_b2b"]["Insert"]>;
         Relationships: [];
@@ -3070,6 +3090,12 @@ export type Database = {
           condicion_pago_pct_inicial: number | null;
           condicion_pago_dias_saldo: number | null;
           restriccion_comercial: string;
+          // Migración 355: % (0-1, default 0.5) de la comisión que el proveedor
+          // paga a D'spacios que le corresponde al aliado B2B.
+          pct_participacion_b2b: number;
+          // Migración 360: 'neto' (default) | 'pvp_proveedor'. Solo tiene efecto
+          // cuando modo_precio = 'categoria' (ver programa_precios.pvp_proveedor).
+          modo_precio_matriz: string;
         };
         Insert: {
           id?: number;
@@ -3121,6 +3147,8 @@ export type Database = {
           condicion_pago_pct_inicial?: number | null;
           condicion_pago_dias_saldo?: number | null;
           restriccion_comercial?: string;
+          pct_participacion_b2b?: number;
+          modo_precio_matriz?: string;
         };
         Update: Partial<Database["public"]["Tables"]["programas"]["Insert"]>;
         Relationships: [
@@ -3175,6 +3203,11 @@ export type Database = {
           neto_triple: number | null;
           neto_multiple: number | null;
           neto_nino: number | null;
+          pvp_proveedor_sencilla: number | null;
+          pvp_proveedor_doble: number | null;
+          pvp_proveedor_triple: number | null;
+          pvp_proveedor_multiple: number | null;
+          pvp_proveedor_nino: number | null;
         };
         Insert: {
           id?: number;
@@ -3188,6 +3221,11 @@ export type Database = {
           neto_triple?: number | null;
           neto_multiple?: number | null;
           neto_nino?: number | null;
+          pvp_proveedor_sencilla?: number | null;
+          pvp_proveedor_doble?: number | null;
+          pvp_proveedor_triple?: number | null;
+          pvp_proveedor_multiple?: number | null;
+          pvp_proveedor_nino?: number | null;
         };
         Update: Partial<Database["public"]["Tables"]["programa_hotel_precios"]["Insert"]>;
         Relationships: [];
@@ -3204,6 +3242,11 @@ export type Database = {
           neto_triple: number | null;
           neto_multiple: number | null;
           neto_nino: number | null;
+          pvp_proveedor_sencilla: number | null;
+          pvp_proveedor_doble: number | null;
+          pvp_proveedor_triple: number | null;
+          pvp_proveedor_multiple: number | null;
+          pvp_proveedor_nino: number | null;
         };
         Insert: {
           id?: number;
@@ -3216,6 +3259,11 @@ export type Database = {
           neto_triple?: number | null;
           neto_multiple?: number | null;
           neto_nino?: number | null;
+          pvp_proveedor_sencilla?: number | null;
+          pvp_proveedor_doble?: number | null;
+          pvp_proveedor_triple?: number | null;
+          pvp_proveedor_multiple?: number | null;
+          pvp_proveedor_nino?: number | null;
         };
         Update: Partial<Database["public"]["Tables"]["programa_hotel_noches"]["Insert"]>;
         Relationships: [];
@@ -3326,6 +3374,11 @@ export type Database = {
           impuesto_doble: number | null;
           impuesto_triple: number | null;
           impuesto_multiple: number | null;
+          pvp_proveedor_sencilla: number | null;
+          pvp_proveedor_doble: number | null;
+          pvp_proveedor_triple: number | null;
+          pvp_proveedor_multiple: number | null;
+          pvp_proveedor_nino: number | null;
         };
         Insert: {
           id?: number;
@@ -3350,6 +3403,11 @@ export type Database = {
           impuesto_doble?: number | null;
           impuesto_triple?: number | null;
           impuesto_multiple?: number | null;
+          pvp_proveedor_sencilla?: number | null;
+          pvp_proveedor_doble?: number | null;
+          pvp_proveedor_triple?: number | null;
+          pvp_proveedor_multiple?: number | null;
+          pvp_proveedor_nino?: number | null;
         };
         Update: Partial<Database["public"]["Tables"]["programa_salidas"]["Insert"]>;
         Relationships: [];
@@ -3443,6 +3501,10 @@ export type Database = {
           acomodacion: string;
           neto: number | null;
           bajo_solicitud: boolean;
+          // Migración 360: precio de venta cargado por el proveedor (modalidad
+          // programas.modo_precio_matriz = 'pvp_proveedor'). Dato propio, nunca
+          // derivado de `neto`.
+          pvp_proveedor: number | null;
         };
         Insert: {
           id?: number;
@@ -3450,6 +3512,7 @@ export type Database = {
           acomodacion: string;
           neto?: number | null;
           bajo_solicitud?: boolean;
+          pvp_proveedor?: number | null;
         };
         Update: Partial<Database["public"]["Tables"]["programa_precios"]["Insert"]>;
         Relationships: [];
@@ -3498,6 +3561,13 @@ export type Database = {
           orden?: number;
         };
         Update: Partial<Database["public"]["Tables"]["programa_tours"]["Insert"]>;
+        Relationships: [];
+      };
+      /** Migración 367 (#461): servicios adicionales del catálogo configurados por programa (origen explícito de la inclusión, margen propio). */
+      programa_servicios: {
+        Row: { id: number; programa_id: number; servicio_id: number; origen: string; modo: string; pct_mk: number | null; orden: number };
+        Insert: { id?: number; programa_id: number; servicio_id: number; origen?: string; modo?: string; pct_mk?: number | null; orden?: number };
+        Update: Partial<Database["public"]["Tables"]["programa_servicios"]["Insert"]>;
         Relationships: [];
       };
       programa_blackouts: {
@@ -5039,6 +5109,11 @@ export type Database = {
         Args: { p_programa_id: number; p_hoteles: Json };
         Returns: undefined;
       };
+      // Migración 365 (#461). Guarda atómicamente la modalidad de precio del proveedor (neto | pvp_proveedor + regla comisionable) y los hoteles/vigencias/noches.
+      programa_guardar_hoteles_precio_proveedor: {
+        Args: { p_programa_id: number; p_hoteles: Json; p_regla: Json };
+        Returns: undefined;
+      };
       // Migración 246 (#409). Reemplazo atómico de los blackouts de un programa: valida todo antes de borrar; devuelve cuántos guardó.
       guardar_programa_blackouts: {
         Args: { p_programa_id: number; p_blackouts: Json };
@@ -5475,6 +5550,63 @@ export type Database = {
       registrar_comision_b2b_reserva: {
         Args: { p_numero: string; p_aliado_id: number };
         Returns: number;
+      };
+      // Migración 355: valida los términos B2B de Programas contra la config
+      // VIGENTE (bloquea `programas` for update), y solo si coinciden numera +
+      // crea la venta + registra la comisión, todo en una sola transacción.
+      // service_role únicamente — ver el encabezado de la migración.
+      programa_crear_venta_b2b_atomica: {
+        Args: {
+          p_tenant: string;
+          p_actor: string;
+          p_programa_id: number;
+          p_aliado_id: number;
+          p_base: number | null;
+          p_moneda: string | null;
+          p_importe_confirmado: number | null;
+          p_modo_compra: string;
+          p_precio_venta_pvp: number;
+          p_venta: Record<string, unknown>;
+          /** Migración 369: ganancia de los servicios adicionales antes de la participación y participación del aliado en ella (sobrecarga de 13 parámetros). */
+          p_ganancia_servicios?: number;
+          p_pct_participacion_servicios?: number;
+        };
+        Returns: Record<string, unknown>;
+      };
+      // Migración 355: inserta la fila de aliados_b2b de una reserva de
+      // Programa (separada de registrar_comision_b2b_reserva, que sigue
+      // sirviendo solo a tarifario/paquetes). service_role únicamente.
+      registrar_comision_b2b_programa: {
+        Args: {
+          p_numero: string;
+          p_actor: string;
+          p_aliado_id: number;
+          p_programa_id: number;
+          p_base: number | null;
+          p_pct_proveedor: number;
+          p_pct_participacion: number;
+          p_importe: number;
+        };
+        Returns: number;
+      };
+      // Migración 360 (#461): guarda modalidad + regla comisionable + TODA la
+      // matriz (categorías/hoteles/precios) de un programa en una sola
+      // transacción. authenticated (mi_rol() interno) únicamente.
+      // Migración 368 (#461): guardado ATÓMICO, autorizado y serializado de la configuración de servicios adicionales de un programa (valida la configuración resultante).
+      programa_guardar_servicios: {
+        Args: { p_programa_id: number; p_filas: Json };
+        Returns: undefined;
+      };
+      programa_guardar_matriz_atomica: {
+        Args: {
+          p_programa_id: number;
+          p_modo_matriz: string;
+          p_regla_modo: string;
+          p_regla_valor: number | null;
+          p_regla_pct_comision: number | null;
+          p_categorias: Json;
+        };
+        Returns: undefined;
       };
       // #30 (migración 206): aplica NETO a un contrato manual B2B
       // recién creado — precio = PVP − comisión + fila aliados_b2b descontada,

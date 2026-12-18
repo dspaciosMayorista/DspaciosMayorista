@@ -1,0 +1,41 @@
+== FASE 1 · BASELINE con la 355 sola (los fallos [361] son la reproducción de los hallazgos)
+NOTICE:  FALLO D1 [361] administración de OTRA agencia (minorista) sobre mayorista -> 42501, sin venta, sin comisión y sin consumir número -- {"ok": true, "token": null, "numero": "DTM-0011", "importe": 50000, "comision_id": 13
+NOTICE:  FALLO D2 [361] gerencia de OTRA agencia (minorista) sobre mayorista -> 42501, sin venta, sin comisión y sin consumir número -- {"ok": true, "token": null, "numero": "DTM-0012", "importe": 50000, "comision_id": 14, "prec
+NOTICE:  FALLO D3 [361] administración mayorista sobre la agencia minorista -> 42501, sin venta, sin comisión y sin consumir número -- {"ok": true, "token": null, "numero": "MIN-00-0484", "importe": 50000, "comision_id": 15, "p
+NOTICE:  FALLO E1 [361] registrar directo con un actor de OTRA agencia -> 42501 y sin fila (355: el helper de sesión devolvía NULL y no levantaba nada) -- SIN ERROR filas=1
+NOTICE:  FALLO E2 [361] registrar directo por un aliado que NO es el aliado indicado -> 42501 -- 23505
+NOTICE:  FALLO E3 importe que no coincide con el recalculado -> P0001 (defensa en profundidad) -- 23505 El contrato DTM-9461 ya tiene comisión B2B.
+NOTICE:  FALLO E4 registrar directo con el actor correcto -> crea exactamente una comisión -- 23505 El contrato DTM-9461 ya tiene comisión B2B.
+NOTICE:  FALLO H1 [361] % proveedor 10%>0 y base SIN evidencia (null) -> P0001, sin venta ni número (la 355 lo aprobaba en $0) -- {"ok": true, "token": null, "numero": "DTM-0015", "importe": 0, "comision_id": 19, "precio_venta": 
+NOTICE:  FALLO H2 [361] base negativa -> P0001 -- {"ok": true, "token": null, "numero": "DTM-0016", "importe": 0, "comision_id": 20, "precio_venta": 1200000, "aviso_interno": null, "pct_proveedor": 10.0000, "pct_participacion": 0.
+NOTICE:  FALLO H3 [361] 0% explícito con base null: se genera, comisión 0, base guardada 0 -- {"ok": true, "token": null, "numero": "DTM-0017", "importe": 0, "comision_id": 21, "precio_venta": 1200000, "aviso_interno": null, "pc
+NOTICE:  FALLO H6 [361] matriz CON % configurado (12%) y base null -> P0001 (la excepción de matriz solo cubre el % sin configurar) -- {"ok": true, "token": null, "numero": "DTM-0020", "importe": 0, "comision_id": 24, "precio_ven
+TEST 461 SQL: 11 FALLO(S) de 51
+baseline: 11 comprobaciones que fallan sin la 361
+== FASE 2 · aplicar la 361 (una transacción) y comprobar que no cambió nada más
+OK    las demás funciones públicas y sus ACL son idénticas antes/después de la 361 (0d83230137e51959a8982ff3ebc21c40)
+== FASE 3 · batería SQL con la 361
+TEST 461 SQL: TODO OK (51 comprobaciones)
+== FASE 4 · concurrencia con sesiones paralelas (base propia, COMMIT real)
+NOTICE:  database "t461_c" does not exist, skipping
+OK    4a el UPDATE concurrente esperó 3s al lock de la RPC; la venta se numeró con los términos confirmados (50000) y luego el programa quedó en 0,6
+OK    4b la RPC esperó 3s, vio 0,7 (importe 70000), devolvió ok:false y NO numeró (secuencia 1 = 1) ni creó venta/comisión
+OK    4c dos reservas simultáneas: "numero": "DTM-0003" y "numero": "DTM-0002", una comisión por contrato, ninguna duplicada
+== FASE 5 · postcheck de la 361 (integral, solo lectura)
+1|atómica: SECURITY DEFINER|true|true|OK
+2|atómica: ACL service_role=true authenticated=false anon=false|service_role=true authenticated=false anon=false|service_role=true authenticated=false anon=false|OK
+3|registrar: SECURITY DEFINER|true|true|OK
+4|registrar: ACL service_role=true authenticated=false anon=false|service_role=true authenticated=false anon=false|service_role=true authenticated=false anon=false|OK
+5|atómica: compara el tenant del actor con p_tenant (superadmin exento)|true|true|OK
+6|atómica: rechaza base ausente cuando % proveedor > 0 y participación > 0|true|true|OK
+7|atómica: bloquea programas con FOR UPDATE antes de comparar|true|true|OK
+8|atómica: numera SOLO después de comparar los términos|true|true|OK
+9|atómica: inserta ventas y registra la comisión en la misma función (atómico)|true|true|OK
+10|registrar: ya NO usa puede_ver_tenant_cotizacion (helper de sesión, NULL bajo service_role)|true|true|OK
+11|registrar: valida tenant y aliado del actor explícito|true|true|OK
+12|registrar: rechaza base ausente con % > 0 y recalcula el importe|true|true|OK
+13|registrar_comision_b2b_reserva (205) intacta: existe, ACL de authenticated sin cambios|presente|presente|OK
+14|esquema de la 355 intacto (4 columnas)|4|4|OK
+99|VEREDICTO GLOBAL|0 control(es) fallan|0|CORRECTA
+== RESULTADO: 0 fase(s) con fallo
+rc=0

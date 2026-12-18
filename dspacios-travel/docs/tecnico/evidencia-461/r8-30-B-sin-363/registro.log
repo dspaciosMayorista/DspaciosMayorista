@@ -1,0 +1,83 @@
+GoTrue real listo (migraciones propias aplicadas sobre auth)
+psql:<stdin>:8: NOTICE:  trigger "t461_falla_pasajeros" for relation "public.contrato_pasajeros" does not exist, skipping
+FALLO INYECTADO en contrato_pasajeros (solo en la copia desechable)
+PostgREST real listo contra real461_45e59f48
+
+### Inicio de sesión real contra GoTrue (contraseña Prueba461!)
+OK    operaciones.461@t461.test: HTTP 200, sub = 46100000-0000-4000-8000-000000000001, JWT firmado por GoTrue (rol authenticated)
+OK    admin.min.461@t461.test: HTTP 200, sub = 46100000-0000-4000-8000-000000000002, JWT firmado por GoTrue (rol authenticated)
+OK    gerencia.461@t461.test: HTTP 200, sub = 46100000-0000-4000-8000-000000000003, JWT firmado por GoTrue (rol authenticated)
+OK    contraseña equivocada → rechazada por GoTrue (HTTP 400)
+OK    las 3 cuentas tienen su identidad de correo en auth.identities (creadas por la semilla)
+OK    la fila de usuarios de cada cuenta está activa y con rol
+next start (build vUUSr0PpHtz0UXnLAeJyX) en :3461
+
+### Inicio de sesión por la pantalla /login (GoTrue real, sin cookie fabricada)
+OK    contraseña equivocada en la pantalla → se queda en /login
+OK    operaciones.461 entra por la pantalla (ruta tras el login: /dashboard)
+OK    la pasarela registró el POST /auth/v1/token = 200 de GoTrue real
+OK    [escritorio] el formulario pide 3 pasajeros (2 adultos + 1 niño): 3
+OK    [escritorio] PVP = $ 2.500.000 ($ 2.500.000)
+OK    [escritorio] Monto no comisionable (todos los pasajeros) = $ 500.000, ya no 0 ($ 500.000)
+OK    [escritorio] Base comisionable = $ 2.000.000, con los 400.000 del niño ($ 2.000.000)
+OK    [escritorio] comisión B2B descontada = 100.000 (−$ 100.000)
+OK    [escritorio] Total exigible (NETO) = $ 2.400.000 ($ 2.400.000)
+OK    [escritorio] «Tu comisión por este programa es de $ 100.000»
+OK    [escritorio] sin desborde horizontal (0 px)
+OK    [intermedio] el formulario pide 3 pasajeros (2 adultos + 1 niño): 3
+OK    [intermedio] PVP = $ 2.500.000 ($ 2.500.000)
+OK    [intermedio] Monto no comisionable (todos los pasajeros) = $ 500.000, ya no 0 ($ 500.000)
+OK    [intermedio] Base comisionable = $ 2.000.000, con los 400.000 del niño ($ 2.000.000)
+OK    [intermedio] comisión B2B descontada = 100.000 (−$ 100.000)
+OK    [intermedio] Total exigible (NETO) = $ 2.400.000 ($ 2.400.000)
+OK    [intermedio] «Tu comisión por este programa es de $ 100.000»
+OK    [intermedio] sin desborde horizontal (0 px)
+OK    [movil] el formulario pide 3 pasajeros (2 adultos + 1 niño): 3
+OK    [movil] PVP = $ 2.500.000 ($ 2.500.000)
+OK    [movil] Monto no comisionable (todos los pasajeros) = $ 500.000, ya no 0 ($ 500.000)
+OK    [movil] Base comisionable = $ 2.000.000, con los 400.000 del niño ($ 2.000.000)
+OK    [movil] comisión B2B descontada = 100.000 (−$ 100.000)
+OK    [movil] Total exigible (NETO) = $ 2.400.000 ($ 2.400.000)
+OK    [movil] «Tu comisión por este programa es de $ 100.000»
+OK    [movil] sin desborde horizontal (0 px)
+
+### Envío real del formulario · N1 COP · agencia · PVP
+OK    pantalla antes de enviar: no comisionable $ 500.000 y base $ 2.000.000
+OK    el mensaje es accionable: «No fue posible guardar la reserva. Intenta nuevamente o contacta a soporte. El contrato DTM-0001 quedó creado a medias y no se pudo deshacer automáticamente: re»
+OK    el mensaje nombra el contrato que quedó a medias
+OK    aviso en pantalla: «Este formulario no se puede reenviar: el contrato DTM-0001 quedó a medias y reservar otra vez crearía un segundo contrato. Revísalo en Contr»
+OK    el botón «Generar reserva» queda inhabilitado
+OK    un segundo envío (Enter / requestSubmit) NO crea otro contrato (ventas = 3)
+
+### Envío real del formulario · N1 COP · freelance · NETO
+OK    pantalla antes de enviar: no comisionable $ 500.000 y base $ 2.000.000
+OK    el mensaje es accionable: «No fue posible guardar la reserva. Intenta nuevamente o contacta a soporte. El contrato DTM-0002 quedó creado a medias y no se pudo deshacer automáticamente: re»
+OK    el mensaje nombra el contrato que quedó a medias
+OK    aviso en pantalla: «Este formulario no se puede reenviar: el contrato DTM-0002 quedó a medias y reservar otra vez crearía un segundo contrato. Revísalo en Contr»
+OK    el botón «Generar reserva» queda inhabilitado
+OK    un segundo envío (Enter / requestSubmit) NO crea otro contrato (ventas = 4)
+
+### Envío real del formulario · N2 USD · agencia · NETO
+OK    pantalla antes de enviar: no comisionable USD 500.00 y base USD 2000.00
+OK    el mensaje es accionable: «No fue posible guardar la reserva. Intenta nuevamente o contacta a soporte. El contrato DTM-0003 quedó creado a medias y no se pudo deshacer automáticamente: re»
+OK    el mensaje nombra el contrato que quedó a medias
+OK    aviso en pantalla: «Este formulario no se puede reenviar: el contrato DTM-0003 quedó a medias y reservar otra vez crearía un segundo contrato. Revísalo en Contr»
+OK    el botón «Generar reserva» queda inhabilitado
+OK    un segundo envío (Enter / requestSubmit) NO crea otro contrato (ventas = 5)
+
+### Envío real del formulario · N3 COP · 0 % explícito · agencia · PVP
+OK    pantalla antes de enviar: no comisionable $ 500.000 y base $ 2.000.000
+OK    el mensaje es accionable: «No fue posible guardar la reserva. Intenta nuevamente o contacta a soporte. El contrato DTM-0004 quedó creado a medias y no se pudo deshacer automáticamente: re»
+OK    el mensaje nombra el contrato que quedó a medias
+OK    aviso en pantalla: «Este formulario no se puede reenviar: el contrato DTM-0004 quedó a medias y reservar otra vez crearía un segundo contrato. Revísalo en Contr»
+OK    el botón «Generar reserva» queda inhabilitado
+OK    un segundo envío (Enter / requestSubmit) NO crea otro contrato (ventas = 6)
+
+### Envío real · N4 matriz de neto con 10 % y niño (sin base verificable)
+OK    la pantalla muestra el bloqueo y NO ofrece una comisión de $0
+OK    no se creó ningún contrato
+OK    la numeración no se consumió (secuencia 4/true)
+OK    no hay comisión registrada para N4
+RED DEL NAVEGADOR: 473 peticiones, 1010 KiB, 0 fallidas; pasarela (Auth+REST): 521 peticiones
+pasarela por ruta (top): GET /rest/v1/usuarios×130 · GET /auth/v1/user×122 · GET /rest/v1/programas×21 · GET /rest/v1/programa_dias×21 · GET /rest/v1/programa_blackouts×21 · GET /rest/v1/programa_categorias×21 · GET /rest/v1/programa_precios×21 · GET /rest/v1/programa_servicios×21
+=== 61 comprobaciones, 0 fallo(s)

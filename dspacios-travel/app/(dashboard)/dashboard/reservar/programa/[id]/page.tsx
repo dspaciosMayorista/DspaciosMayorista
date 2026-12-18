@@ -7,17 +7,28 @@ import { esModoHotel, estadoItinerario, nochesIncluidasPrograma } from "@/lib/pr
 import { formatFecha } from "@/lib/utils";
 import { listarAliadosParaAsistencia } from "@/lib/cotizacion/asistidaB2BServidor";
 import { ProgramaReservaForm, type CategoriaReserva } from "./ProgramaReservaForm";
+import { cargarPrecargaCotizacionPrograma } from "@/lib/programas/precargaCotizacion.server";
 
 export const dynamic = "force-dynamic";
 
-export default async function ReservarProgramaPage({ params }: { params: Promise<{ id: string }> }) {
+export default async function ReservarProgramaPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ cotizacion?: string }> }) {
   const { id: idStr } = await params;
+  const { cotizacion: cotStr } = await searchParams;
   const id = Number(idStr);
   if (!Number.isFinite(id)) notFound();
 
   const sb = await createClient();
   const det = await getProgramaDetalle(sb, id);
   if (!det) notFound();
+
+  // #461 (migraciones 367/368): servicios adicionales configurados (solo qué son y su origen; los márgenes y costos nunca salen del servidor). FALLA CERRADO: si no se pueden leer, NO se muestra el
+  // formulario (un servicio obligatorio no se puede ocultar en silencio); el servidor tampoco reserva sin leerlos.
+  const { data: cfgServ, error: errCfgServ } = await sb.from("programa_servicios").select("servicio_id, origen").eq("programa_id", id).order("orden");
+  const idsServ = (cfgServ ?? []).map((c) => c.servicio_id);
+  const { data: srvRows, error: errSrvRows } = idsServ.length ? await sb.from("servicios_adicionales").select("id, nombre, categoria").in("id", idsServ) : { data: [] as { id: number; nombre: string; categoria: string | null }[], error: null };
+  const errorServicios = !!(errCfgServ || errSrvRows) || (srvRows ?? []).length !== new Set(idsServ).size;
+  const nombreServ = new Map((srvRows ?? []).map((x) => [x.id, x]));
+  const serviciosPrograma = (cfgServ ?? []).map((c) => ({ servicioId: c.servicio_id, nombre: nombreServ.get(c.servicio_id)?.nombre ?? `Servicio #${c.servicio_id}`, categoria: nombreServ.get(c.servicio_id)?.categoria ?? "otro", origen: c.origen }));
 
   const { data: asesoresRows } = await sb.from("asesores").select("nombre, email").order("nombre");
   const asesores = (asesoresRows ?? [])
@@ -28,6 +39,8 @@ export default async function ReservarProgramaPage({ params }: { params: Promise
   const listaAliados = await listarAliadosParaAsistencia(sb);
   const aliados = listaAliados.ok && listaAliados.puede ? listaAliados.aliados : [];
 
+  // #461 — CONVERSIÓN de una cotización de programa: precarga lo cotizado y detecta si el precio de HOY cambió (el servidor recalcula con el mismo cuerpo de la reserva).
+  const precarga = cotStr ? await cargarPrecargaCotizacionPrograma(sb, Number(cotStr), id) : null;
   const modoSalida = det.programa.modo_precio === "salida";
   // #88: programa por hotel y vigencia — tablas de PVP por hotel (nunca netos), calculadas en el servidor.
   const modoHotel = esModoHotel(det.programa.modo_precio);
@@ -45,14 +58,14 @@ export default async function ReservarProgramaPage({ params }: { params: Promise
         ]
           .filter(Boolean)
           .join(" · "),
-        precios: s.precios.map((p) => ({ acomodacion: p.acomodacion, pvp: p.pvp, bajoSolicitud: s.bajo_solicitud })),
+        precios: s.precios.map((p) => ({ acomodacion: p.acomodacion, pvp: p.pvp, pvpPublico: p.pvpPublico, bajoSolicitud: s.bajo_solicitud })),
         noches: s.noches,
         fechaSugerida: s.fecha_desde,
       }))
     : det.categorias.map((c, i) => ({
         id: c.id,
         nombre: c.nombre ?? `Categoría ${i + 1}`,
-        precios: c.precios.map((p) => ({ acomodacion: p.acomodacion, pvp: p.pvp, bajoSolicitud: p.bajo_solicitud })),
+        precios: c.precios.map((p) => ({ acomodacion: p.acomodacion, pvp: p.pvp, pvpPublico: p.pvpPublico, bajoSolicitud: p.bajo_solicitud })),
       }));
 
   return (
@@ -66,7 +79,11 @@ export default async function ReservarProgramaPage({ params }: { params: Promise
         {det.programa.dias ? ` · ${det.programa.dias} días / ${det.programa.noches ?? ""} noches` : ""} · {det.programa.moneda}
       </p>
 
-      {modoHotel && !estancia?.ok ? (
+      {errorServicios ? (
+        <p role="alert" data-testid="error-lectura-servicios" className="rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">
+          No se pudo leer la configuración de servicios adicionales de este programa. Por seguridad no se puede reservar sin ella: recarga la página; si el problema continúa, avisa a soporte.
+        </p>
+      ) : modoHotel && !estancia?.ok ? (
         <p role="alert" className="rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800">
           No se pudieron cargar los hoteles y precios del programa. Inténtalo de nuevo en unos minutos.
         </p>
@@ -95,9 +112,12 @@ export default async function ReservarProgramaPage({ params }: { params: Promise
           nochesIncluidas={modoHotel && incluidas.ok ? incluidas.noches : null}
           errorPrograma={modoHotel && !incluidas.ok ? incluidas.error : null}
           itinerario={det.dias}
+          serviciosPrograma={serviciosPrograma}
+          asistenciaDiariaPvp={det.programa.modo_precio_matriz === "pvp_proveedor" && (Number(det.programa.asistencia_medica_dia) || 0) > 0}
           aliados={aliados}
           blackouts={det.blackouts}
           errorItinerarioPrograma={estadoItinerario(det.dias, det.programa.dias ?? null).mensaje}
+          precarga={precarga ?? undefined}
         />
       )}
     </div>

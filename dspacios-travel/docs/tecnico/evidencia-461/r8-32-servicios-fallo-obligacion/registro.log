@@ -1,0 +1,28 @@
+GoTrue real listo (migraciones propias aplicadas sobre auth)
+psql:<stdin>:10: NOTICE:  trigger "t461_falla_cxp_servicio" for relation "public.cuentas_por_pagar" does not exist, skipping
+psql:<stdin>:12: NOTICE:  trigger "t461_falla_cxp_servicio" for relation "public.contrato_obligaciones_previstas" does not exist, skipping
+FALLO INYECTADO en la obligación de asistencia (solo en la copia desechable)
+PostgREST real listo contra real461_21fc932e
+
+### Inicio de sesión real contra GoTrue (contraseña Prueba461!)
+OK    operaciones.461@t461.test: HTTP 200, sub = 46100000-0000-4000-8000-000000000001, JWT firmado por GoTrue (rol authenticated)
+OK    admin.min.461@t461.test: HTTP 200, sub = 46100000-0000-4000-8000-000000000002, JWT firmado por GoTrue (rol authenticated)
+OK    gerencia.461@t461.test: HTTP 200, sub = 46100000-0000-4000-8000-000000000003, JWT firmado por GoTrue (rol authenticated)
+OK    contraseña equivocada → rechazada por GoTrue (HTTP 400)
+OK    las 3 cuentas tienen su identidad de correo en auth.identities (creadas por la semilla)
+OK    la fila de usuarios de cada cuenta está activa y con rol
+next start (build vUUSr0PpHtz0UXnLAeJyX) en :3461
+
+### Inicio de sesión por la pantalla /login (GoTrue real, sin cookie fabricada)
+OK    contraseña equivocada en la pantalla → se queda en /login
+OK    operaciones.461 entra por la pantalla (ruta tras el login: /dashboard)
+OK    la pasarela registró el POST /auth/v1/token = 200 de GoTrue real
+
+### Falla inyectada al registrar la obligación del servicio de asistencia
+OK    se marca el servicio adicional «[461] Asistencia médica»
+OK    el envío NO llega a un contrato; mensaje: No se pudo registrar el costo ni las cuentas por pagar del contrato, así que no se generó: FALLO INYECTADO 461: obligación del servicio de asistencia. Corrige el problema e inténtalo de nuevo.
+OK    ninguna venta nueva (el contrato se revirtió)
+OK    sin ítems, obligaciones, pasajeros ni comisión huérfanos (ventas=2 aliados_b2b=2 cuentas_por_pagar=0 contrato_obligaciones_previstas=0 contrato_items=0 contrato_pasajeros=0)
+RED DEL NAVEGADOR: 132 peticiones, 685 KiB, 0 fallidas; pasarela (Auth+REST): 132 peticiones
+pasarela por ruta (top): GET /rest/v1/usuarios×30 · GET /auth/v1/user×28 · GET /rest/v1/servicios_adicionales×7 · POST /auth/v1/token×6 · GET /rest/v1/programas×4 · GET /rest/v1/programa_servicios×4 · GET /rest/v1/servicio_tarifa_pax×3 · GET /rest/v1/servicio_temporadas×3
+=== 13 comprobaciones, 0 fallo(s)

@@ -1,0 +1,45 @@
+INICIO editores 07:16:52
+FIN editores exit=0 === 114 comprobaciones, 4 fallo(s)
+INICIO editores 07:22:36
+FIN editores exit=0 === 115 comprobaciones, 0 fallo(s)
+INICIO estructuras 07:27:36
+FIN estructuras exit=0 === 259 comprobaciones, 0 fallo(s)
+INICIO documento 07:34:25
+FIN documento exit=0 === 99 comprobaciones, 0 fallo(s)
+INICIO nino 07:37:54
+FIN nino exit=0 === 94 comprobaciones, 0 fallo(s)
+INICIO recorrer 07:40:42
+FIN recorrer exit=0 === 80 comprobaciones, 0 fallo(s)
+INICIO A_fallo_inyectado 07:43:13
+FIN A_fallo_inyectado exit=0 === 57 comprobaciones, 0 fallo(s)
+INICIO B_sin_363 07:48:21
+FIN B_sin_363 exit=0 === 61 comprobaciones, 0 fallo(s)
+RESTO COMPLETO
+INICIO servicios 08:58:04
+FIN servicios exit=0 === 285 comprobaciones, 12 fallo(s)
+INICIO servicios 09:05:49
+FIN servicios exit=0 === 285 comprobaciones, 2 fallo(s)
+INICIO servicios 09:13:05
+INICIO servicios 09:45:37
+FIN servicios exit=0 === 285 comprobaciones, 0 fallo(s)
+INICIO servicios_fallo 09:52:26
+FIN servicios_fallo exit=0 === 13 comprobaciones, 0 fallo(s)
+INICIO portal 09:53:43
+FIN portal exit=0 === 46 comprobaciones, 0 fallo(s)
+INICIO editores 09:57:17
+FIN editores exit=0 === 115 comprobaciones, 0 fallo(s)
+INICIO estructuras 10:02:17
+FIN estructuras exit=0 === 227 comprobaciones, 2 fallo(s)
+INICIO estructuras 10:09:43
+FIN estructuras exit=0 === 259 comprobaciones, 0 fallo(s)
+INICIO documento 10:16:28
+INICIO A_fallo_inyectado 10:28:08
+FIN A_fallo_inyectado exit=0 === 57 comprobaciones, 0 fallo(s)
+INICIO documento 10:52:45
+FIN documento exit=0 === 99 comprobaciones, 0 fallo(s)
+INICIO nino 10:56:22
+FIN nino exit=0 === 94 comprobaciones, 0 fallo(s)
+INICIO recorrer 10:59:10
+FIN recorrer exit=0 === 80 comprobaciones, 0 fallo(s)
+INICIO B_sin_363 11:01:45
+FIN B_sin_363 exit=0 === 61 comprobaciones, 0 fallo(s)

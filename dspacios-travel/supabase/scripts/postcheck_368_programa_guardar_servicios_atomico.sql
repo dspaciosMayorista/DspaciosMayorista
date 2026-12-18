@@ -1,0 +1,18 @@
+-- POSTCHECK · migración 368 — SOLO LECTURA. UNA sola consulta; la última fila es el veredicto.
+with c(orden, control, observado, esperado, ok) as (
+  select 1, 'existe programa_guardar_servicios(bigint,jsonb), SECURITY DEFINER', coalesce((select case when prosecdef then 'definer' else 'invoker' end from pg_proc where oid = to_regprocedure('public.programa_guardar_servicios(bigint,jsonb)')), 'ausente'), 'definer',
+         coalesce((select prosecdef from pg_proc where oid = to_regprocedure('public.programa_guardar_servicios(bigint,jsonb)')), false)
+  union all select 2, 'existe programa_servicios_validar(bigint) y NADIE (authenticated, anon) la ejecuta', (has_function_privilege('authenticated', 'public.programa_servicios_validar(bigint)', 'execute') or has_function_privilege('anon', 'public.programa_servicios_validar(bigint)', 'execute'))::text, 'false',
+         to_regprocedure('public.programa_servicios_validar(bigint)') is not null and not (has_function_privilege('authenticated', 'public.programa_servicios_validar(bigint)', 'execute') or has_function_privilege('anon', 'public.programa_servicios_validar(bigint)', 'execute'))
+  union all select 3, 'authenticated ejecuta el guardado; anon no', (has_function_privilege('authenticated', 'public.programa_guardar_servicios(bigint,jsonb)', 'execute') and not has_function_privilege('anon', 'public.programa_guardar_servicios(bigint,jsonb)', 'execute'))::text, 'true',
+         has_function_privilege('authenticated', 'public.programa_guardar_servicios(bigint,jsonb)', 'execute') and not has_function_privilege('anon', 'public.programa_guardar_servicios(bigint,jsonb)', 'execute')
+  union all select 4, 'la tabla ya NO admite escrituras directas de authenticated (ni política de escritura)', (has_table_privilege('authenticated', 'public.programa_servicios', 'insert') or has_table_privilege('authenticated', 'public.programa_servicios', 'update') or has_table_privilege('authenticated', 'public.programa_servicios', 'delete'))::text || ' / políticas=' || (select count(*) from pg_policies where schemaname = 'public' and tablename = 'programa_servicios')::text, 'false / políticas=1',
+         not (has_table_privilege('authenticated', 'public.programa_servicios', 'insert') or has_table_privilege('authenticated', 'public.programa_servicios', 'update') or has_table_privilege('authenticated', 'public.programa_servicios', 'delete')) and (select count(*) from pg_policies where schemaname = 'public' and tablename = 'programa_servicios') = 1
+  union all select 5, 'la lectura interna sigue (authenticated puede leer)', has_table_privilege('authenticated', 'public.programa_servicios', 'select')::text, 'true', has_table_privilege('authenticated', 'public.programa_servicios', 'select')
+  union all select 6, 'el guardado serializa por programa y valida el resultado (marcas en el código)', (select (prosrc like '%pg_advisory_xact_lock%' and prosrc like '%programa_servicios_validar%' and prosrc like '%for share%')::text from pg_proc where oid = to_regprocedure('public.programa_guardar_servicios(bigint,jsonb)')), 'true',
+         coalesce((select prosrc like '%pg_advisory_xact_lock%' and prosrc like '%programa_servicios_validar%' and prosrc like '%for share%' from pg_proc where oid = to_regprocedure('public.programa_guardar_servicios(bigint,jsonb)')), false)
+)
+select orden, control, observado, esperado, case when ok then 'OK' else 'FALLA' end as veredicto from c
+union all
+select 99, 'VEREDICTO GLOBAL', (select count(*) filter (where not ok) from c)::text || ' control(es) fallan', '0', case when exists (select 1 from c where not ok) then '368 CON FALLAS' else '368 CORRECTA' end
+order by 1;

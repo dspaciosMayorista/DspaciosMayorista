@@ -1,0 +1,4 @@
+ROUND 9 — unit and React suites (observed, final tree; fingerprint dbe8c7d8…b066, build R3N96Ka4YckUvtfHqLN65)
+Full unit suite: 10.991 tests · 10.963 pass · 28 fail — the same 28 NAMES as the pristine-HEAD baseline; 0 new.
+React: calendar 43/43 · main 2.186 tests / 2.147 pass / 39 fail (same names as the previous full run; 0 new) · o1o4 45/45 · resto 66/66 · test:react:461 23/23.
+New/updated round-9 tests: serviciosAdicionalesPrograma461 (20), comisionParticipacionServicios461 (6), serviciosProgramaLecturaCerrada461 (9), medicionFlujoWiring (count 45), documentoProgramaPaquete461.react (18 incl. 2 additional-service cases).

@@ -46,3 +46,8 @@ export async function convertirCotizacionCarrito(id, opts) {
   if (implConvertirCotizacionCarrito) return implConvertirCotizacionCarrito(id, opts);
   throw new Error("convertirCotizacionCarrito: no implementado en el stub de pruebas — instala una implementación con __setConvertirCotizacionCarrito");
 }
+
+// #461 — interés anónimo en una cotización de programa (importado por components/programas/InteresCotizacionPrograma.tsx desde /cot/[token]); las pruebas de rutas no lo ejercitan.
+export async function registrarInteresCotizacionPrograma() {
+  return { ok: false, error: "stub" };
+}

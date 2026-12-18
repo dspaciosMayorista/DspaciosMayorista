@@ -28,7 +28,7 @@ function conRpc() {
 }
 
 describe("guardarHoteles (Server Action)", () => {
-  test("válido: manda a la RPC la forma exacta que espera la migración 244 (vacíos → null, números → número)", async () => {
+  test("válido: manda a la RPC la forma exacta que esperan las migraciones 244/365 (vacíos → null, números → número; ambos juegos de tarifas)", async () => {
     const { llamadas } = conRpc();
     const r = await guardarHoteles(3, [hotelOk()]);
     assert.deepEqual(r, { ok: true, ids: null }, "el arnés no tiene filas guardadas: no se pueden confirmar los ids (el formulario recarga el catálogo; no es un error de guardado)");
@@ -37,9 +37,13 @@ describe("guardarHoteles (Server Action)", () => {
     assert.deepEqual(llamadas[0].p_hoteles, [{
       id: null, nombre: "Hotel Centro", zona: "Centro", tipo_habitacion: null, max_pax_habitacion: 4, max_menores_habitacion: null, proveedor_id: null,
       base: [{ desde: "2027-03-01", hasta: "2027-03-31", modalidad_servicios: "privado", bajo_solicitud: false,
-        neto_sencilla: null, neto_doble: 600, neto_triple: null, neto_multiple: null, neto_nino: 400 }],
+        neto_sencilla: null, neto_doble: 600, neto_triple: null, neto_multiple: null, neto_nino: 400,
+        // #461 ronda 7 (migración 366): AMBOS juegos viajan siempre; el del otro modo va en null (los precios de venta no se escribieron).
+        pvp_proveedor_sencilla: null, pvp_proveedor_doble: null, pvp_proveedor_triple: null, pvp_proveedor_multiple: null, pvp_proveedor_nino: null }],
       noches: [{ desde: "2027-03-01", hasta: "2027-03-31", unidad_cobro: "persona",
-        neto_sencilla: null, neto_doble: 100, neto_triple: null, neto_multiple: null, neto_nino: null }],
+        neto_sencilla: null, neto_doble: 100, neto_triple: null, neto_multiple: null, neto_nino: null,
+        // #461 ronda 7 (migración 366): AMBOS juegos viajan siempre; el del otro modo va en null (los precios de venta no se escribieron).
+        pvp_proveedor_sencilla: null, pvp_proveedor_doble: null, pvp_proveedor_triple: null, pvp_proveedor_multiple: null, pvp_proveedor_nino: null }],
     }]);
   });
 

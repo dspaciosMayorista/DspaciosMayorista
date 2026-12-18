@@ -1,0 +1,76 @@
+NOTICE:  database "c369r9" does not exist, skipping
+previa aplicada 361
+previa aplicada 362
+previa aplicada 363
+previa aplicada 364
+previa aplicada 365
+previa aplicada 366
+previa aplicada 367
+previa aplicada 368
+datos sintéticos: seed_461_comision_programa
+datos sintéticos: real_461_nino
+datos sintéticos: real_461_estructuras
+datos sintéticos: real_461_servicios
+
+== 1. PREFLIGHT 369 (antes de aplicar) ==
+1|la 368 está aplicada (programa_guardar_servicios)|presente|presente|OK
+2|la 361 está aplicada (programa_crear_venta_b2b_atomica de 11 parámetros y registrar_comision_b2b_programa de 8)|presentes|presentes|OK
+3|existe public.aliados_b2b|presente|presente|OK
+4|HISTORIAL: ¿la 369 ya está aplicada? (sobrecarga de 13 parámetros)|no aplicada|no aplicada|OK
+5|INFO: configuraciones de servicios con margen provisional (se CONSERVAN sin cambios; quedan en desuso)|12|cualquiera|OK
+6|INFO: comisiones B2B ya registradas (la 369 no toca ninguna fila)|2|cualquiera|OK
+99|VEREDICTO GLOBAL|0 control(es) bloqueante(s) fallan|0|LISTA PARA APLICAR
+
+== 2. PRUEBA 368 con la 368 SOLA (comportamiento anterior: margen exigido) ==
+NOTICE:  TEST 368: TODO OK
+
+== 3. PRUEBA 369 SIN la 369 (debe FALLAR) ==
+psql:<stdin>:70: ERROR:  function public.programa_crear_venta_b2b_atomica(unknown, uuid, integer, integer, integer, unknown, unknown, integer, unknown, integer, jsonb, integer, numeric) does not exist
+
+== 4. APLICAR 369 (ON_ERROR_STOP) ==
+20260601000369 aplicada sin errores
+
+== 5. POSTCHECK 367 / 368 / 369 ==
+99|VEREDICTO GLOBAL|0 control(es) fallan|0|367 CORRECTA
+99|VEREDICTO GLOBAL|0 control(es) fallan|0|368 CORRECTA
+1|aliados_b2b tiene los 4 componentes de la comisión y su CHECK de suma|4 columnas · CHECK=true|4 columnas · CHECK=true|OK
+2|la sobrecarga de 13 parámetros y la de 11 existen, SECURITY DEFINER y SOLO service_role las ejecuta|true|true|OK
+3|las funciones de la 361 (código anterior) siguen existiendo sin cambios|true|true|OK
+4|el guardado de servicios ya no exige ni toca el margen (sin «pct_mk» en el INSERT/UPDATE) y conserva la validación|true|true|OK
+5|la validación ya no exige margen (sin la frase «margen de venta»)|true|true|OK
+6|INFO: márgenes provisionales conservados|12|cualquiera|OK
+99|VEREDICTO GLOBAL|0 control(es) fallan|0|369 CORRECTA
+
+== 6. PRUEBAS SQL 369 (participación y guardado sin margen) y 367 ==
+NOTICE:  OK    1: ejemplo del dueño en NETO — comisión 100.000 (base 2.000.000) + 12.500 (ganancia 25.000) = 112.500; el comprador paga 2.625.000 − 112.500 = 2.512.500
+NOTICE:  OK    2: si lo confirmado no incluye la participación en los servicios (100.000 ≠ 112.500) NO se crea nada y se devuelve el total vigente
+NOTICE:  OK    3: PVP — se cobra 2.625.000 y 112.500 quedan pendientes (100.000 + 12.500)
+NOTICE:  OK    4: sin servicios: comisión 100.000 y NETO 2.400.000, como siempre (componente de servicios en 0)
+NOTICE:  OK    5: la función de la 361 (11 parámetros) sigue igual y no escribe componentes
+NOTICE:  OK    6: ganancia negativa o participación fuera de 0–1: se rechaza y no se escribe nada
+NOTICE:  OK    7: USD — 100 + 7,50 = 107,50; el comprador paga 2.575 − 107,50 = 2.467,50
+NOTICE:  OK    8: los componentes que no suman el total guardado se rechazan (CHECK)
+NOTICE:  TEST 369: TODO OK
+NOTICE:  OK    1: se guarda sin margen por servicio; origen y modo cambian y el margen PROVISIONAL anterior (0,2 y 0,35) y los ids se CONSERVAN
+NOTICE:  OK    2: configuración válida sin margen (opcional + asistencia incluida); el servicio nuevo nace con pct_mk NULL y el provisional del tour sigue en 0,35
+NOTICE:  OK    3: 7 configuraciones inválidas (sin proveedor, otra moneda, traslado, asistencia incluida + otra, dos asistencias, repetido, origen) se rechazan y la configuración queda IDÉNTICA
+NOTICE:  OK    4: falla INYECTADA entre la escritura y el borrado → configuración IDÉNTICA byte a byte (hash 8848abecc03cc3fb66e1c615d78a2b3c)
+NOTICE:  OK    5: el rol venta NO puede guardar
+NOTICE:  TEST 369 (guardado): TODO OK
+psql:<stdin>:35: NOTICE:  TEST 367: TODO OK
+psql:<stdin>:68: NOTICE:  TEST 367 (RLS): TODO OK
+
+== 7. PREFLIGHT otra vez (YA APLICADA) y RE-APLICAR (idempotente) ==
+99|VEREDICTO GLOBAL|0 control(es) bloqueante(s) fallan|0|YA APLICADA (no repetir)
+369 re-aplicada sin errores
+99|VEREDICTO GLOBAL|0 control(es) fallan|0|369 CORRECTA
+
+== 8. ROLLBACK 369 (sin componentes registrados: permitido) ==
+rollback ejecutado
+99|VEREDICTO GLOBAL|0 control(es) bloqueante(s) fallan|0|LISTA PARA APLICAR
+99|VEREDICTO GLOBAL|0 control(es) fallan|0|368 CORRECTA
+
+== 9. RE-APLICAR tras el rollback; ROLLBACK RECHAZADO con una comisión con componentes ==
+99|VEREDICTO GLOBAL|0 control(es) fallan|0|369 CORRECTA
+psql:<stdin>:10: ERROR:  Rollback 369 rechazado: hay 1 comisión(es) con componentes (programa / servicios) registrados; se perderían.
+funciones nuevas conservadas tras el rechazo: true

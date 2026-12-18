@@ -1,0 +1,11 @@
+ROUND 7 — resource measurements (observed; build DXt0wEMEV3S8K0iJJNvui)
+Free physical memory (sampled, not continuously): ~4.3 GB before the build, ~4.3 GB before the series, ~5.9 GB after it of 15.2 GB total; no mode was reaped.
+Browser network per mode (from each registro.log):
+  editores: RED DEL NAVEGADOR: 1525 peticiones, 2741 KiB, 0 fallidas; pasarela (Auth+REST): 2487 peticiones
+  estructuras: RED DEL NAVEGADOR: 2141 peticiones, 3103 KiB, 0 fallidas; pasarela (Auth+REST): 3148 peticiones
+  documento: RED DEL NAVEGADOR: 1067 peticiones, 2004 KiB, 0 fallidas; pasarela (Auth+REST): 1802 peticiones
+  nino: RED DEL NAVEGADOR: 665 peticiones, 1493 KiB, 0 fallidas; pasarela (Auth+REST): 1049 peticiones
+  recorrer: RED DEL NAVEGADOR: 668 peticiones, 1490 KiB, 0 fallidas; pasarela (Auth+REST): 1032 peticiones
+  A_fallo_inyectado: RED DEL NAVEGADOR: 538 peticiones, 1352 KiB, 0 fallidas; pasarela (Auth+REST): 983 peticiones
+  B_sin_363: RED DEL NAVEGADOR: 465 peticiones, 1006 KiB, 0 fallidas; pasarela (Auth+REST): 500 peticiones
+Run times (serie_r7.estado): see 42_estado_serie_ronda7.txt

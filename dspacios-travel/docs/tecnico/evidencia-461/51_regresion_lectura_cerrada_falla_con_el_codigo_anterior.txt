@@ -1,0 +1,8 @@
+✖ CUALQUIER error al leer la configuración falla cerrado — incluidos 42P01, PGRST200 y PGRST205, que antes se tomaban por «sin servicios» (1.3646ms)
+✖ el cargador no interpreta ningún código de error como «sin servicios» (0.4431ms)
+ℹ tests 9
+ℹ pass 7
+ℹ fail 2
+✖ failing tests:
+✖ CUALQUIER error al leer la configuración falla cerrado — incluidos 42P01, PGRST200 y PGRST205, que antes se tomaban por «sin servicios» (1.3646ms)
+✖ el cargador no interpreta ningún código de error como «sin servicios» (0.4431ms)

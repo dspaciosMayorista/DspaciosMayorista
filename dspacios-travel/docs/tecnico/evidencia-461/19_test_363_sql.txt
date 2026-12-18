@@ -1,0 +1,15 @@
+PUERTA 1 — supabase/scripts/test_363_revertir_contrato_incompleto.sql (transcrito de la consola; base desechable creada de plantilla461n, con y sin la migración 363)
+== CON la 363
+OK    caso 1: con la identidad declarada, la reversión borra el contrato y su hija en cascada (estado=revertido)
+OK    caso 2: contrato con abonos NO se revierte (revertir_contrato_incompleto: el contrato DTM-936302 ya tiene abonos; no se revierte automáticamente)
+OK    caso 3: contrato completo → ya_completo, no se borra
+OK    caso 4: número inexistente → no_existe
+OK    caso 4b: otra agencia no alcanza el contrato
+OK    caso 5: identidad ajena → CONTRATO_CAMBIO (F4601) y no se borra nada
+TEST 363: TODO OK
+== SIN la 363 (línea base)
+FALLO caso 1 (el defecto): CONTRATO_CAMBIO: el contrato que abriste con el número DTM-936301 ya no existe. No se cambió nada. [F4601]
+OK    caso 2 · OK caso 3 · OK caso 4 · OK caso 4b · OK caso 5  (los rechazos de seguridad ya existían y se conservan)
+TEST 363: 1 FALLO(S)
+
+preflight_363 (antes de aplicar): VEREDICTO GLOBAL = LISTA PARA APLICAR · postcheck_363 (después): 363 CORRECTA · preflight_363 (después): YA APLICADA (no repetir)

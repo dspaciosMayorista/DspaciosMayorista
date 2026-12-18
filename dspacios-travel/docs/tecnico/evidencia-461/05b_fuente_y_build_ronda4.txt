@@ -1,0 +1,8 @@
+RONDA 4 (defecto del dueño: base comisionable sin el niño) — correspondencia fuente ↔ build
+build: cQ1GVQsOq9Y41m0MdVBtm
+huella de fuente al compilar (justo antes de 'next build', fuentes definitivas): f0ba6b0257eed7d8bf9e1ac59a523ca5c1cd64d35231c3e24a9a05f6a8807f6f 1053
+huella de fuente al terminar las verificaciones:                                  f0ba6b0257eed7d8bf9e1ac59a523ca5c1cd64d35231c3e24a9a05f6a8807f6f 1053   (idéntica)
+HEAD: f720e84e6677996926df34324ad9a75cd751c131 (rama claude/461-comision-evidencia); cambios sin stage ni commit
+entradas de compilación modificadas en esta ronda: lib/programas/precioReserva57.ts, app/(dashboard)/dashboard/reservar/actions.ts, components/cotizacion/TerminosB2BAsistido.tsx
+variables de compilación: NEXT_PUBLIC_SUPABASE_URL=http://127.0.0.1:54461 (pila local desechable), clave anon de real_461_jwt.mjs
+nota: un primer build se interrumpió a propósito (se editó una fuente a mitad de compilación) y se descartó; el build válido es el de arriba.

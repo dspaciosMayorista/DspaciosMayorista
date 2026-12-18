@@ -1,0 +1,24 @@
+GoTrue real listo (migraciones propias aplicadas sobre auth)
+PostgREST real listo contra real461_e3795dae
+--import 'data:text/javascript,import { register } from "node:module"; import { pathToFileURL } from "node:url"; register("./pruebas/support/aliasLoader.mjs", pathToFileURL("./"));'
+Reparsing as ES module because module syntax was detected. This incurs a performance overhead.
+To eliminate this warning, add "type": "module" to \\?\C:\Users\Usuario\Documents\DspaciosMayorista\dspacios-travel\.worktrees\461-fix\dspacios-travel\package.json.
+  ✓ operaciones.461 inicia sesión con GoTrue real
+
+== Privilegios de tabla/función (catálogo de la base) ==
+  programa_servicios: service_role select=true · authenticated select=true insert=false · anon select=false
+  ✓ 369/368: programa_guardar_servicios — la ejecuta authenticated y NO anon
+  ✓ 369: programa_crear_venta_b2b_atomica (13 parámetros) — solo service_role
+  ✓ 369: registrar_comision_b2b_programa (11 parámetros) — solo service_role
+
+== Lecturas con los clientes reales ==
+  ✓ usuario (operaciones.461, RLS): lee la configuración de servicios (4 fila(s)) — la ficha y el editor usan este cliente
+  ✓ anon: NO lee la configuración (error 42501)
+  clave de servicio, lectura directa de programa_servicios: 4 fila(s)
+  cargarServiciosPrograma(admin, 46120) → ok (4 servicios configurados)
+  ✓ la clave de servicio lee programa_servicios
+  ✓ el cargador de la reserva y de la vista previa B2B lee la configuración (fuente única de los dos caminos)
+  ✓ asistencia SIN vigencias propias en un programa «Por salida»: se lee (vigencia base permanente: 1)
+
+TODO OK (con la migración 370)
+exit=0

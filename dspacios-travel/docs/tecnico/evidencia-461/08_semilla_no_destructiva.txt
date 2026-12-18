@@ -1,0 +1,47 @@
+== S1 · base con datos de revisión AJENOS: la semilla se inicializa sin tocarlos
+  OK    S1 semilla se aplica
+  OK    S1 verificar_seed_461 = SEMILLA ÍNTEGRA
+  OK    S1 nada ajeno cambió (cuentas, aliado, programa, contrato)
+  OK    S1 el registro tiene 15 filas raíz + 6 de cuentas
+  OK    S1 la cuenta sintética puede existir con contraseña (columna encrypted_password si existe)
+== S2 · segunda ejecución: se detiene y no cambia nada
+  OK    S2 la segunda ejecución FALLA con aviso de 'YA INICIALIZADA'
+  OK    S2 el mensaje dice SEMILLA 461 YA INICIALIZADA
+  OK    S2 registro y programas intactos
+== S3 · colisiones: no escribe NADA
+  OK    S3a nombre [461] ya existente → error
+  OK    S3a el mensaje lista COLISIONES
+  OK    S3a no quedó ni el registro ni programas nuevos
+  OK    S3b una cuenta @t461.test ya existente → error (no se toca esa cuenta)
+  OK    S3b la cuenta existente quedó idéntica y no se creó nada
+== S4 · crear_cuentas = off: catálogo sin cuentas (se opera con la cuenta propia)
+  OK    S4 se aplica con crear_cuentas = off
+  OK    S4 no se creó ninguna cuenta @t461.test
+  OK    S4 verificar_seed = SEMILLA ÍNTEGRA (cuentas propias)
+  OK    S4 lo ajeno no cambió
+== S5 · limpieza: SOLO lo registrado o con procedencia relacional; un nombre igual NO es prueba
+  OK    S5 simulación (por defecto) termina bien
+  OK    S5 la simulación no borró nada
+  OK    S5 la simulación anuncia como PROPIOS solo los registrados y DTM-9100 (procedencia por id)
+  OK    S5 la simulación anuncia como AMBIGUOS el homónimo DTM-9101 y el interno DTM-9102
+  OK    S5 ejecución (cuentas NO) termina bien
+  OK    S5 se fueron los 9 programas, la reserva con procedencia (DTM-9100) y los 2 contratos de referencia
+  OK    S5 lo que colgaba de DTM-9100 también se fue (comisión y CxP)
+  OK    S5 CONTROL NEGATIVO: el contrato homónimo y el interno siguen ahí
+  OK    S5 CONTROL NEGATIVO: ventas, comisión, CxP, abono, obligación prevista y aviso de DTM-9101/9102 BYTE A BYTE idénticos
+  OK    S5 lo ajeno (cuentas, aliado, programa y contratos) sigue idéntico
+  OK    S5 el aliado registrado sin referencias ajenas se borró; el ajeno (9001) sigue
+  OK    S5 las cuentas sintéticas NO se borraron (borrar_cuentas = off)
+  OK    S5 ejecución con borrar_cuentas = on
+  OK    S5 solo se borraron las cuentas registradas (la cuenta propia queda) y el registro desaparece
+  OK    S5 tras limpiar dos veces, los contratos 9101/9102 y lo ajeno siguen idénticos
+  OK    S5 re-inicializar con contratos AMBIGUOS pendientes se detiene por COLISIÓN de ventas (no los pisa)
+  OK    S5 limpieza sin registro (base sin semilla) se niega sin borrar
+== S6 · un aliado registrado que algo AJENO sigue usando se CONSERVA (no se anula ninguna referencia ajena)
+  OK    S6 semilla
+  OK    S6 la limpieza termina bien
+  OK    S6 el aliado 46101 se CONSERVA (lo usa DTM-9200) y 46102 se borra
+  OK    S6 el contrato ajeno quedó byte a byte igual (no se anuló su aliado)
+  OK    S6 la simulación del informe lo anunció
+──────────
+seed_461 no destructiva: 39/39 comprobaciones OK, 0 fallos

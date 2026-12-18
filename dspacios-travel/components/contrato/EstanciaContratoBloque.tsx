@@ -28,7 +28,8 @@ export type EstanciaContratoVista = {
 
 const lista = <T,>(v: unknown): T[] => (Array.isArray(v) ? (v as T[]) : []);
 
-export function EstanciaContratoBloque({ estancia: e }: { estancia: EstanciaContratoVista }) {
+/** `mostrarImportes` (por defecto sí, vista interna): el documento del CLIENTE lo apaga — las noches adicionales son parte del paquete y NO muestran su propio precio (#461). */
+export function EstanciaContratoBloque({ estancia: e, mostrarImportes = true }: { estancia: EstanciaContratoVista; mostrarImportes?: boolean }) {
   const noches = lista<NocheFoto>(e.noches);
   const itinerario = lista<DiaFoto>(e.itinerario);
   const modalidad = ETIQUETA_MODALIDAD[e.modalidad_servicios as ModalidadServicios] ?? e.modalidad_servicios;
@@ -42,13 +43,15 @@ export function EstanciaContratoBloque({ estancia: e }: { estancia: EstanciaCont
       <p className="mt-1 text-xs text-gray-600">
         Entrada {formatFechaLarga(e.fecha_entrada)} · {e.noches_incluidas} noche(s) incluidas
         {e.noches_adicionales > 0 ? ` + ${e.noches_adicionales} adicional(es)` : ""} · Regreso {formatFechaLarga(e.fecha_regreso)}.
-        Precio base vigente para entradas del {formatFechaLarga(e.base_vigencia_desde)} al {formatFechaLarga(e.base_vigencia_hasta)}: {formatMoneda(e.precio_base, e.moneda)}.
+        {mostrarImportes
+          ? <>Precio base vigente para entradas del {formatFechaLarga(e.base_vigencia_desde)} al {formatFechaLarga(e.base_vigencia_hasta)}: {formatMoneda(e.precio_base, e.moneda)}.</>
+          : <>Tarifa vigente para entradas del {formatFechaLarga(e.base_vigencia_desde)} al {formatFechaLarga(e.base_vigencia_hasta)}.</>}
       </p>
       {noches.length > 0 && (
         <table className="mt-3 w-full text-xs">
           <thead>
             <tr className="text-left uppercase tracking-wide text-gray-400">
-              <th className="py-1 pr-2">Noche adicional</th><th className="py-1 pr-2">Vigencia aplicada</th><th className="py-1 pr-2">Se cobra</th><th className="py-1 text-right">Valor</th>
+              <th className="py-1 pr-2">Noche adicional</th><th className="py-1 pr-2">Vigencia aplicada</th><th className="py-1 pr-2">Se cobra</th>{mostrarImportes && <th className="py-1 text-right">Valor</th>}
             </tr>
           </thead>
           <tbody>
@@ -57,16 +60,18 @@ export function EstanciaContratoBloque({ estancia: e }: { estancia: EstanciaCont
                 <td className="py-1 pr-2">{formatFechaLarga(n.fecha)}</td>
                 <td className="py-1 pr-2 text-gray-500">{formatFechaLarga(n.vigencia_desde)} — {formatFechaLarga(n.vigencia_hasta)}</td>
                 <td className="py-1 pr-2 text-gray-500">{ETIQUETA_UNIDAD[n.unidad] ?? n.unidad}</td>
-                <td className="py-1 text-right tabular-nums">{formatMoneda(n.pvp_total, e.moneda)}</td>
+                {mostrarImportes && <td className="py-1 text-right tabular-nums">{formatMoneda(n.pvp_total, e.moneda)}</td>}
               </tr>
             ))}
           </tbody>
-          <tfoot>
-            <tr className="border-t border-gray-200 font-medium">
-              <td className="py-1" colSpan={3}>Total noches adicionales</td>
-              <td className="py-1 text-right tabular-nums">{formatMoneda(e.precio_noches, e.moneda)}</td>
-            </tr>
-          </tfoot>
+          {mostrarImportes && (
+            <tfoot>
+              <tr className="border-t border-gray-200 font-medium">
+                <td className="py-1" colSpan={3}>Total noches adicionales</td>
+                <td className="py-1 text-right tabular-nums">{formatMoneda(e.precio_noches, e.moneda)}</td>
+              </tr>
+            </tfoot>
+          )}
         </table>
       )}
       {itinerario.length > 0 && (

@@ -1,0 +1,16 @@
+ℹ fail 0
+ℹ pass 13
+ℹ tests 13
+✔ 0 % explícito del proveedor: la base incluye al niño pero la comisión B2B es 0 (0.1397ms)
+✔ USD con centavos: tarifa de niño 333,33 sigue la misma regla y se redondea al centavo (0.1687ms)
+✔ USD: mismos porcentajes con centavos (1.000 + 1.000 adultos, niño 500) (0.1574ms)
+✔ base requerida ausente (matriz de NETO): base null y, con % > 0, la reserva se bloquea (no $0) (0.2711ms)
+✔ caso del dueño (COP): 2 adultos 1.000.000 + 1 niño 500.000, base = tarifa − 20 %, 10 %, 50 % (2.0843ms)
+✔ dos niños: la base del niño se multiplica por la cantidad (0.1498ms)
+✔ falta la tarifa del niño en la matriz: no se inventa (la liquidación se rechaza) (0.2396ms)
+✔ modalidad PVP: el cliente paga el total y la misma comisión B2B queda pendiente (0.1837ms)
+✔ regla «impuesto» (monto fijo por persona): se aplica a cada pasajero cobrado, niño incluido (0.2492ms)
+✔ regla «ninguno»: toda la tarifa es comisionable, incluido el niño; no comisionable = 0 (0.1982ms)
+✔ solo adultos (sin niño): base 1.600.000, no comisionable 400.000, comisión B2B 80.000 (sin cambios) (0.1469ms)
+✔ trayectoria previa — matriz histórica de neto sin niños: base null, PVP sin cambios (0.1066ms)
+✔ trayectoria previa — modo salida con niño: el niño NO tiene tarifa de proveedor y no aporta base (sin cambios) (0.2669ms)
