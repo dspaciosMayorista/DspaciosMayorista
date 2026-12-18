@@ -3,6 +3,7 @@ import { notFound } from "next/navigation";
 import { createClient } from "@/lib/supabase/server";
 import { getProgramaDetalle } from "@/lib/programas";
 import { desdeDobleDetallePrograma } from "@/lib/tarifario/desdeDoble";
+import { tarifaPublica, MENSAJE_TARIFA_NO_DISPONIBLE } from "@/lib/programas/tarifaPublica461";
 import { cargarTablasPvp88 } from "@/lib/programas/estanciaHotelDatos88";
 import { esModoHotel } from "@/lib/programas/estanciaHotel88";
 import { desdeDobleHoteles } from "@/lib/programas/precioReserva57";
@@ -202,6 +203,7 @@ export default async function ProgramaVitrinaPage({ params }: { params: Promise<
         {det.salidas.length > 0 && (
           <section>
             <h2 className="mb-3 text-xl font-semibold text-gray-900">Salidas y precios por persona ({moneda})</h2>
+            {det.tarifaPublicaNoDisponible && <p role="status" data-testid="tarifa-no-disponible" className="mb-3 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-800">{MENSAJE_TARIFA_NO_DISPONIBLE}</p>}
             <div className="overflow-x-auto rounded-xl border border-gray-200 bg-white">
               <table className="w-full min-w-[640px] text-sm">
                 <thead>
@@ -233,7 +235,7 @@ export default async function ProgramaVitrinaPage({ params }: { params: Promise<
                         const pr = s.precios.find((p) => p.acomodacion === a);
                         return (
                           <td key={a} className="px-4 py-3 text-right tabular-nums" style={{ color: "var(--brand-primary)" }}>
-                            {s.bajo_solicitud ? "A solicitud" : pr?.pvp != null ? formatMoneda(pr.pvp, moneda) : "—"}
+                            {s.bajo_solicitud ? "A solicitud" : tarifaPublica(pr) != null ? formatMoneda(tarifaPublica(pr) as number, moneda) : "—"}
                           </td>
                         );
                       })}
@@ -249,6 +251,7 @@ export default async function ProgramaVitrinaPage({ params }: { params: Promise<
         {det.categorias.length > 0 && (
           <section>
             <h2 className="mb-3 text-xl font-semibold text-gray-900">Precios por persona ({moneda})</h2>
+            {det.tarifaPublicaNoDisponible && <p role="status" data-testid="tarifa-no-disponible" className="mb-3 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-800">{MENSAJE_TARIFA_NO_DISPONIBLE}</p>}
             <div className="overflow-x-auto rounded-xl border border-gray-200 bg-white">
               <table className="w-full min-w-[640px] text-sm">
                 <thead>
@@ -276,7 +279,7 @@ export default async function ProgramaVitrinaPage({ params }: { params: Promise<
                           const pr = precioDe(a);
                           return (
                             <td key={a} className="px-4 py-3 text-right tabular-nums" style={{ color: "var(--brand-primary)" }}>
-                              {pr?.bajo_solicitud ? "A solicitud" : pr?.pvp != null ? formatMoneda(pr.pvp, moneda) : "—"}
+                              {pr?.bajo_solicitud ? "A solicitud" : tarifaPublica(pr) != null ? formatMoneda(tarifaPublica(pr) as number, moneda) : "—"}
                             </td>
                           );
                         })}

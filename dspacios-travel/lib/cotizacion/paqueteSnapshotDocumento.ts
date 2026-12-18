@@ -5,6 +5,8 @@
 import { netoTotalExigibleDeDetalle, leerPlanB2BDePayload, terminosNetoAjusteDePlanB2B } from "@/lib/cotizacion/asistidaB2B";
 import { snapshotPaqueteDePayload, type SnapshotPaquete } from "@/lib/cotizacion/tarifaPaquete";
 import type { TerminosLiquidacionNeto } from "@/lib/contrato/efectoAjusteRedondeoNeto";
+import type { EvidenciaNetoPrograma } from "@/lib/contrato/netoPrograma";
+import { evidenciaClasesDeJson } from "@/lib/programas/evidenciaClases461";
 
 type DetalleSnapshot = { paqueteSnapshot?: SnapshotPaquete | null; b2bExterno?: { netoTotalExigible?: number } };
 // El cliente tipado de Supabase hace la inferencia infinita en un parámetro estructural: se tipa lo mínimo que se usa.
@@ -44,4 +46,29 @@ export function terminosNetoAjusteDelDocumento(payload: unknown): TerminosLiquid
 export async function terminosNetoAjusteDelDocumentoPublico(sb: SelectPayload, token: string): Promise<TerminosLiquidacionNeto | null> {
   const { data } = (await sb.from("cotizaciones").select("payload").eq("share_token", token).maybeSingle()) as { data: { payload: unknown } | null };
   return terminosNetoAjusteDelDocumento(data?.payload ?? null);
+}
+
+/**
+ * #461 (ronda 16) — evidencia congelada para repartir el NETO de una cotización de PROGRAMA por clase de pasajero (`payload.evidenciaNeto`, guardada por `guardarCotizacionPrograma` con lo que el servidor liquidó:
+ * base comisionable y comisión del programa, participación en la ganancia de los servicios, % efectivo y regla del programa). Solo servidor; el documento recibe únicamente tarifas derivadas, nunca estos importes.
+ * Cualquier forma inesperada → null (el documento muestra el total exacto, sin tarifas inventadas).
+ */
+export function evidenciaNetoDelPayload(payload: unknown): EvidenciaNetoPrograma | null {
+  const ev = (payload as { evidenciaNeto?: Record<string, unknown> } | null)?.evidenciaNeto;
+  if (!ev || typeof ev !== "object") return null;
+  const entero = (v: unknown) => (Number.isSafeInteger(v) && (v as number) >= 0 ? (v as number) : null);
+  const base = entero(ev.baseCentavos), comision = entero(ev.comisionCentavos), serv = ev.comisionServiciosCentavos == null ? 0 : entero(ev.comisionServiciosCentavos);
+  const pct = Number(ev.pctEfectivo);
+  const r = ev.regla as { modo?: unknown; valor?: unknown } | null | undefined;
+  const regla = r && (r.modo === "pct" || r.modo === "impuesto" || r.modo === "ninguno") && Number.isFinite(Number(r.valor)) ? { modo: r.modo as "pct" | "impuesto" | "ninguno", valor: Number(r.valor) } : null;
+  if (base == null || comision == null || serv == null || !Number.isFinite(pct)) return null;
+  // Evidencia congelada por clase (ronda 16b): solo se acepta completa y bien formada; si no, el documento usa lo de siempre (regla) o el total exacto.
+  const cong = (ev as { clases?: unknown }).clases !== undefined ? evidenciaClasesDeJson({ v: 1, clases: (ev as { clases?: unknown }).clases, noches: (ev as { nochesBase?: unknown }).nochesBase ?? null }) : null;
+  return { baseCentavos: base, comisionCentavos: comision, comisionServiciosCentavos: serv, pctEfectivo: pct, regla, ...(cong ? { clases: cong.clases, nochesBase: cong.nochesBase } : {}) };
+}
+
+/** Enlace público (`/cot/[token]`): relee el payload SOLO por el mismo `share_token`, nunca lo expone. */
+export async function evidenciaNetoDelDocumentoPublico(sb: SelectPayload, token: string): Promise<EvidenciaNetoPrograma | null> {
+  const { data } = (await sb.from("cotizaciones").select("payload").eq("share_token", token).maybeSingle()) as { data: { payload: unknown } | null };
+  return evidenciaNetoDelPayload(data?.payload ?? null);
 }

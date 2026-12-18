@@ -166,6 +166,13 @@ export default async function CotizacionDetallePage({
   // #461: cotización de PROGRAMA (B2B/B2C): se convierte en contrato por la reserva interna de siempre, precargada con lo cotizado (la compuerta de precio y la comisión B2B se recalculan allí).
   const esPrograma = c.tipo === "programa";
   const programaCotizado = esPrograma ? Number((c.payload as { programaCotizacion?: { programaId?: number } } | null)?.programaCotizacion?.programaId) || null : null;
+  // #461: interés expresado por el visitante anónimo («Me interesa» en /cot/[token]) y su mensaje. La tabla es de lectura cerrada (service_role): se lee SOLO después de la comprobación de tenant de arriba,
+  // y solo para la cotización de Programa abierta/convertida de esta página.
+  // (La tabla de la migración 371 aún no está en types/database.ts: acceso sin tipo, como `avisos.cotizacion_id`; se quita al regenerar el esquema.)
+  const { data: interesPrograma } = (esPrograma && process.env.SUPABASE_SERVICE_ROLE_KEY
+    ? await (createAdminClient() as unknown as { from: (t: string) => { select: (c: string) => { eq: (a: string, b: number) => { maybeSingle: () => Promise<{ data: { creado_en: string; mensaje: string | null } | null }> } } } })
+        .from("cotizacion_programa_intereses").select("creado_en, mensaje").eq("cotizacion_id", c.id).maybeSingle()
+    : { data: null });
   // Abierta con la salida ya pasada (día de negocio de Bogotá): no se continúa ni se convierte; se muestra como tal en vez de «abierta».
   const salidaPasada = abiertaConSalidaPasada(c, hoyBogota());
   const moneda = c.moneda ?? "COP";
@@ -528,6 +535,18 @@ export default async function CotizacionDetallePage({
           trmAutoritativa={congeladoCot?.trm_autoritativa ?? null}
           pagos={(pagosPrevios ?? []) as PagoPrevioUI[]}
         />
+      )}
+
+      {interesPrograma && (
+        <div className="mt-8 rounded-xl border border-emerald-200 bg-emerald-50 p-4" data-testid="interes-cotizacion">
+          <p className="text-sm font-semibold text-emerald-800">El visitante expresó interés en esta cotización</p>
+          <p className="mt-1 text-xs text-emerald-700">
+            {new Date(interesPrograma.creado_en).toLocaleString("es-CO", { timeZone: "America/Bogota", dateStyle: "long", timeStyle: "short" })}
+          </p>
+          <p className="mt-2 whitespace-pre-line text-sm text-gray-800" data-testid="interes-mensaje">
+            {interesPrograma.mensaje ? interesPrograma.mensaje : <span className="text-gray-500">Sin mensaje.</span>}
+          </p>
+        </div>
       )}
 
       <div className="mt-8 rounded-xl border border-gray-200 bg-white p-5">

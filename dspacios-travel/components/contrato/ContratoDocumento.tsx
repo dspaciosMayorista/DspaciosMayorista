@@ -47,7 +47,7 @@ import { formatoExacto, repartoPorPersona } from "@/lib/contrato/repartoTarifa";
 import { resumenAplicable } from "@/lib/cotizacion/resumenPrecios";
 import { ResumenPreciosCliente } from "@/components/contrato/ResumenPreciosCliente";
 import { ServiciosIncluidos } from "@/components/contrato/ServiciosIncluidos";
-import { serviciosDeDocumento } from "@/lib/contrato/serviciosDocumento";
+import { serviciosDeDocumento, leerLineaServicio } from "@/lib/contrato/serviciosDocumento";
 
 // Incluye / No incluye guardado como texto (una línea por ítem) → viñetas. Mismo criterio que `lineasTexto` de la comparativa.
 const lineasTextoDoc = (t?: string | null) => (t || "").split(/\r?\n|·|;/).map((x) => x.replace(/^[-•*\s]+/, "").trim()).filter(Boolean);
@@ -390,7 +390,8 @@ export function ContratoDocumento({
     ? presentarPaquetePrograma({
         tipoPaquete: (venta as { tipo_paquete?: string | null }).tipo_paquete,
         items: alojPersonasSinNG,
-        hayLineasNoAtribuibles: servicioItems.length > 0 || lineasVuelo.length > 0 || alojPersonasSinNG.length !== alojItemsPorPersona.length || alojItemsTotal.some((it) => !esLineaNoche(it)),
+        servicios: servicioItems.map((it) => ({ centavos: centDoc(valorVisibleContratoItem(it)), pax: leerLineaServicio(it.descripcion ?? "")?.pax ?? null })),
+        hayLineasNoAtribuibles: lineasVuelo.length > 0 || alojPersonasSinNG.length !== alojItemsPorPersona.length || alojItemsTotal.some((it) => !esLineaNoche(it)),
         noches: nochesDeFoto,
         hayNoches: alojItemsTotal.length > 0,
         neto: esNeto,

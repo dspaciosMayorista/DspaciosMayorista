@@ -19,7 +19,7 @@ import { PaginaImprimibleComparativa } from "@/lib/cotizacion/comparativaDocumen
 import { hoyBogota } from "@/lib/cotizacion/vigencia";
 import { netoTotalExigibleDeDetalle } from "@/lib/cotizacion/asistidaB2B";
 import type { SnapshotPaquete } from "@/lib/cotizacion/tarifaPaquete";
-import { snapshotDelDocumento, terminosNetoAjusteDelDocumento } from "@/lib/cotizacion/paqueteSnapshotDocumento";
+import { snapshotDelDocumento, terminosNetoAjusteDelDocumento, evidenciaNetoDelPayload } from "@/lib/cotizacion/paqueteSnapshotDocumento";
 import { cargarAgenciaDeCotizacion } from "@/lib/cotizacion/agenciaCotizacion";
 import { logoParaDocumentoPorId, type AdminLogo } from "@/lib/aliados/logoServidor";
 import { createAdminClient } from "@/lib/supabase/admin";
@@ -192,6 +192,7 @@ export default async function CotizacionImprimiblePage({
   // para esta misma página) — para trasladar el efecto del ajuste de redondeo (#120) con la MISMA liquidación
   // que calculó `netoTotalExigible`, nunca una razón aproximada.
   const terminosNetoAjuste = terminosNetoAjusteDelDocumento(cot.payload);
+  const evidenciaNetoPrograma = cot.tipo === "programa" && netoTotalExigible != null ? evidenciaNetoDelPayload(cot.payload) : null;
 
   return (
     <div className="min-h-screen bg-gray-100 py-6">
@@ -212,6 +213,7 @@ export default async function CotizacionImprimiblePage({
             vigenciaHasta={cot.vigencia_hasta}
             netoTotalExigible={netoTotalExigible}
             terminosNetoAjuste={terminosNetoAjuste}
+            evidenciaNetoPrograma={evidenciaNetoPrograma}
             agencia={agencia}
             logoAliado={logoAliado}
             incluye={d.incluye ?? null}

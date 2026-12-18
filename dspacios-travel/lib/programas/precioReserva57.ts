@@ -39,11 +39,13 @@ import {
   calcularPvpAcomodacionSalida,
   pvpPrograma,
   resolverValorReglaAcomodacion,
+  ventaAsistenciaDiariaPersona,
   type ModalidadMk,
   type ModoBaseComisionable,
   type PvpOpciones,
 } from "../calc/programaPrecio.ts";
 import { paxDeAcomodacion } from "../acomodaciones.ts";
+import { ventaAsistenciaPublicaPersona, type ConfigAsistenciaPublica } from "./asistenciaPublica461.ts";
 import {
   CLAVES_TARIFA,
   liquidarNochesAdicionales,
@@ -806,6 +808,8 @@ export type FilaBasePvp = {
   modalidad: ModalidadServicios;
   bajoSolicitud: boolean;
   pvp: PorAcom;
+  /** Tarifa PÚBLICA por persona: `pvp` + la asistencia por día del programa (si aplica). Solo para mostrar; los cálculos usan `pvp`. */
+  pvpPublico?: PorAcom;
 };
 
 /** Lo que viaja al navegador (ficha y formulario): PVP y vigencias, JAMÁS un neto. */
@@ -813,6 +817,12 @@ export type TablaHotelPvp = {
   hotel: HotelEstancia;
   base: FilaBasePvp[];
   noches: NocheTarifaPvp[];
+  /** La reserva suma un día de asistencia médica por persona por cada noche adicional (precio propio del programa): la ficha lo avisa en lugar de sumarlo a la tarifa de noche. */
+  asistenciaPorNocheAdicional?: boolean;
+  /** Ronda 18: algún servicio obligatorio (no asistencia) se liquida por noche o por día: cada noche adicional lo suma otra vez; se detalla en la cotización. */
+  serviciosObligatoriosPorNocheAdicional?: boolean;
+  /** La configuración de asistencia no se pudo leer o resolver: la tarifa pública NO tiene importe (`pvpPublico` null). */
+  tarifaPublicaNoDisponible?: boolean;
 };
 
 /** PVP por persona de la estancia incluida, por la regla única (`precioUnitarioSalida`). */
@@ -823,14 +833,40 @@ function pvpBase(programa: ProgramaPrecioCabecera, fila: BaseHotelFila): PorAcom
   return pvp;
 }
 
-export function construirTablaHotelPvp(programa: ProgramaPrecioCabecera, hotel: HotelEstancia, base: readonly BaseHotelFila[], noches: readonly NocheTarifaFila[]): TablaHotelPvp {
+/**
+ * Tarifa PÚBLICA por persona = tarifa del programa + lo que la reserva suma por asistencia (`extra`, ver `ventaAsistenciaPublicaPersona`: la asistencia por día, o la venta del servicio de asistencia obligatorio, o 0 si ya va
+ * incluida), con MK y fee del programa UNA sola vez. `pvp` (la tarifa del programa sin asistencia) NO cambia: es la base de todo cálculo y de la conciliación de la reserva.
+ * `null` = SIN importe publicable: sin precio (a solicitud) o configuración de asistencia que no se pudo leer/resolver (falla cerrado: nunca un número adivinado).
+ */
+export function pvpPublicoConAsistencia(pvp: N, extra: number | null): number | null {
+  if (pvp == null || extra == null) return null;
+  return Math.round((Number(pvp) + extra) * 100) / 100;
+}
+
+export function construirTablaHotelPvp(
+  programa: ProgramaPrecioCabecera, hotel: HotelEstancia, base: readonly BaseHotelFila[], noches: readonly NocheTarifaFila[],
+  /** Configuración de asistencia del programa (resuelta en el servidor) y noches de la estancia incluida. Sin ella: asistencia por día de General. */
+  asistencia: { cfg: ConfigAsistenciaPublica; noches: number | null } = { cfg: { tipo: "sin_configuracion" }, noches: null },
+): TablaHotelPvp {
+  let noDisponible = false;
+  const publico = (pvp: PorAcom, f: { desde: string; hasta: string }): PorAcom => {
+    const o = { ...pvp };
+    const extra = ventaAsistenciaPublicaPersona(asistencia.cfg, programa, { desde: f.desde, hasta: f.hasta, dias: programa.dias, noches: asistencia.noches });
+    if (extra == null) noDisponible = true;
+    for (const k of CLAVES_TARIFA) o[k] = pvpPublicoConAsistencia(pvp[k], extra);
+    return o;
+  };
   return {
     // El proveedor del hotel es interno (la CxP lo resuelve el servidor): no viaja al navegador.
     hotel: { ...hotel, proveedorId: null },
     base: base
       .filter((f) => f.hotelId === hotel.id)
-      .map((f) => ({ id: f.id, desde: f.desde, hasta: f.hasta, modalidad: f.modalidad, bajoSolicitud: f.bajoSolicitud, pvp: soloCompatibles(hotel, pvpBase(programa, f)) })), // filas antiguas con una acomodación que el hotel ya no admite no se publican
+      .map((f) => { const pvp = soloCompatibles(hotel, pvpBase(programa, f)); return { id: f.id, desde: f.desde, hasta: f.hasta, modalidad: f.modalidad, bajoSolicitud: f.bajoSolicitud, pvp, pvpPublico: publico(pvp, f) }; }), // filas antiguas con una acomodación que el hotel ya no admite no se publican
     noches: tarifasNocheConPvp(programa, noches.filter((f) => f.hotelId === hotel.id), hotel.proveedorId).map(sinNeto).map((n) => ({ ...n, pvp: soloCompatibles(hotel, n.pvp) })),
+    // Sin tarifa publicable (alguna oferta «no disponible») no se afirma que la tarifa incluya nada.
+    asistenciaPorNocheAdicional: !noDisponible && (asistencia.cfg.tipo === "sin_configuracion" ? ventaAsistenciaDiariaPersona(programa, 1) > 0 : asistencia.cfg.tipo === "obligatoria" && (asistencia.cfg.catalogo.liquidacion === "noche" || asistencia.cfg.catalogo.liquidacion === "dia")),
+    serviciosObligatoriosPorNocheAdicional: !noDisponible && (asistencia.cfg.otros ?? []).some((o) => o.catalogo.liquidacion === "noche" || o.catalogo.liquidacion === "dia") || undefined,
+    tarifaPublicaNoDisponible: noDisponible || undefined,
   };
 }
 
@@ -841,7 +877,7 @@ export function construirTablaHotelPvp(programa: ProgramaPrecioCabecera, hotel: 
  */
 export function desdeDobleHoteles(tablas: readonly TablaHotelPvp[]): number | null {
   const v = tablas
-    .flatMap((t) => t.base.filter((f) => !f.bajoSolicitud).map((f) => f.pvp.doble))
+    .flatMap((t) => t.base.filter((f) => !f.bajoSolicitud).map((f) => (f.pvpPublico !== undefined ? f.pvpPublico : f.pvp).doble))
     .filter((x): x is number => typeof x === "number" && Number.isFinite(x) && x > 0);
   return v.length ? Math.min(...v) : null;
 }

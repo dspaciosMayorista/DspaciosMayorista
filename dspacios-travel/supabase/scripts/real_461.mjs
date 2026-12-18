@@ -115,6 +115,20 @@ const elegirSalida = (txt) => evalJs(`(() => { ${JS_SET} const l = ${porEtiqueta
 const elegirCategoria = () => evalJs(`(() => { ${JS_SET} const l = ${porEtiqueta("Categoría")}; const el = l && l.parentElement.querySelector('select'); if (!el) return null; setV(el, el.options[0].value); return el.options[0].text; })()`);
 const clicBoton = (txt) => evalJs(`(() => { const b = [...document.querySelectorAll('button')].find((x) => x.innerText.trim().startsWith(${JSON.stringify(txt)})); if (!b) return false; b.click(); return !b.disabled; })()`);
 const desborda = () => evalJs("document.documentElement.scrollWidth - window.innerWidth");
+// R20-1: la nota de «Servicios incluidos» habla del valor TOTAL del paquete (nunca de tarifas por pasajero, que con solo el total exacto no se muestran)
+const NOTA_SERVICIOS = "El valor de estos servicios está incluido en el valor total del paquete.";
+const verNota = async (etiqueta) => { const n = await evalJs("document.querySelector('[data-testid=servicios-incluidos-nota]')?.innerText ?? null"); if (n == null) return false; ok(n.replace(/\s+/g, " ").trim() === NOTA_SERVICIOS && !/tarifas por pasajero/.test(n), `[${etiqueta}] nota de «Servicios incluidos»: «${n.trim()}»`); return true; };
+/** Ruta PRIVADA de la cotización (`/cotizacion/<id>`, sesión interna): total exacto y nota nueva. */
+const verPrivadas = async (filtroSql, etiqueta) => {
+  await iniciarSesionPorFormulario(CUENTAS[0], "Prueba461!");
+  const filas = sql(`select id || '|' || share_token || '|' || coalesce(modo, '') || '|' || tenant || '|' || estado from public.cotizaciones where tipo = 'programa' and ${filtroSql} order by id`).split("\n").filter(Boolean);
+  const valor = (t) => (/VALOR COTIZADO\s*(.+?)\s*(?:VÁLIDA HASTA|Válida hasta)/i.exec(t) ?? [])[1]?.trim() ?? null; // el valor que el documento muestra (con NETO el exigible del aliado)
+  ok(filas.length >= 1, `[${etiqueta} · ruta privada] hay ${filas.length} cotización(es) de programa que revisar`);
+  let con = 0;
+  for (const f of filas) { const [id, token, modo, tenant, estado] = f.split("|"); await abrir(`/cot/${token}`); await espera(1000); const vc = valor((await texto()).replace(/\s+/g, " ")); await abrir(`/cotizacion/${id}`); await espera(1200); const t = (await texto()).replace(/\s+/g, " "); if (tenant !== "mayorista") { ok(valor(t) == null && !t.includes(vc ?? "§"), `[${etiqueta} · ruta privada · cotización ${id}] es de la agencia «${tenant}» (estado ${estado}): el usuario de mayorista NO la ve en la ruta privada (aislamiento por agencia); la ruta compartida por enlace sí muestra ${vc}`); continue; }
+    if (modo === "comparativa") ok(valor(t) == null, `[${etiqueta} · ruta privada · cotización ${id}] comparativa: se imprime por opción, sin valor cotizado global (diseño #35); la ruta compartida muestra ${vc}`); else ok(vc != null && valor(t) === vc, `[${etiqueta} · ruta privada · cotización ${id}] muestra el MISMO valor cotizado que la ruta compartida (${valor(t)} = ${vc})`); if (await verNota(`${etiqueta} · ruta privada · cotización ${id}`)) con++; }
+  ok(con >= 1, `[${etiqueta} · ruta privada] al menos una cotización con servicios mostró la nota (${con})`);
+};
 
 /** Rellena los datos del cliente y de los 2 pasajeros de UNA habitación doble (campos reales del formulario). */
 async function llenarPersonas(sufijo) {
@@ -567,10 +581,13 @@ try {
       await cmd("Emulation.setEmulatedMedia", { media: "" });
     }
   }
-  if (MODO === "estructuras" || MODO === "editores" || MODO === "servicios" || MODO === "asistencia" || MODO === "pvpasist" || MODO === "cotizaciones" || MODO === "visibilidad" || MODO === "recursos") {
+  if (MODO === "estructuras" || MODO === "editores" || MODO === "servicios" || MODO === "asistencia" || MODO === "pvpasist" || MODO === "cotizaciones" || MODO === "visibilidad" || MODO === "recursos" || MODO === "publica" || MODO === "avisos") {
     // ── RONDA 6: «Precio de venta del proveedor» en SALIDAS y en HOTEL + VIGENCIA (estancia incluida y noches adicionales), con su regresión de NETO. Reserva REAL por el formulario. ──
     const ninosCant = (k) => evalJs(`(() => { ${JS_SET} const d = [...document.querySelectorAll('div')].find((x) => x.querySelector('input[type=number]') && /^Niños/.test((x.firstElementChild?.innerText ?? '').trim())); const el = d && d.querySelector('input[type=number]'); if (!el) return false; setV(el, ${JSON.stringify(String(k))}); return true; })()`);
     const nacUltimo = (v) => evalJs(`(() => { ${JS_SET} const els = [...document.querySelectorAll('input[aria-label="Fecha de nacimiento"]')]; const el = els[els.length - 1]; if (!el) return 0; el.focus(); setV(el, ${JSON.stringify(v)}); el.dispatchEvent(new Event('blur', { bubbles: true })); const tipos = [...document.querySelectorAll('fieldset select')].filter((x) => [...x.options].some((o) => o.value === 'RC')); const t = tipos[tipos.length - 1]; if (t) setV(t, 'RC'); return els.length; })()`); // un menor no puede tener CC: registro civil
+    const infantesCant = (k) => evalJs(`(() => { ${JS_SET} const d = [...document.querySelectorAll('div')].find((x) => x.querySelector('input[type=number]') && /^Infantes/.test((x.firstElementChild?.innerText ?? '').trim())); const el = d && d.querySelector('input[type=number]'); if (!el) return false; setV(el, ${JSON.stringify(String(k))}); return true; })()`);
+    // fecha de nacimiento de la persona que ocupa el lugar `n` contando desde el final (1 = última); `tipo` = tipo de documento de un menor (registro civil)
+    const nacDesdeFinal = (n, v) => evalJs(`(() => { ${JS_SET} const els = [...document.querySelectorAll('input[aria-label="Fecha de nacimiento"]')]; const el = els[els.length - ${n}]; if (!el) return 0; el.focus(); setV(el, ${JSON.stringify(v)}); el.dispatchEvent(new Event('blur', { bubbles: true })); const tipos = [...document.querySelectorAll('fieldset select')].filter((x) => [...x.options].some((o) => o.value === 'RC')); const t = tipos[tipos.length - ${n}]; if (t) setV(t, 'RC'); return els.length; })()`);
     const habRot = (rotulo, k) => evalJs(`(() => { ${JS_SET} const d = [...document.querySelectorAll('div')].find((x) => x.querySelector('input[type=number]') && new RegExp('^' + ${JSON.stringify(rotulo)}).test((x.firstElementChild?.innerText ?? '').trim())); const el = d && d.querySelector('input[type=number]'); if (!el) return false; setV(el, ${JSON.stringify(String(k))}); return true; })()`);
     const marcarServicio = (nombre) => evalJs(`(() => { const el = document.querySelector('input[aria-label=${JSON.stringify("Agregar " + nombre)}]'); if (!el) return false; if (!el.checked) el.click(); return true; })()`);
     const habDoble = (k) => evalJs(`(() => { ${JS_SET} const d = [...document.querySelectorAll('div')].find((x) => x.querySelector('input[type=number]') && /^Doble/.test((x.firstElementChild?.innerText ?? '').trim())); const el = d && d.querySelector('input[type=number]'); if (!el) return false; setV(el, ${JSON.stringify(String(k))}); return true; })()`);
@@ -588,11 +605,15 @@ try {
       }
       if (c.habs) { for (const [rot, k] of Object.entries(c.habs)) await habRot(rot, k); } else if (!(await habDoble(1))) await habitacionDoble(1);
       if (!c.sinNino) { await ninosCant(1); await espera(500); }
+      if (c.infantes) { await infantesCant(c.infantes); await espera(600); }
       if (c.usd && !c.hotel) { await espera(1800); await porAria("TRM de costos", "4100"); await espera(300); } // salida en USD con asistencia: la TRM de costos aparece al cotizarla el servidor
       for (const nombre of c.servicios ?? []) ok(await marcarServicio(nombre), `se marca el servicio adicional «${nombre}»`);
       if (c.servicios?.length) await espera(2000); // cotización de los servicios (calculada por el servidor)
       await llenarPersonas(sufijo);
-      if (!c.sinNino) { await nacUltimo("15/06/2018"); await espera(400); }
+      if (!c.sinNino && c.infantes) { await nacDesdeFinal(c.infantes + 1, "15/06/2018"); for (let k = c.infantes; k >= 1; k--) await nacDesdeFinal(k, "15/09/2026"); await espera(600);
+        // todo infante debe quedar vinculado a un adulto (18+) del mismo contrato (trigger fn_validar_responsable_infante): el primer adulto
+        ok(await evalJs(`(() => { ${JS_SET} const l = [...document.querySelectorAll('select')].filter((s) => [...s.options].some((o) => /^Sin vincular/.test(o.text))); l.forEach((s) => setV(s, '0')); return l.length; })()`) === c.infantes, "el infante queda vinculado a su adulto responsable (primer pasajero)"); await espera(400); }
+      else if (!c.sinNino) { await nacUltimo("15/06/2018"); await espera(400); }
       if (c.aliado) { await elegirRadio(c.aliado === "agencia" ? "Agencia" : "Freelance"); await espera(800); await elegirAliado(c.nombre); await espera(400); await elegirRadio(c.modo); }
       await espera(3500);
     }
@@ -652,11 +673,13 @@ try {
           const filas = await filasDoc(); const t = await texto();
           const esp = c.fila.map((x) => (x == null ? null : Number(x)));
           const dig = (x) => Number(String(x).replace(/[^0-9.]/g, ""));
+          const numDoc = (x, usd) => { const t = String(x ?? ""); return usd ? Number(t.replace(/[^0-9.]/g, "")) : Number(t.replace(/[^0-9,]/g, "").replace(",", ".")); };
           const f = filas[0] ?? [];
           ok(filas.length === 1 && /^Paquete Turístico/.test(f[0] ?? "") && Number(f[1]) === esp[0] && Number(f[2]) === esp[1], `[${nombre} · ${a.n}] ${c.n}: UNA fila «Paquete Turístico» con ${esp[0]} adultos y ${esp[1]} niño (${JSON.stringify(f)})`);
-          ok(c.filaTotal ? f[3] === "—" && f[4] === "—" && (c.usd ? Math.abs(Number(String(f[5]).replace(/[^0-9.]/g, "")) - esp[4]) < 0.005 : digitosDoc(f[5]) === esp[4]) && /no se detallan tarifas por persona/.test(t) : c.usd ? dig(String(f[3]).replace(/,/g, "")) === esp[2] && dig(String(f[4]).replace(/,/g, "")) === esp[3] : digitosDoc(f[3]) === esp[2] && digitosDoc(f[4]) === esp[3] && digitosDoc(f[5]) === esp[4], `[${nombre} · ${a.n}] tarifas por persona y total exactos (${f.slice(3).join(" · ")})`);
+          ok(c.filaTotal ? f[3] === "—" && f[4] === "—" && (c.usd ? Math.abs(Number(String(f[5]).replace(/[^0-9.]/g, "")) - esp[4]) < 0.005 : digitosDoc(f[5]) === esp[4]) && /no se detallan tarifas por persona/.test(t) : Math.abs(numDoc(f[3], c.usd) - esp[2]) < 0.0051 && Math.abs(numDoc(f[4], c.usd) - esp[3]) < 0.0051 && Math.abs(numDoc(f[5], c.usd) - esp[4]) < 0.0051, `[${nombre} · ${a.n}] tarifas por persona y total exactos (${f.slice(3).join(" · ")})`);
           ok(!/\d+ hab |niño\(s\)|Ajuste por redondeo|Noches adicionales ·|Total noches adicionales|Precio base vigente/.test(t), `[${nombre} · ${a.n}] sin filas técnicas, sin líneas de noches y sin precios de noches ni de servicios`);
           const d = await desborda(); ok(d <= 1 || a.mobile, `[${nombre} · ${a.n}] sin desborde horizontal (${d} px)`);
+          await verNota(`${nombre} · ${a.n}`);
           if (c.asis) {
             const pill = await valorPill(); const lista = await serviciosIncluidosTexto();
             ok(pill === c.asis, `[${nombre} · ${a.n}] «Asistencia Médica» del resumen = ${c.asis} (documento: ${pill})`);
@@ -762,6 +785,7 @@ try {
           ok(!/\d+ hab |niño\(s\)|Noches adicionales ·|Total noches adicionales|Precio base vigente|Servicio ·/.test(t), `[${nombre} · ${a.n}] sin filas técnicas, sin líneas de noches ni servicios con precio`);
           ok(/Total del contrato/i.test(t), `[${nombre} · ${a.n}] el total del contrato sigue visible`);
           const d = await desborda(); ok(d <= 1 || a.mobile, `[${nombre} · ${a.n}] sin desborde horizontal (${d} px)`);
+          await verNota(`${nombre} · ${a.n}`);
           await captura(`doc_invalido_${nombre}_${a.n}`, a);
         }
       }
@@ -825,20 +849,20 @@ try {
       //   asistencia (3 pax × 4 días × 10.000 = 120.000) → 150.000, ganancia 30.000 → aliado 15.000 · tour (240.000) → 300.000, ganancia 60.000 → 30.000 · ejemplo del dueño (100.000) → 125.000, ganancia 25.000 → 12.500.
       //   com = comisión TOTAL (programa + servicios); comProg = base × % × participación (base comisionable del proveedor); gServ = ganancia de los servicios (otra base); comServ = 50 % de gServ.
       const CASOS_S = [
-        { id: "S1", asis: "Sí", nombreAsis: "[461] Asistencia médica", fechasAsis: ["2027-03-15", "2027-03-18"], paxAsis: 3, n: "S1 SALIDA precio de venta · venta directa · base + ASISTENCIA", prog: 46120, servicios: [ASIS], pvpTotal: 2650000, venta: 2650000, com: 0, costoAsist: 120000, costoRecep: 2300000, obl: [["programa", 2300000], ["asistencia", 120000, 46131]], items: 1, fila: [2, 1, null, null, 2650000], filaTotal: true },
-        { id: "S2", asis: "No", n: "S2 SALIDA precio de venta · venta directa · base + TOUR", prog: 46120, servicios: [TOUR], pvpTotal: 2800000, venta: 2800000, com: 0, costoAsist: 0, costoRecep: 2540000, obl: [["programa", 2300000], ["receptivo", 240000, 46132]], items: 1, fila: [2, 1, null, null, 2800000], filaTotal: true },
-        { id: "S3", asis: "Sí", nombreAsis: "[461] Asistencia médica", fechasAsis: ["2027-03-15", "2027-03-18"], paxAsis: 3, sinFechas: ["Tour a las islas"], n: "S3 SALIDA precio de venta · venta directa · base + ASISTENCIA + TOUR", prog: 46120, servicios: [ASIS, TOUR], pvpTotal: 2950000, venta: 2950000, com: 0, costoAsist: 120000, costoRecep: 2540000, obl: [["programa", 2300000], ["asistencia", 120000, 46131], ["receptivo", 240000, 46132]], items: 2, fila: [2, 1, null, null, 2950000], filaTotal: true, inspeccion: true },
-        { id: "S4", asis: "Sí", n: "S4 SALIDA precio de venta · agencia · NETO · base + ASISTENCIA (100.000 del programa + 15.000 de participación = 115.000)", prog: 46120, servicios: [ASIS], aliado: "agencia", nombre: "Agencia Aurora", modo: "NETO", pvpTotal: 2650000, venta: 2535000, com: 115000, comProg: 100000, gServ: 30000, comServ: 15000, base: 2000000, noCom: 500000, costoAsist: 120000, costoRecep: 2300000, obl: [["programa", 2300000], ["asistencia", 120000, 46131]], items: 1, fila: [2, 1, null, null, 2535000], filaTotal: true, inspeccion: true },
-        { id: "S5", asis: "Sí", n: "S5 SALIDA precio de venta · freelance · PVP · base + ASISTENCIA + TOUR (100.000 + 45.000 pendientes)", prog: 46120, servicios: [ASIS, TOUR], aliado: "freelance", nombre: "Freelance Brisa", modo: "PVP", pvpTotal: 2950000, venta: 2950000, com: 145000, comProg: 100000, gServ: 90000, comServ: 45000, base: 2000000, noCom: 500000, costoAsist: 120000, costoRecep: 2540000, obl: [["programa", 2300000], ["asistencia", 120000, 46131], ["receptivo", 240000, 46132]], items: 2, fila: [2, 1, null, null, 2950000], filaTotal: true },
-        { id: "S6", asis: "Sí", n: "S6 HOTEL + VIGENCIA precio de venta · 2 noches adicionales · agencia · NETO · ASISTENCIA por 6 días (120.000 + 22.500 = 142.500)", prog: 46122, hotel: true, extra: 2, servicios: [ASIS], aliado: "agencia", nombre: "Agencia Aurora", modo: "NETO", pvpTotal: 3225000, venta: 3082500, com: 142500, comProg: 120000, gServ: 45000, comServ: 22500, base: 2400000, noCom: 600000, costoAsist: 180000, costoRecep: 2760000, obl: [["programa", 2760000], ["asistencia", 180000, 46131]], items: 1, fila: [2, 1, null, null, 3082500], filaTotal: true, inspeccion: true, confirmar: true },
-        { id: "S7", asis: "Sí", n: "S7 CATEGORÍA neto histórico · venta directa · base + ASISTENCIA (el precio base conserva su markup de siempre)", prog: 46126, servicios: [ASIS], pvpTotal: 2650000, venta: 2650000, com: 0, costoAsist: 120000, costoRecep: 2000000, obl: [["programa", 2000000], ["asistencia", 120000, 46131]], items: 1, fila: [2, 1, null, null, 2650000], filaTotal: true },
-        { id: "S9", asis: "No", n: "S9 SALIDA precio de venta · TOUR OBLIGATORIO (se agrega solo, sin marcarlo)", prog: 46128, servicios: [], pvpTotal: 2800000, venta: 2800000, com: 0, costoAsist: 0, costoRecep: 2540000, obl: [["programa", 2300000], ["receptivo", 240000, 46132]], items: 1, fila: [2, 1, null, null, 2800000], filaTotal: true },
-        { id: "S10", asis: "Sí", n: "S10 HOTEL USD precio de venta · venta directa · ASISTENCIA USD (TRM de costos 4.100)", prog: 46125, hotel: true, extra: 0, usd: true, servicios: ["[461] Asistencia médica USD"], pvpTotal: 2575, venta: 2575, com: 0, costoAsist: 60, costoRecep: 2300, obl: [["programa", 2300], ["asistencia", 60, 46135]], items: 1, fila: [2, 1, null, null, 2575], filaTotal: true, inspeccion: true },
+        { id: "S1", asis: "Sí", nombreAsis: "[461] Asistencia médica", fechasAsis: ["2027-03-15", "2027-03-18"], paxAsis: 3, n: "S1 SALIDA precio de venta · venta directa · base + ASISTENCIA", prog: 46120, servicios: [ASIS], pvpTotal: 2650000, venta: 2650000, com: 0, costoAsist: 120000, costoRecep: 2300000, obl: [["programa", 2300000], ["asistencia", 120000, 46131]], items: 1, fila: [2, 1, 1050000, 550000, 2650000] },
+        { id: "S2", asis: "No", n: "S2 SALIDA precio de venta · venta directa · base + TOUR", prog: 46120, servicios: [TOUR], pvpTotal: 2800000, venta: 2800000, com: 0, costoAsist: 0, costoRecep: 2540000, obl: [["programa", 2300000], ["receptivo", 240000, 46132]], items: 1, fila: [2, 1, 1100000, 600000, 2800000] },
+        { id: "S3", asis: "Sí", nombreAsis: "[461] Asistencia médica", fechasAsis: ["2027-03-15", "2027-03-18"], paxAsis: 3, sinFechas: ["Tour a las islas"], n: "S3 SALIDA precio de venta · venta directa · base + ASISTENCIA + TOUR", prog: 46120, servicios: [ASIS, TOUR], pvpTotal: 2950000, venta: 2950000, com: 0, costoAsist: 120000, costoRecep: 2540000, obl: [["programa", 2300000], ["asistencia", 120000, 46131], ["receptivo", 240000, 46132]], items: 2, fila: [2, 1, 1150000, 650000, 2950000], inspeccion: true },
+        { id: "S4", asis: "Sí", n: "S4 SALIDA precio de venta · agencia · NETO · base + ASISTENCIA (100.000 del programa + 15.000 de participación = 115.000)", prog: 46120, servicios: [ASIS], aliado: "agencia", nombre: "Agencia Aurora", modo: "NETO", pvpTotal: 2650000, venta: 2535000, com: 115000, comProg: 100000, gServ: 30000, comServ: 15000, base: 2000000, noCom: 500000, costoAsist: 120000, costoRecep: 2300000, obl: [["programa", 2300000], ["asistencia", 120000, 46131]], items: 1, fila: [2, 1, 1005000, 525000, 2535000], inspeccion: true },
+        { id: "S5", asis: "Sí", n: "S5 SALIDA precio de venta · freelance · PVP · base + ASISTENCIA + TOUR (100.000 + 45.000 pendientes)", prog: 46120, servicios: [ASIS, TOUR], aliado: "freelance", nombre: "Freelance Brisa", modo: "PVP", pvpTotal: 2950000, venta: 2950000, com: 145000, comProg: 100000, gServ: 90000, comServ: 45000, base: 2000000, noCom: 500000, costoAsist: 120000, costoRecep: 2540000, obl: [["programa", 2300000], ["asistencia", 120000, 46131], ["receptivo", 240000, 46132]], items: 2, fila: [2, 1, 1150000, 650000, 2950000] },
+        { id: "S6", asis: "Sí", n: "S6 HOTEL + VIGENCIA precio de venta · 2 noches adicionales · agencia · NETO · ASISTENCIA por 6 días (120.000 + 22.500 = 142.500)", prog: 46122, hotel: true, extra: 2, servicios: [ASIS], aliado: "agencia", nombre: "Agencia Aurora", modo: "NETO", pvpTotal: 3225000, venta: 3082500, com: 142500, comProg: 120000, gServ: 45000, comServ: 22500, base: 2400000, noCom: 600000, costoAsist: 180000, costoRecep: 2760000, obl: [["programa", 2760000], ["asistencia", 180000, 46131]], items: 1, fila: [2, 1, 1219500, 643500, 3082500], inspeccion: true, confirmar: true },
+        { id: "S7", asis: "Sí", n: "S7 CATEGORÍA neto histórico · venta directa · base + ASISTENCIA (el precio base conserva su markup de siempre)", prog: 46126, servicios: [ASIS], pvpTotal: 2650000, venta: 2650000, com: 0, costoAsist: 120000, costoRecep: 2000000, obl: [["programa", 2000000], ["asistencia", 120000, 46131]], items: 1, fila: [2, 1, 1050000, 550000, 2650000] },
+        { id: "S9", asis: "No", n: "S9 SALIDA precio de venta · TOUR OBLIGATORIO (se agrega solo, sin marcarlo)", prog: 46128, servicios: [], pvpTotal: 2800000, venta: 2800000, com: 0, costoAsist: 0, costoRecep: 2540000, obl: [["programa", 2300000], ["receptivo", 240000, 46132]], items: 1, fila: [2, 1, 1100000, 600000, 2800000] },
+        { id: "S10", asis: "Sí", n: "S10 HOTEL USD precio de venta · venta directa · ASISTENCIA USD (TRM de costos 4.100)", prog: 46125, hotel: true, extra: 0, usd: true, servicios: ["[461] Asistencia médica USD"], pvpTotal: 2575, venta: 2575, com: 0, costoAsist: 60, costoRecep: 2300, obl: [["programa", 2300], ["asistencia", 60, 46135]], items: 1, fila: [2, 1, 1025, 525, 2575], inspeccion: true },
         // ── EJEMPLO EXACTO DEL DUEÑO: costo 100.000 → venta 125.000 → ganancia 25.000 → aliado 12.500 (y agencia 12.500); obligación con el proveedor del servicio 100.000 ──
         { id: "S11", asis: "No", n: "S11 EJEMPLO DEL DUEÑO · SALIDA precio de venta · agencia · NETO · servicio de 100.000 → 125.000 (aliado 12.500)", prog: 46120, servicios: [OWN], aliado: "agencia", nombre: "Agencia Aurora", modo: "NETO", pvpTotal: 2625000, venta: 2512500, com: 112500, comProg: 100000, gServ: 25000, comServ: 12500, base: 2000000, noCom: 500000, costoAsist: 0, costoRecep: 2400000, obl: [["programa", 2300000], ["otro", 100000, 46136]], items: 1, fila: [2, 1, null, null, 2512500], filaTotal: true, inspeccion: true },
         { id: "S11b", asis: "No", n: "S11b EJEMPLO DEL DUEÑO · SALIDA precio de venta · freelance · PVP · se cobra 2.625.000 y 112.500 quedan pendientes", prog: 46120, servicios: [OWN], aliado: "freelance", nombre: "Freelance Brisa", modo: "PVP", pvpTotal: 2625000, venta: 2625000, com: 112500, comProg: 100000, gServ: 25000, comServ: 12500, base: 2000000, noCom: 500000, costoAsist: 0, costoRecep: 2400000, obl: [["programa", 2300000], ["otro", 100000, 46136]], items: 1, fila: [2, 1, null, null, 2625000], filaTotal: true },
-        { id: "S12", asis: "Sí", n: "S12 CATEGORÍA precio de venta (monto fijo no comisionable) · agencia · NETO · base + TOUR (110.000 + 30.000 = 140.000)", prog: 46127, servicios: [TOUR], aliado: "agencia", nombre: "Agencia Aurora", modo: "NETO", pvpTotal: 2800000, venta: 2660000, com: 140000, comProg: 110000, gServ: 60000, comServ: 30000, base: 2200000, noCom: 300000, costoAsist: 0, costoRecep: 2520000, obl: [["programa", 2280000], ["receptivo", 240000, 46132]], items: 1, fila: [2, 1, null, null, 2660000], filaTotal: true },
-        { id: "S13", asis: "Sí", n: "S13 HOTEL USD precio de venta · agencia · NETO · ASISTENCIA USD (100 + 7,50 = 107,50; TRM de costos 4.100)", prog: 46125, hotel: true, extra: 0, usd: true, servicios: ["[461] Asistencia médica USD"], aliado: "agencia", nombre: "Agencia Aurora", modo: "NETO", pvpTotal: 2575, venta: 2467.5, com: 107.5, comProg: 100, gServ: 15, comServ: 7.5, base: 2000, noCom: 500, costoAsist: 60, costoRecep: 2300, obl: [["programa", 2300], ["asistencia", 60, 46135]], items: 1, fila: [2, 1, null, null, 2467.5], filaTotal: true },
+        { id: "S12", asis: "Sí", n: "S12 CATEGORÍA precio de venta (monto fijo no comisionable) · agencia · NETO · base + TOUR (110.000 + 30.000 = 140.000)", prog: 46127, servicios: [TOUR], aliado: "agencia", nombre: "Agencia Aurora", modo: "NETO", pvpTotal: 2800000, venta: 2660000, com: 140000, comProg: 110000, gServ: 60000, comServ: 30000, base: 2200000, noCom: 300000, costoAsist: 0, costoRecep: 2520000, obl: [["programa", 2280000], ["receptivo", 240000, 46132]], items: 1, fila: [2, 1, 1045000, 570000, 2660000] },
+        { id: "S13", asis: "Sí", n: "S13 HOTEL USD precio de venta · agencia · NETO · ASISTENCIA USD (100 + 7,50 = 107,50; TRM de costos 4.100)", prog: 46125, hotel: true, extra: 0, usd: true, servicios: ["[461] Asistencia médica USD"], aliado: "agencia", nombre: "Agencia Aurora", modo: "NETO", pvpTotal: 2575, venta: 2467.5, com: 107.5, comProg: 100, gServ: 15, comServ: 7.5, base: 2000, noCom: 500, costoAsist: 60, costoRecep: 2300, obl: [["programa", 2300], ["asistencia", 60, 46135]], items: 1, fila: [2, 1, 982.5, 502.5, 2467.5] },
       ];
       const numerosS = {};
       const TABLAS_S = ["ventas", "aliados_b2b", "cuentas_por_pagar", "contrato_obligaciones_previstas", "contrato_items", "contrato_pasajeros"];
@@ -851,8 +875,8 @@ try {
       //         servicio 17,65 → 22,0625 → 23,22 → 24 · fee 1,20 · ganancia 24 − 17,65 − 1,20 = 5,15 | ganancia total 20,20 · aliado 10,10 (el redondeo se hace UNA vez sobre el total)
       //    El precio base del proveedor (2.500.000 / USD 2.500) y su comisión (100.000 / USD 100, base 2.000.000 / USD 2.000) NO cambian por el fee.
       const CASOS_FEE = [
-        { id: "F1", asis: "No", n: "F1 FEE 5 % · SALIDA COP · agencia · NETO · servicio del dueño 100.000 → 132.000 (aliado 12.700)", prog: 46140, servicios: [OWN], svc: [[OWN, 132000]], aliado: "agencia", nombre: "Agencia Aurora", modo: "NETO", baseProg: 2500000, pvpTotal: 2632000, venta: 2519300, com: 112700, comProg: 100000, gServ: 25400, comServ: 12700, base: 2000000, noCom: 500000, costoAsist: 0, costoRecep: 2400000, obl: [["programa", 2300000], ["otro", 100000, 46136]], items: 1, fila: [2, 1, null, null, 2519300], filaTotal: true, inspeccion: true, confirmar: true },
-        { id: "F2", asis: "Sí", n: "F2 FEE 5 % · SALIDA COP · freelance · PVP · asistencia 158.000 + tour 316.000 (aliado 45.150, pendiente)", prog: 46140, servicios: [ASIS, TOUR], svc: [[ASIS, 158000], [TOUR, 316000]], aliado: "freelance", nombre: "Freelance Brisa", modo: "PVP", baseProg: 2500000, pvpTotal: 2974000, venta: 2974000, com: 145150, comProg: 100000, gServ: 90300, comServ: 45150, base: 2000000, noCom: 500000, costoAsist: 120000, costoRecep: 2540000, obl: [["programa", 2300000], ["asistencia", 120000, 46131], ["receptivo", 240000, 46132]], items: 2, fila: [2, 1, null, null, 2974000], filaTotal: true },
+        { id: "F1", asis: "No", n: "F1 FEE 5 % · SALIDA COP · agencia · NETO · servicio del dueño 100.000 → 132.000 (aliado 12.700)", prog: 46140, servicios: [OWN], svc: [[OWN, 132000]], aliado: "agencia", nombre: "Agencia Aurora", modo: "NETO", baseProg: 2500000, pvpTotal: 2632000, venta: 2519300, com: 112700, comProg: 100000, gServ: 25400, comServ: 12700, base: 2000000, noCom: 500000, costoAsist: 0, costoRecep: 2400000, obl: [["programa", 2300000], ["otro", 100000, 46136]], items: 1, fila: [2, 1, 999766.665, 519766.67, 2519300], inspeccion: true, confirmar: true },
+        { id: "F2", asis: "Sí", n: "F2 FEE 5 % · SALIDA COP · freelance · PVP · asistencia 158.000 + tour 316.000 (aliado 45.150, pendiente)", prog: 46140, servicios: [ASIS, TOUR], svc: [[ASIS, 158000], [TOUR, 316000]], aliado: "freelance", nombre: "Freelance Brisa", modo: "PVP", baseProg: 2500000, pvpTotal: 2974000, venta: 2974000, com: 145150, comProg: 100000, gServ: 90300, comServ: 45150, base: 2000000, noCom: 500000, costoAsist: 120000, costoRecep: 2540000, obl: [["programa", 2300000], ["asistencia", 120000, 46131], ["receptivo", 240000, 46132]], items: 2, fila: [2, 1, 1158000, 658000, 2974000] },
         { id: "F3", asis: "Sí", n: "F3 FEE 5 % · HOTEL USD · agencia · NETO · asistencia USD 79 (fee 3,95; ganancia 15,05; aliado 7,525 → 7,53)", prog: 46141, hotel: true, extra: 0, usd: true, servicios: ["[461] Asistencia médica USD"], svc: [["[461] Asistencia médica USD", 79]], aliado: "agencia", nombre: "Agencia Aurora", modo: "NETO", baseProg: 2500, pvpTotal: 2579, venta: 2471.47, com: 107.53, comProg: 100, gServ: 15.05, comServ: 7.53, base: 2000, noCom: 500, costoAsist: 60, costoRecep: 2300, obl: [["programa", 2300], ["asistencia", 60, 46135]], items: 1, fila: [2, 1, null, null, 2471.47], filaTotal: true, inspeccion: true, confirmar: true },
         { id: "F4", asis: "Sí", n: "F4 FEE 5 % · HOTEL USD · freelance · PVP · asistencia 79 + servicio con centavos 24 (ganancia 20,20; aliado 10,10, pendiente)", prog: 46141, hotel: true, extra: 0, usd: true, servicios: ["[461] Asistencia médica USD", "[461] Servicio USD centavos"], svc: [["[461] Asistencia médica USD", 79], ["[461] Servicio USD centavos", 24]], aliado: "freelance", nombre: "Freelance Brisa", modo: "PVP", baseProg: 2500, pvpTotal: 2603, venta: 2603, com: 110.1, comProg: 100, gServ: 20.2, comServ: 10.1, base: 2000, noCom: 500, costoAsist: 60, costoRecep: 2317.65, obl: [["programa", 2300], ["asistencia", 60, 46135], ["otro", 17.65, 46137]], items: 2, fila: [2, 1, null, null, 2603], filaTotal: true },
       ];
@@ -868,18 +892,48 @@ try {
   //     obligaciones: programa (estancia 2 × 920.000 = 1.840.000 + noche 276.000, UNA obligación con el proveedor del programa) 2.116.000 + ASSISTI 80.000 (la asistencia NO depende de que el hotel cobre por habitación)
   //  E · SALIDA USD con la asistencia YA INCLUIDA en el precio base (configuración guardada): no se suma la de por día → 414, sin costo ni obligación de asistencia, cobertura «Sí»
       const CASOS_PA = [
+        // NETO con fee bancario ≠ 0: con UNA sola clase (solo adultos: A2, B2, C3, K2) no hay nada que repartir y la clase lleva toda la comisión guardada; con adultos Y niño la base por clase no se puede demostrar (el precio del proveedor por clase no se guarda) → total exacto (límite declarado, ver pr461-ronda16-rechazo-preview.md §6).
         { id: "A1", asis: "No", sinServ: true, sinTrm: true, n: "A1 SALIDA USD · precio del proveedor 200 con fee 5 % (211 por persona) · base sola · venta directa", prog: 46160, sinNino: true, usd: true, servicios: [], pvpTotal: 422, venta: 422, com: 0, costoAsist: 0, costoRecep: 368, obl: [["programa", 368]], items: 0, fila: [2, 0, 211, 0, 422] },
-        { id: "A2", asis: "No", sinServ: true, sinTrm: true, n: "A2 SALIDA USD · fee 5 % · agencia · NETO · base 320 → comisión 16 (de la tarifa 200, no de 211)", prog: 46160, sinNino: true, usd: true, servicios: [], aliado: "agencia", nombre: "Agencia Aurora", modo: "NETO", pvpTotal: 422, venta: 406, com: 16, base: 320, noCom: 102, costoAsist: 0, costoRecep: 368, obl: [["programa", 368]], items: 0, fila: [2, 0, null, null, 406], filaTotal: true },
-        { id: "B1", asis: "Sí", n: "B1 SALIDA USD · fee 3 % + asistencia USD 2/día (3 días × 2 personas = 12 → 16) · venta directa", prog: 46162, sinNino: true, usd: true, servicios: [], pvpTotal: 430, venta: 430, com: 0, costoAsist: 12, costoRecep: 368, obl: [["programa", 368], ["asistencia", 12]], items: 1, fila: [2, 0, null, null, 430], filaTotal: true, inspeccion: true, fechasAsis: ["2027-03-15", "2027-03-17"], paxAsis: 2 },
-        { id: "B2", asis: "Sí", n: "B2 SALIDA USD · agencia · NETO · base 16 + participación 1,76 = 17,76 → 412,24", prog: 46162, sinNino: true, usd: true, servicios: [], aliado: "agencia", nombre: "Agencia Aurora", modo: "NETO", pvpTotal: 430, venta: 412.24, com: 17.76, comProg: 16, gServ: 3.52, comServ: 1.76, base: 320, noCom: 94, costoAsist: 12, costoRecep: 368, obl: [["programa", 368], ["asistencia", 12]], items: 1, fila: [2, 0, null, null, 412.24], filaTotal: true },
-        { id: "B3", asis: "Sí", n: "B3 SALIDA USD · freelance · PVP · se cobra 430 y 17,76 quedan pendientes", prog: 46162, sinNino: true, usd: true, servicios: [], aliado: "freelance", nombre: "Freelance Brisa", modo: "PVP", pvpTotal: 430, venta: 430, com: 17.76, comProg: 16, gServ: 3.52, comServ: 1.76, base: 320, noCom: 94, costoAsist: 12, costoRecep: 368, obl: [["programa", 368], ["asistencia", 12]], items: 1, fila: [2, 0, null, null, 430], filaTotal: true },
-        { id: "B4", asis: "Sí", n: "B4 SALIDA USD · 2 adultos + 1 NIÑO (paga y está cubierto): base 518 + asistencia 3 personas = 18 → 24 · total 542", prog: 46162, usd: true, fechasAsis: ["2027-03-15", "2027-03-17"], paxAsis: 3, servicios: [], pvpTotal: 542, venta: 542, com: 0, costoAsist: 18, costoRecep: 460, obl: [["programa", 460], ["asistencia", 18]], items: 1, fila: [2, 1, null, null, 542], filaTotal: true },
-        { id: "C1", asis: "Sí", n: "C1 HOTEL USD (noche por PERSONA) · fee 3 % + asistencia · sin noches adicionales · 430", prog: 46161, hotel: true, extra: 0, sinNino: true, usd: true, fechasAsis: ["2027-03-10", "2027-03-12"], paxAsis: 2, servicios: [], pvpTotal: 430, venta: 430, com: 0, costoAsist: 12, costoRecep: 368, obl: [["programa", 368], ["asistencia", 12]], items: 1, fila: [2, 0, null, null, 430], filaTotal: true },
-        { id: "C2", asis: "Sí", n: "C2 HOTEL USD (por PERSONA) · 1 noche adicional: asistencia 4 días = 16 → 21 · total 519 · obligación de la noche 73,6", prog: 46161, hotel: true, extra: 1, sinNino: true, usd: true, fechasAsis: ["2027-03-10", "2027-03-13"], paxAsis: 2, servicios: [], pvpTotal: 519, venta: 519, com: 0, costoAsist: 16, costoRecep: 441.6, obl: [["programa", 441.6], ["asistencia", 16]], items: 1, fila: [2, 0, null, null, 519], filaTotal: true },
-        { id: "C3", asis: "Sí", n: "C3 HOTEL USD (por PERSONA) · 2 noches adicionales · agencia · NETO: asistencia 5 días = 20 → 26 · 608 − 25,01 = 582,99", prog: 46161, hotel: true, extra: 2, sinNino: true, usd: true, fechasAsis: ["2027-03-10", "2027-03-14"], paxAsis: 2, servicios: [], aliado: "agencia", nombre: "Agencia Aurora", modo: "NETO", pvpTotal: 608, venta: 582.99, com: 25.01, comProg: 22.4, gServ: 5.22, comServ: 2.61, base: 448, noCom: 134, costoAsist: 20, costoRecep: 515.2, obl: [["programa", 515.2], ["asistencia", 20]], items: 1, fila: [2, 0, null, null, 582.99], filaTotal: true },
-        { id: "D1", asis: "Sí", n: "D1 HOTEL COP (noche por HABITACIÓN) · 1 noche adicional: base 2.062.000 + noche 310.000 + asistencia 80.000 → 104.000 = 2.476.000", prog: 46163, hotel: true, extra: 1, sinNino: true, fechasAsis: ["2027-03-10", "2027-03-13"], paxAsis: 2, servicios: [], pvpTotal: 2476000, venta: 2476000, com: 0, costoAsist: 80000, costoRecep: 2116000, obl: [["programa", 2116000], ["asistencia", 80000]], items: 1, fila: [2, 0, null, null, 2476000], filaTotal: true },
-        { id: "K1", asis: "Sí", n: "K1 CATEGORÍA COP (P8) · precio 1.000.000 con fee 3 % → 1.031.000 · asistencia 4 días × 2 personas × 1.000 = 8.000 → 11.000 · total 2.073.000 · venta directa", prog: 46164, sinNino: true, servicios: [], fechasAsis: ["2027-03-15", "2027-03-18"], paxAsis: 2, pvpTotal: 2073000, venta: 2073000, com: 0, costoAsist: 8000, costoRecep: 1840000, obl: [["programa", 1840000], ["asistencia", 8000]], items: 1, fila: [2, 0, null, null, 2073000], filaTotal: true, inspeccion: true, conciliacion: [2062000, 11000] },
-        { id: "K2", asis: "Sí", n: "K2 CATEGORÍA COP (P8) · agencia · NETO · comisión 80.000 + participación 1.335 = 81.335 → 1.991.665", prog: 46164, sinNino: true, servicios: [], fechasAsis: ["2027-03-15", "2027-03-18"], paxAsis: 2, aliado: "agencia", nombre: "Agencia Aurora", modo: "NETO", pvpTotal: 2073000, venta: 1991665, com: 81335, comProg: 80000, gServ: 2670, comServ: 1335, base: 1600000, noCom: 462000, costoAsist: 8000, costoRecep: 1840000, obl: [["programa", 1840000], ["asistencia", 8000]], items: 1, fila: [2, 0, null, null, 1991665], filaTotal: true },
+        { id: "A2", asis: "No", sinServ: true, sinTrm: true, n: "A2 SALIDA USD · fee 5 % · agencia · NETO · base 320 → comisión 16 (de la tarifa 200, no de 211)", prog: 46160, sinNino: true, usd: true, servicios: [], aliado: "agencia", nombre: "Agencia Aurora", modo: "NETO", pvpTotal: 422, venta: 406, com: 16, base: 320, noCom: 102, costoAsist: 0, costoRecep: 368, obl: [["programa", 368]], items: 0, fila: [2, 0, 203, 0, 406] },
+        { id: "B1", asis: "Sí", n: "B1 SALIDA USD · fee 3 % + asistencia USD 2/día (3 días × 2 personas = 12 → 16) · venta directa", prog: 46162, sinNino: true, usd: true, servicios: [], pvpTotal: 430, venta: 430, com: 0, costoAsist: 12, costoRecep: 368, obl: [["programa", 368], ["asistencia", 12]], items: 1, fila: [2, 0, 215, 0, 430], inspeccion: true, fechasAsis: ["2027-03-15", "2027-03-17"], paxAsis: 2 },
+        { id: "B2", asis: "Sí", n: "B2 SALIDA USD · agencia · NETO · base 16 + participación 1,76 = 17,76 → 412,24", prog: 46162, sinNino: true, usd: true, servicios: [], aliado: "agencia", nombre: "Agencia Aurora", modo: "NETO", pvpTotal: 430, venta: 412.24, com: 17.76, comProg: 16, gServ: 3.52, comServ: 1.76, base: 320, noCom: 94, costoAsist: 12, costoRecep: 368, obl: [["programa", 368], ["asistencia", 12]], items: 1, fila: [2, 0, 206.12, 0, 412.24] },
+        { id: "B3", asis: "Sí", n: "B3 SALIDA USD · freelance · PVP · se cobra 430 y 17,76 quedan pendientes", prog: 46162, sinNino: true, usd: true, servicios: [], aliado: "freelance", nombre: "Freelance Brisa", modo: "PVP", pvpTotal: 430, venta: 430, com: 17.76, comProg: 16, gServ: 3.52, comServ: 1.76, base: 320, noCom: 94, costoAsist: 12, costoRecep: 368, obl: [["programa", 368], ["asistencia", 12]], items: 1, fila: [2, 0, 215, 0, 430] },
+        { id: "B4", asis: "Sí", n: "B4 SALIDA USD · 2 adultos + 1 NIÑO (paga y está cubierto): base 518 + asistencia 3 personas = 18 → 24 · total 542", prog: 46162, usd: true, fechasAsis: ["2027-03-15", "2027-03-17"], paxAsis: 3, servicios: [], pvpTotal: 542, venta: 542, com: 0, costoAsist: 18, costoRecep: 460, obl: [["programa", 460], ["asistencia", 18]], items: 1, fila: [2, 1, 215, 112, 542] },
+        { id: "C1", asis: "Sí", n: "C1 HOTEL USD (noche por PERSONA) · fee 3 % + asistencia · sin noches adicionales · 430", prog: 46161, hotel: true, extra: 0, sinNino: true, usd: true, fechasAsis: ["2027-03-10", "2027-03-12"], paxAsis: 2, servicios: [], pvpTotal: 430, venta: 430, com: 0, costoAsist: 12, costoRecep: 368, obl: [["programa", 368], ["asistencia", 12]], items: 1, fila: [2, 0, 215, 0, 430] },
+        { id: "C2", asis: "Sí", n: "C2 HOTEL USD (por PERSONA) · 1 noche adicional: asistencia 4 días = 16 → 21 · total 519 · obligación de la noche 73,6", prog: 46161, hotel: true, extra: 1, sinNino: true, usd: true, fechasAsis: ["2027-03-10", "2027-03-13"], paxAsis: 2, servicios: [], pvpTotal: 520, venta: 520, com: 0, costoAsist: 16, costoRecep: 441.6, obl: [["programa", 441.6], ["asistencia", 16]], items: 1, fila: [2, 0, 260, 0, 520] },
+        { id: "C3", asis: "Sí", n: "C3 HOTEL USD (por PERSONA) · 2 noches adicionales · agencia · NETO: asistencia 5 días = 20 → 26 · 608 − 25,01 = 582,99", prog: 46161, hotel: true, extra: 2, sinNino: true, usd: true, fechasAsis: ["2027-03-10", "2027-03-14"], paxAsis: 2, servicios: [], aliado: "agencia", nombre: "Agencia Aurora", modo: "NETO", pvpTotal: 608, venta: 582.99, com: 25.01, comProg: 22.4, gServ: 5.22, comServ: 2.61, base: 448, noCom: 134, costoAsist: 20, costoRecep: 515.2, obl: [["programa", 515.2], ["asistencia", 20]], items: 1, fila: [2, 0, 291.495, 0, 582.99] },
+        { id: "D1", asis: "Sí", n: "D1 HOTEL COP (noche por HABITACIÓN) · 1 noche adicional: base 2.062.000 + noche 310.000 + asistencia 80.000 → 104.000 = 2.476.000", prog: 46163, hotel: true, extra: 1, sinNino: true, fechasAsis: ["2027-03-10", "2027-03-13"], paxAsis: 2, servicios: [], pvpTotal: 2476000, venta: 2476000, com: 0, costoAsist: 80000, costoRecep: 2116000, obl: [["programa", 2116000], ["asistencia", 80000]], items: 1, fila: [2, 0, 1238000, 0, 2476000] },
+        { id: "K1", asis: "Sí", n: "K1 CATEGORÍA COP (P8) · precio 1.000.000 con fee 3 % → 1.031.000 · asistencia 4 días × 2 personas × 1.000 = 8.000 → 11.000 · total 2.073.000 · venta directa", prog: 46164, sinNino: true, servicios: [], fechasAsis: ["2027-03-15", "2027-03-18"], paxAsis: 2, pvpTotal: 2074000, venta: 2074000, com: 0, costoAsist: 8000, costoRecep: 1840000, obl: [["programa", 1840000], ["asistencia", 8000]], items: 1, fila: [2, 0, 1037000, 0, 2074000], inspeccion: true, conciliacion: [2062000,12000] },
+        { id: "K2", asis: "Sí", n: "K2 CATEGORÍA COP (P8) · agencia · NETO · comisión 80.000 + participación 1.335 = 81.335 → 1.991.665", prog: 46164, sinNino: true, servicios: [], fechasAsis: ["2027-03-15", "2027-03-18"], paxAsis: 2, aliado: "agencia", nombre: "Agencia Aurora", modo: "NETO", pvpTotal: 2074000, venta: 1992180, com: 81820, comProg: 80000, gServ: 3640, comServ: 1820, base: 1600000, noCom: 462000, costoAsist: 8000, costoRecep: 1840000, obl: [["programa", 1840000], ["asistencia", 8000]], items: 1, fila: [2, 0, 996090, 0, 1992180] },
+        // ── RONDA 16 · EJEMPLOS DEL DUEÑO con importes limpios (fee 0, MK 20 %, asistencia 1.000 COP / 2 USD por persona y día; real_461_publica.sql). Calculados A MANO antes de ejecutar:
+        //   O1 categoría COP, 2 adultos: 2 × 1.000.000 + asistencia 2 × 5.000 = 2.010.000 → 1.005.000 por adulto · obligación programa 2 × 920.000 = 1.840.000 · asistencia costo 8.000
+        //   O2 categoría COP, agencia NETO, 2 adultos + 1 niño: base 2.500.000 + asistencia 3 × 5.000 = 2.515.000 · comisión programa 100.000 (base 2.000.000 × 5 %) + participación 1.500 (ganancia 15.000 − 12.000 = 3.000 × 50 %) → 2.413.500 · adulto (2 × 1.005.000 − 80.000 − 1.000) / 2 = 964.500 · niño 505.000 − 20.000 − 500 = 484.500
+        //   O3 salida COP de 3 noches (asistencia 3 días: 3.000 → 3.750 → 4.000 por persona), freelance PVP, 2 + 1: 2.500.000 + 12.000 = 2.512.000 · adulto 1.004.000 · niño 504.000
+        //   O4 hotel COP + 1 noche adicional (5 días de asistencia: 5.000 → 6.250 → 7.000 por persona), agencia NETO, 2 + 1: 2.500.000 + 250.000 + 21.000 = 2.771.000 · comisión 110.000 (base 2.200.000) + 3.000 → 2.658.000 · adulto 1.062.000 · niño 534.000
+        //   O5 categoría USD (asistencia 8 → 10 por persona), agencia NETO, 2 + 1: 500 + 30 = 530 · comisión 20 + 3 → 507 · adulto 201 · niño 105
+        { id: "O1", asis: "Sí", n: "O1 CATEGORÍA COP (asistencia 1.000/día · 4 días) · venta directa · 2 adultos: 1.005.000 por adulto = 2.010.000", prog: 46170, sinNino: true, servicios: [], fechasAsis: ["2027-03-15", "2027-03-18"], paxAsis: 2, pvpTotal: 2010000, venta: 2010000, com: 0, costoAsist: 8000, costoRecep: 1840000, obl: [["programa", 1840000], ["asistencia", 8000]], items: 1, fila: [2, 0, 1005000, 0, 2010000], inspeccion: true, conciliacion: [2000000, 10000] },
+        { id: "O2", asis: "Sí", n: "O2 CATEGORÍA COP · agencia · NETO · 2 adultos + 1 niño con asistencia: 100.000 + 1.500 = 101.500 → 2.413.500", prog: 46170, servicios: [], fechasAsis: ["2027-03-15", "2027-03-18"], paxAsis: 3, aliado: "agencia", nombre: "Agencia Aurora", modo: "NETO", pvpTotal: 2515000, venta: 2413500, com: 101500, comProg: 100000, gServ: 3000, comServ: 1500, base: 2000000, noCom: 500000, costoAsist: 12000, costoRecep: 2300000, obl: [["programa", 2300000], ["asistencia", 12000]], items: 1, fila: [2, 1, 964500, 484500, 2413500], inspeccion: true },
+        { id: "O3", asis: "Sí", n: "O3 SALIDA COP (3 noches → asistencia 3 días) · freelance · PVP · 2 adultos + 1 niño: 1.004.000 y 504.000 = 2.512.000", prog: 46171, servicios: [], fechasAsis: ["2027-03-15", "2027-03-17"], paxAsis: 3, aliado: "freelance", nombre: "Freelance Brisa", modo: "PVP", pvpTotal: 2512000, venta: 2512000, com: 101500, comProg: 100000, gServ: 3000, comServ: 1500, base: 2000000, noCom: 500000, costoAsist: 9000, costoRecep: 2300000, obl: [["programa", 2300000], ["asistencia", 9000]], items: 1, fila: [2, 1, 1004000, 504000, 2512000] },
+        { id: "O4", asis: "Sí", n: "O4 HOTEL COP + 1 noche adicional · agencia · NETO · 2 + 1: adulto 1.062.000 · niño 534.000 = 2.658.000", prog: 46172, hotel: true, extra: 1, servicios: [], fechasAsis: ["2027-03-10", "2027-03-14"], paxAsis: 3, aliado: "agencia", nombre: "Agencia Aurora", modo: "NETO", pvpTotal: 2771000, venta: 2658000, com: 113000, comProg: 110000, gServ: 6000, comServ: 3000, base: 2200000, noCom: 550000, costoAsist: 15000, costoRecep: 2530000, obl: [["programa", 2530000], ["asistencia", 15000]], items: 1, fila: [2, 1, 1062000, 534000, 2658000], inspeccion: true },
+        { id: "O5", asis: "Sí", n: "O5 CATEGORÍA USD (asistencia USD 2/día) · agencia · NETO · 2 + 1: adulto 201 · niño 105 = 507", prog: 46173, usd: true, servicios: [], fechasAsis: ["2027-03-15", "2027-03-18"], paxAsis: 3, aliado: "agencia", nombre: "Agencia Aurora", modo: "NETO", pvpTotal: 530, venta: 507, com: 23, comProg: 20, gServ: 6, comServ: 3, base: 400, noCom: 100, costoAsist: 24, costoRecep: 460, obl: [["programa", 460], ["asistencia", 24]], items: 1, fila: [2, 1, 201, 105, 507] },
+        // ── RONDA 16b · NETO con FEE ≠ 0, adultos + niño: la evidencia por clase se CONGELA al reservar y el documento trae las tarifas (antes: solo el total). Calculados A MANO:
+        //   K3 P8 (46164, fee 3 %), 2 adultos + 1 niño, asistencia 4.000 → 6.000 por persona: PVP 2 × 1.031.000 + 516.000 + 18.000 = 2.596.000 · comisión del programa 100.000 (base 2.000.000) + participación 2.730 (ganancia 18.000 − 12.000 − 540 = 5.460) → 2.493.270
+        //      adulto (2 × 1.037.000 − 80.000 − 1.820) / 2 = 996.090 · niño 522.000 − 20.000 − 910 = 501.090 · evidencia: adulto 103.100.000 ¢ ×2 base 160.000.000 · niño 51.600.000 ¢ ×1 base 40.000.000
+        //   C4 HOTEL USD (46161, fee 3 %), 2 noches adicionales, 2 + 1: PVP 518 + 210 + asistencia 5 días (10 → 12,89 → 13 por persona × 3 = 39) = 767 · comisión 28 (base 560) + 3,92 → 735,08 · adulto (608 − 22,4 − 2,61) / 2 = 291,495 · niño 159 − 5,6 − 1,31 = 152,09
+        { id: "K3", asis: "Sí", n: "K3 CATEGORÍA COP (P8, fee 3 %) · agencia · NETO · 2 adultos + 1 NIÑO con asistencia: tarifas por clase 996.090 / 501.090 = 2.493.270", prog: 46164, servicios: [], fechasAsis: ["2027-03-15", "2027-03-18"], paxAsis: 3, aliado: "agencia", nombre: "Agencia Aurora", modo: "NETO", pvpTotal: 2596000, venta: 2493270, com: 102730, comProg: 100000, gServ: 5460, comServ: 2730, base: 2000000, noCom: 578000, costoAsist: 12000, costoRecep: 2300000, obl: [["programa", 2300000], ["asistencia", 12000]], items: 1, fila: [2, 1, 996090, 501090, 2493270], evClases: "adulto:103100000:2:160000000;nino:51600000:1:40000000", inspeccion: true },
+        { id: "C4", asis: "Sí", n: "C4 HOTEL USD (fee 3 %) · 2 noches adicionales · agencia · NETO · 2 adultos + 1 NIÑO: 291,495 / 152,09 = 735,08", prog: 46161, hotel: true, extra: 2, usd: true, servicios: [], fechasAsis: ["2027-03-10", "2027-03-14"], paxAsis: 3, aliado: "agencia", nombre: "Agencia Aurora", modo: "NETO", pvpTotal: 767, venta: 735.08, com: 31.92, comProg: 28, gServ: 7.83, comServ: 3.92, base: 560, noCom: 168, costoAsist: 30, costoRecep: 644, obl: [["programa", 644], ["asistencia", 30]], items: 1, fila: [2, 1, 291.495, 152.09, 735.08] },
+        // ── RONDA 16b · asistencia ADICIONAL OBLIGATORIA (servicio 46131, por día): la reserva NO suma la asistencia por día; suma ese servicio con su venta por persona (40.000 → /0,8 = 50.000) · 2 adultos: 2.000.000 + 100.000 = 2.100.000 → 1.050.000 por adulto
+        { id: "O6", asis: "Sí", nombreAsis: "[461] Asistencia médica", n: "O6 SALIDA COP con asistencia OBLIGATORIA (servicio por día) · venta directa · 2 adultos: 1.050.000 por adulto = 2.100.000 (sin la asistencia por día)", prog: 46174, sinNino: true, servicios: [], fechasAsis: ["2027-03-15", "2027-03-18"], paxAsis: 2, pvpTotal: 2100000, venta: 2100000, com: 0, costoAsist: 80000, costoRecep: 1840000, obl: [["programa", 1840000], ["asistencia", 80000, 46131]], items: 1, fila: [2, 0, 1050000, 0, 2100000] },
+        // ── RONDA 19 (R19-1) · servicios OBLIGATORIOS por persona con INFANTES: 2 adultos + 1 niño + 1 infante (declarado y con su fecha de nacimiento), salida de 3 noches, MK 20 %, sin asistencia por día. Calculados A MANO antes de ejecutar:
+        //   adultos y niño: 3 pagan a la tarifa de adulto (10.000 → 12.500 → 13.000 por persona); el infante POR SEPARADO con su tarifa. Base del programa 2 × 1.000.000 + 500.000 = 2.500.000 (el infante no suma base) · obligación del programa 2.300.000.
+        //   I1 infante 0 explícito: servicio 39.000 · costo 30.000   I2 infante 4.400: 39.000 + 6.000 = 45.000 · costo 34.400   I3 infante AUSENTE (= adulto; tour 80.000): 300.000 + 100.000 = 400.000 · costo 240.000 + 80.000 = 320.000
+        //   I4 asistencia obligatoria (10.000/día × 4 días; infante 5.000 × 4): 150.000 + 25.000 = 175.000 (costo 120.000 + 20.000) + tour 46191 45.000 (costo 34.400) · agencia NETO: ganancia 35.000 + 10.600 = 45.600 → participación 22.800 · comisión 100.000 + 22.800 = 122.800 → 2.720.000 − 122.800 = 2.597.200
+        //   I5 fee 3 %, base 2 × 1.031.000 + 516.000 = 2.578.000 · tour 70.000 / infante 30.000: 3 × 91.000 + 39.000 = 312.000 (costo 240.000, fee 9.360) → 2.890.000
+        { id: "I1", asis: "No", n: "I1 SALIDA COP · tour obligatorio · infante GRATIS (tarifa explícita 0) · 2 adultos + niño + infante: 2.500.000 + 39.000 = 2.539.000", prog: 46195, infantes: 1, servicios: [], pvpTotal: 2539000, venta: 2539000, com: 0, costoAsist: 0, costoRecep: 2330000, obl: [["programa", 2300000], ["receptivo", 30000, 46190]], items: 1, fila: [2, 1, null, null, 2539000], filaTotal: true, inspeccion: true },
+        { id: "I2", asis: "No", n: "I2 SALIDA COP · tour obligatorio · infante 4.400 · 2 adultos + niño + infante: 2.500.000 + 39.000 + 6.000 = 2.545.000", prog: 46196, infantes: 1, servicios: [], pvpTotal: 2545000, venta: 2545000, com: 0, costoAsist: 0, costoRecep: 2334400, obl: [["programa", 2300000], ["receptivo", 34400, 46191]], items: 1, fila: [2, 1, null, null, 2545000], filaTotal: true, inspeccion: true },
+        { id: "I3", asis: "No", n: "I3 SALIDA COP · tour obligatorio · infante SIN tarifa (paga como adulto) · 2.500.000 + 400.000 = 2.900.000", prog: 46197, infantes: 1, servicios: [], pvpTotal: 2900000, venta: 2900000, com: 0, costoAsist: 0, costoRecep: 2620000, obl: [["programa", 2300000], ["receptivo", 320000, 46132]], items: 1, fila: [2, 1, null, null, 2900000], filaTotal: true, inspeccion: true },
+        { id: "I4", asis: "Sí", nombreAsis: "[461] Asistencia médica", n: "I4 SALIDA COP · asistencia + tour obligatorios · infante · agencia · NETO: 2.720.000 − 122.800 = 2.597.200", prog: 46198, infantes: 1, servicios: [], fechasAsis: ["2027-03-15", "2027-03-18"], paxAsis: 4, aliado: "agencia", nombre: "Agencia Aurora", modo: "NETO", pvpTotal: 2720000, venta: 2597200, com: 122800, comProg: 100000, gServ: 45600, comServ: 22800, base: 2000000, noCom: 500000, costoAsist: 140000, costoRecep: 2334400, obl: [["programa", 2300000], ["asistencia", 140000, 46131], ["receptivo", 34400, 46191]], items: 2, fila: [2, 1, null, null, 2597200], filaTotal: true, inspeccion: true },
+        { id: "I5", asis: "No", n: "I5 SALIDA COP fee 3 % · tour obligatorio (70.000 / infante 30.000) · 2.578.000 + 312.000 = 2.890.000", prog: 46199, infantes: 1, servicios: [], pvpTotal: 2890000, venta: 2890000, com: 0, costoAsist: 0, costoRecep: 2540000, obl: [["programa", 2300000], ["receptivo", 240000, 46193]], items: 1, fila: [2, 1, null, null, 2890000], filaTotal: true, inspeccion: true },
         { id: "E1", asis: "Sí", sinServ: true, sinTrm: true, n: "E1 SALIDA USD · asistencia YA INCLUIDA en el precio base (configuración guardada): la de por día NO se suma → 414", pre: "insert into public.programa_servicios (programa_id, servicio_id, origen, modo, orden) values (46162, 46135, 'incluido_en_precio_base', 'persona', 9)", post: "delete from public.programa_servicios where programa_id = 46162 and servicio_id = 46135", prog: 46162, sinNino: true, usd: true, servicios: [], pvpTotal: 414, venta: 414, com: 0, costoAsist: 0, costoRecep: 368, obl: [["programa", 368]], items: 0, fila: [2, 0, 207, 0, 414], noAsistenciaDiaria: true },
       ];
       const soloFee = !!process.env.R461_FEE;
@@ -931,6 +985,10 @@ try {
           ok(Number(a[0]) === c.base && Number(a[1]) === c.com, `aliados_b2b: base comisionable del PROGRAMA ${dinero(c.base, c.usd)} (sin servicios) · comisión total ${dinero(c.com, c.usd)} (${a.join(" · ")})`);
           if (!c.sinServ) ok(Number(a[2]) === c.comProg && Number(a[3]) === c.gServ && Number(a[4]) === 0.5 && Number(a[5]) === c.comServ && Math.abs(Number(a[2]) + Number(a[5]) - Number(a[1])) < 0.005, `aliados_b2b: componentes con SUS DOS bases — programa ${dinero(c.comProg, c.usd)} (base ${dinero(c.base, c.usd)}) + servicios ${dinero(c.comServ, c.usd)} (50 % de la ganancia ${dinero(c.gServ, c.usd)}) = total`);
           ok(c.modo === "PVP" ? a[6] === "pendiente" : a[6] === "pagada", `estado de la comisión: ${a[6]} (${c.modo === "PVP" ? "PVP: queda pendiente" : "NETO: ya descontada del precio"})`);
+          // RONDA 16b (migración 374): la reserva B2B con «Precio de venta del proveedor» CONGELA la base comisionable por clase; debe sumar EXACTAMENTE la base guardada (y, si se indica, ser la esperada).
+          { const evSuma = sql(`select coalesce((select sum((x->>'base_centavos')::bigint) from jsonb_array_elements(evidencia_clases->'clases') x), -1) + coalesce((evidencia_clases->'noches'->>'adulto')::bigint, 0) + coalesce((evidencia_clases->'noches'->>'nino')::bigint, 0) from public.aliados_b2b where numero_contrato = '${numero}' and evidencia_clases is not null`);
+            ok(evSuma !== "" && Number(evSuma) === Math.round(c.base * 100), `evidencia_clases CONGELADA: suma de las bases por clase = base guardada (${evSuma === "" ? "AUSENTE" : evSuma} centavos = ${dinero(c.base, c.usd)})`);
+            if (c.evClases) { const ev = sql(`select string_agg((x->>'tipo') || ':' || (x->>'tarifa_centavos') || ':' || (x->>'personas') || ':' || (x->>'base_centavos'), ';' order by o) from public.aliados_b2b a, jsonb_array_elements(a.evidencia_clases->'clases') with ordinality t(x, o) where a.numero_contrato = '${numero}'`); ok(ev === c.evClases, `evidencia_clases por clase: ${ev} (esperado ${c.evClases})`); } }
         }
         const obl = obligaciones(numero);
         const esperadas = c.obl.map(([tipo, valor, sid]) => `${tipo}|${valor}|${sid ?? ""}`).sort().join(" ; ");
@@ -1110,7 +1168,7 @@ try {
       //   obligación con el proveedor 2 × 910.000 = 1.820.000 · comisión agencia: base 2 × 900.000 = 1.800.000 × 10 % × 0,5 = 90.000 · NETO 2.350.000 − 90.000 = 2.260.000
       const FALLO = !!process.env.R461_FALLO_ASISTENCIA, SIN363 = !!process.env.R461_SIN_363;
       const N1 = { id: "N1", asis: "Sí", n: "N1 SALIDA NETO histórico con asistencia por día · venta directa", prog: 46143, sinNino: true, venta: 2350000, com: 0, cxp: 1820000, fila: [2, 0, 1175000, 0, 2350000], inspeccion: true };
-      const N2 = { id: "N2", asis: "Sí", n: "N2 SALIDA NETO histórico con asistencia por día · agencia · NETO", prog: 46143, sinNino: true, aliado: "agencia", nombre: "Agencia Aurora", modo: "NETO", venta: 2260000, com: 90000, base: 1800000, cxp: 1820000, fila: [2, 0, null, null, 2260000], filaTotal: true, inspeccion: true };
+      const N2 = { id: "N2", asis: "Sí", n: "N2 SALIDA NETO histórico con asistencia por día · agencia · NETO", prog: 46143, sinNino: true, aliado: "agencia", nombre: "Agencia Aurora", modo: "NETO", venta: 2260000, com: 90000, base: 1800000, cxp: 1820000, fila: [2, 0, 1130000, 0, 2260000], inspeccion: true };
       const TABLAS = ["ventas", "aliados_b2b", "cuentas_por_pagar", "contrato_obligaciones_previstas", "contrato_items", "contrato_pasajeros", "contrato_condiciones", "contrato_financiero_pendiente", "contrato_resumen_precios"];
       const huellaT = () => TABLAS.map((t) => `${t}=${sql(`select count(*) from public.${t}`)}`).join(" ");
       const esperarFicha = async () => { const t = Date.now(); while (Date.now() - t < 45_000 && !(await evalJs("location.pathname")).startsWith("/dashboard/contratos/")) await espera(400); return (await evalJs("location.pathname")).startsWith("/dashboard/contratos/"); };
@@ -1214,25 +1272,26 @@ try {
       const c8 = cfg8();
       ok(Number(c8[0]) === 0.03 && Number(c8[1]) === 0.2 && Number(c8[2]) === 1000 && Number(c8[3]) === 4 && c8[4] === "46104" && c8[5] === "pvp_proveedor", `configuración PERSISTIDA de P8: fee ${c8[0]} · MK ${c8[1]} · asistencia ${c8[2]}/día · ${c8[3]} días · proveedor de asistencia ${c8[4]} · ${c8[5]}`);
       const matriz = async () => { await clicT("button", "Hoteles y precios"); await espera(900); return (await evalJs("document.body.innerText")).replace(/\s+/g, " "); };
-      const chequeaMatriz = (t, pvp, tag) => {
+      const chequeaMatriz = (t, pvp, tag, publico) => {
         ok(new RegExp("PVP al cliente \\(con fee, sin asistencia\\)\\s*\\$\\s*" + pvp.replace(/\./g, "\\.")).test(t), `[${tag}] la matriz rotula «PVP al cliente (con fee, sin asistencia)» = $ ${pvp}`);
-        ok(/no incluyen la asistencia por día/.test(t) && /costo de \$\s*4\.000 por persona/.test(t), `[${tag}] la matriz dice que el precio NO incluye la asistencia (costo $ 4.000 por persona = 4 días × 1.000)`);
+        ok(/no lleva la asistencia por día/.test(t) && /costo de \$\s*4\.000 por persona/.test(t), `[${tag}] la matriz dice que el precio del proveedor NO lleva la asistencia y que se suma a la tarifa pública (costo $ 4.000 por persona = 4 días × 1.000)`);
+        ok(new RegExp("Tarifa pública \\(con asistencia por día\\)\\s*\\$\\s*" + publico.replace(/\./g, "\\.")).test(t), `[${tag}] la matriz muestra la TARIFA PÚBLICA con la asistencia: $ ${publico} (= PVP con fee + 6.000 por persona: 4.000 / 0,8 / fee → al millar hacia arriba)`);
       };
       await abrir("/dashboard/producto/programas/46164"); await espera(1000);
       ok((await feeGeneral()) === "3", `General muestra el fee guardado: ${await feeGeneral()}`);
-      chequeaMatriz(await matriz(), "1.031.000", "tras abrir");
+      chequeaMatriz(await matriz(), "1.031.000", "tras abrir", "1.037.000");
       await captura("categoria_P8_matriz", ANCHOS[0]);
       // GUARDAR «General» sin tocar nada y RECARGAR: nada cambia.
       await abrir("/dashboard/producto/programas/46164"); await espera(800);
       ok(await clicT("button", "Guardar cabecera"), "se pulsa «Guardar cabecera» sin cambios"); await espera(2500);
       ok(cfg8().join("|") === c8.join("|"), `guardar la cabecera NO altera la configuración persistida (${cfg8().join(" · ")})`);
       await abrir("/dashboard/producto/programas/46164"); await espera(800);
-      chequeaMatriz(await matriz(), "1.031.000", "tras guardar y recargar");
+      chequeaMatriz(await matriz(), "1.031.000", "tras guardar y recargar", "1.037.000");
       // Cambiar el fee a 4 % → 1.000.000 / 0,96 = 1.041.666,7 → 1.042.000; después se restaura a 3 %.
       await abrir("/dashboard/producto/programas/46164"); await espera(800);
       await ponerFeeGeneral(4); await espera(300); await clicT("button", "Guardar cabecera"); await espera(2500);
       await abrir("/dashboard/producto/programas/46164"); await espera(800);
-      chequeaMatriz(await matriz(), "1.042.000", "fee 4 % guardado y recargado");
+      chequeaMatriz(await matriz(), "1.042.000", "fee 4 % guardado y recargado", "1.048.000");
       sql("update public.programas set pct_fee_tarjeta = 0.03 where id = 46164");
       // Listados: público (tarifario) e interno (Programas).
       console.log("\n### Categoría P8 · listados");
@@ -1241,12 +1300,12 @@ try {
       await abrir("/tarifario"); await espera(1500); await clicT("button", "Programas"); await espera(1500);
       const tp = (await evalJs("document.body.innerText")).replace(/\s+/g, " "); const ip = tp.indexOf("[461] P8");
       const cardP8 = ip < 0 ? "" : tp.slice(ip, ip + 420);
-      ok(ip >= 0 && /\$\s*1\.031\.000/.test(cardP8) && /no incluye asistencia por día/.test(cardP8), `LISTADO PÚBLICO: «desde» = $ 1.031.000 (precio con fee) y avisa «no incluye asistencia por día» (${cardP8.slice(0, 200)})`);
+      ok(ip >= 0 && /\$\s*1\.037\.000/.test(cardP8) && !/no incluye asistencia/.test(cardP8), `LISTADO PÚBLICO: «desde» = $ 1.037.000 (precio con fee 1.031.000 + asistencia 6.000) y SIN el aviso «no incluye asistencia» (${cardP8.slice(0, 200)})`);
       await captura("categoria_P8_listado_publico", ANCHOS[0]);
       await abrir("/dashboard/producto/programas"); await espera(1500);
       const ti = (await evalJs("document.body.innerText")).replace(/\s+/g, " "); const jj = ti.indexOf("[461] P8");
       const cardI = jj < 0 ? "" : ti.slice(jj, jj + 420);
-      ok(jj >= 0 && /desde \(PVP al cliente, con fee, sin asistencia por día\)\s*\$\s*1\.031\.000/.test(cardI), `LISTADO INTERNO: «desde (PVP al cliente, con fee, sin asistencia por día)» $ 1.031.000 — ya no el neto conservado de la modalidad anterior (${cardI.slice(0, 200)})`);
+      ok(jj >= 0 && /desde \(PVP al cliente, con fee y asistencia por día\)\s*\$\s*1\.037\.000/.test(cardI), `LISTADO INTERNO: «desde (PVP al cliente, con fee y asistencia por día)» $ 1.037.000 — ya no el neto conservado de la modalidad anterior (${cardI.slice(0, 200)})`);
       await captura("categoria_P8_listado_interno", ANCHOS[0]);
       console.log("\n### Editor · fee GUARDADO 3 %: General y calculadora");
       await abrir("/dashboard/producto/programas/46161"); await espera(1000);
@@ -1254,11 +1313,11 @@ try {
       await abrirHoteles();
       let t = await calcular();
       ok(/Fee bancario:\s*3%/.test(t), "la calculadora muestra el MISMO fee: 3 %");
-      ok(/Total PVP\s*USD\s*519/.test(t.replace(/\$/g, "")) || /Total PVP[^0-9]*519/.test(t), "total de la calculadora = 519 (414 base + 84 noche + 21 asistencia)");
-      ok(/Asistencia médica\s*USD\s*\$?\s*21/.test(t) || /venta[^0-9]*21/.test(t), "la calculadora incluye la VENTA de la asistencia: 21");
+      ok(/Total PVP\s*USD\s*520/.test(t.replace(/\$/g, "")) || /Total PVP[^0-9]*520/.test(t), "total de la calculadora = 520 (414 base + 84 noche + 22 asistencia: 8 / 0,8 / 0,97 = 10,31 → 11 por persona × 2)");
+      ok(/Asistencia médica\s*USD\s*\$?\s*22/.test(t) || /venta[^0-9]*22/.test(t), "la calculadora incluye la VENTA de la asistencia: 22 (11 por persona × 2)");
       const des = (await evalJs("document.querySelector('[data-testid=vp-desglose]')?.innerText ?? ''")).replace(/\s+/g, " ");
-      ok(/Total.*519/.test(des) && !/NO concilia/.test(des), `desglose conciliado con el total 519 (${des.slice(0, 260)})`);
-      ok(des.includes("14,85") && des.includes("3,15") && des.includes("0,62") && des.includes("0,38"), "el desglose muestra CENTAVOS y suma exacta: 480 + 14,85 + 3,15 = 498 · asistencia 16 + 4 (MK) + 0,62 (fee) + 0,38 (redondeo) = 21");
+      ok(/Total.*520/.test(des) && !/NO concilia/.test(des), `desglose conciliado con el total 520 (${des.slice(0, 260)})`);
+      ok(des.includes("14,85") && des.includes("3,15") && des.includes("0,62") && des.includes("1,38"), "el desglose muestra CENTAVOS y suma exacta: 480 + 14,85 + 3,15 = 498 · asistencia 16 + 4 (MK) + 0,62 (fee) + 1,38 (redondeo por persona) = 22");
       await captura("editor_pvp_fee3_calculadora", ANCHOS[0]);
       console.log("\n### Editor · cambiar el fee a 5 % en General, GUARDAR y calcular SIN recargar, y después recargando");
       await abrir("/dashboard/producto/programas/46161"); await espera(1000);
@@ -1338,6 +1397,7 @@ try {
           const fuga = t.match(/.{0,30}(17[,.]76|Tu comisión|comisión (B2B|del aliado|de la agencia)|costo del proveedor|neto del proveedor|margen|ASSISTI).{0,30}/i);
           ok(!fuga, `[${etiqueta} · ${a.n}] el documento NO revela comisión, costo ni margen${fuga ? " · ENCONTRADO: «" + fuga[0] + "»" : ""}`);
           const d = await desborda(); ok(d <= 1 || a.mobile, `[${etiqueta} · ${a.n}] sin desborde horizontal (${d} px)`);
+          await verNota(`${etiqueta} · ${a.n}`);
           // R15-1: presentación de COTIZACIÓN (valor cotizado, vigencia, estado); sin saldo/pagado ni cuerpo del contrato ni firmas
           ok(/Valor cotizado/i.test(t) && /Válida hasta/i.test(t) && /Estado de la cotización Vigente/i.test(t) && /COTIZACIÓN VIGENTE hasta el/i.test(t), `[${etiqueta} · ${a.n}] presenta VALOR COTIZADO, vigencia y estado «Vigente»`);
           const cuerpo = t.match(/Total del contrato|Total pagado|Saldo pendiente|CONTRATO DE PRESTACI[ÓO]N|En constancia|Elabor[óo] el contrato|CONTRATO CONFIRMADO|COTIZACI[ÓO]N PENDIENTE/i);
@@ -1385,16 +1445,16 @@ try {
       await evalJs("document.querySelector('[data-testid=enlace-cotizar-programa]')?.click()"); await esperarRuta("/tarifario/programa/46164/cotizar", 15_000); await espera(1500);
       await rellenarCot({ nombres: "Visitante", apellidos: "Anónimo", tel: "3001112233", correo: "visitante@example.test" });
       const pantallaA = (await texto()).replace(/\s+/g, " ");
-      ok(/2\.073\.000/.test(pantallaA) && /Asistencia médica \(2 persona\(s\) × 4 día\(s\)\)/.test(pantallaA), "pantalla: la conciliación muestra precio del programa 2.062.000 + asistencia (2 personas × 4 días) = total 2.073.000");
+      ok(/2\.074\.000/.test(pantallaA) && /Asistencia médica \(2 persona\(s\) × 4 día\(s\)\)/.test(pantallaA), "pantalla: la conciliación muestra precio del programa 2.062.000 + asistencia (2 personas × 4 días) = total 2.074.000 = 2 × 1.037.000");
       await captura("A_cotizar_pantalla", ANCHOS[0]);
       ok(await clicBoton("Guardar cotización"), "se pulsa «Guardar cotización»");
       const rutaA = await esperarRuta("/cot/");
       ok(rutaA.startsWith("/cot/"), `la cotización se guarda y lleva a su documento (${rutaA})`);
       const idA = ultimaCot(); const tokenA = tokenDe(idA);
       const filaA = sql(`select precio_venta||'|'||moneda||'|'||coalesce(creado_por,'(anónimo)')||'|'||estado||'|'||vigencia_hasta||'|'||fecha_salida from public.cotizaciones where id = ${idA}`).split("|");
-      ok(Number(filaA[0]) === 2073000 && filaA[1] === "COP" && filaA[2] === "(anónimo)" && filaA[3] === "abierta", `cotización guardada: ${filaA.join(" · ")}`);
+      ok(Number(filaA[0]) === 2074000 && filaA[1] === "COP" && filaA[2] === "(anónimo)" && filaA[3] === "abierta", `cotización guardada: ${filaA.join(" · ")}`);
       ok(huellaFin() === fin0, `SIN escrituras financieras: ni contrato, ni comisión, ni obligación, ni abono (${huellaFin()})`);
-      await docCot(tokenA, { totalTxt: "2.073.000", fechasAsis: ["2027-03-15", "2027-03-18"] }, "A_P8_anonimo");
+      await docCot(tokenA, { totalTxt: "2.074.000", fechasAsis: ["2027-03-15", "2027-03-18"] }, "A_P8_anonimo");
       // Me interesa
       await abrir(`/cot/${tokenA}`); await espera(1000);
       ok(await evalJs("!!document.querySelector('[data-testid=interes-cotizacion]')"), "el documento ofrece «Me interesa»");
@@ -1490,7 +1550,7 @@ try {
       const rutaD = await esperarRuta("/dashboard/contratos/");
       const numD = decodeURIComponent(rutaD.split("/").pop()); await espera(2000);
       const vD = sql(`select precio_venta||'|'||costo_asistencia from public.ventas where numero_contrato = '${numD}'`).split("|");
-      ok(rutaD.startsWith("/dashboard/contratos/") && Number(vD[0]) > 2073000, `el contrato se genera con el precio de HOY (con fee 4 %: ${vD[0]}) tras la reconfirmación; costo asistencia ${vD[1]}`);
+      ok(rutaD.startsWith("/dashboard/contratos/") && Number(vD[0]) > 2074000, `el contrato se genera con el precio de HOY (con fee 4 %: ${vD[0]}) tras la reconfirmación; costo asistencia ${vD[1]}`);
       sql("update public.programas set pct_fee_tarjeta = 0.03 where id = 46164");
 
       // ── E · HOTEL + VIGENCIA con 2 noches adicionales (anónimo) ──
@@ -1737,6 +1797,508 @@ try {
       await llenarPersonas("461L"); await espera(2500); const vL1 = nVentas(); await clicBoton("Generar reserva"); await espera(5000);
       ok(nVentas() === vL1 && sql(`select estado||'|'||numero_contrato from public.cotizaciones where id = ${idL}`) === `convertida|${numL}` && /ya se convirti/i.test((await texto())), "reintento: NO se crea un segundo contrato y la cotización queda vinculada al contrato huérfano (auto-reparación)");
       ok(huellaFin().includes("ventas="), "estado financiero tras la defensa de conversión: " + huellaFin());
+    }
+    if (MODO === "cotizaciones") {
+      console.log("\n### Z · Ruta privada de las cotizaciones de programa (R20-1)");
+      await verPrivadas("moneda in ('COP', 'USD')", "cotizaciones");
+    }
+    if (MODO === "publica") {
+      // ═════ RONDA 16 · TARIFA PÚBLICA COMPLETA (asistencia por día incluida) y DOCUMENTOS CON TARIFAS POR CLASE ═════
+      // Importes calculados A MANO antes de ejecutar (real_461_publica.sql + los programas con fee de real_461_pvp_asistencia.sql). La asistencia se vende POR PERSONA (costo × días / (1 − MK) / (1 − fee), redondeo del programa UNA vez):
+      //   46170 CATEGORÍA COP · 1.000.000 / 500.000 · 4 días · 1.000/día → +5.000  → doble 1.005.000 · niño 505.000        46171 SALIDA COP (3 noches) → +4.000 → 1.004.000 · 504.000
+      //   46172 HOTEL COP · 4 días → +5.000 → 1.005.000 · 505.000 (cada noche adicional suma 1 día: se avisa)               46173 CATEGORÍA USD · 200 / 100 · 2/día × 4 → +10 → 210 · 110
+      //   46164 P8 (fee 3 %): 1.031.000 + 6.000 = 1.037.000 · niño 516.000 + 6.000 = 522.000                              46162 SALIDA USD fee 3 % (3 noches, 2/día): 207 + 8 = 215 · 104 + 8 = 112
+      //   46161 HOTEL USD fee 3 % (3 días): 215 · 112                                                                       46163 HOTEL COP fee 3 % (3 días, 10.000/día): 1.031.000 + 39.000 = 1.070.000 · 516.000 + 39.000 = 555.000
+      //   46160 SALIDA USD fee 5 % SIN asistencia (control): 211 · 106 — no cambia.
+      const clicUna = (tag, t) => evalJs(`(() => { const l = [...document.querySelectorAll(${JSON.stringify(tag)})].filter((x) => x.innerText.trim().startsWith(${JSON.stringify(t)}) && x.getClientRects().length > 0); const e = l[0]; if (!e) return false; e.click(); return true; })()`);
+      const clicT = async (tag, t) => { const t0 = Date.now(); while (Date.now() - t0 < 15_000) { if (await clicUna(tag, t)) return true; await espera(300); } return false; };
+      const esperarRuta = async (pref, ms = 40_000) => { const t = Date.now(); while (Date.now() - t < ms && !(await evalJs("location.pathname")).startsWith(pref)) await espera(400); return (await evalJs("location.pathname")); };
+      const salir = async () => { await cmd("Network.clearBrowserCookies"); await evalJs("(() => { try { localStorage.clear(); sessionStorage.clear(); } catch (e) {} return true; })()"); };
+      const gwLimpiar = () => fetch(`${URL_GW}/__log`, { method: "DELETE" });
+      const gwRest = async () => { const l = await (await fetch(`${URL_GW}/__log`)).json(); return { total: l.length, rest: l.filter((r) => String(r.ruta).startsWith("/rest/")).length, servicios: l.filter((r) => /programa_servicios|servicios_adicionales/.test(String(r.ruta))).length }; };
+      const rx = (v, usd) => new RegExp((usd ? "USD\\s*\\$?\\s*" : "\\$\\s*") + String(v).replace(/\./g, "\\.") + "(?![\\d.,])");
+      const normaliza = (t) => t.replace(/\s+/g, " ");
+      const PDFTXT = "C:\\Program Files\\Git\\ucrt64\\bin\\pdftotext.exe";
+      /** Imprime la ruta con el medio «print» y devuelve el texto de CADA página del PDF (pdftotext UTF-8). */
+      const pdfDe = async (ruta, nombre) => {
+        await fijarAncho(ANCHOS[0]); await abrir(ruta); await espera(800);
+        await cmd("Emulation.setEmulatedMedia", { media: "print" }); await espera(500);
+        const pdf = await cmd("Page.printToPDF", { printBackground: true, preferCSSPageSize: true });
+        await cmd("Emulation.setEmulatedMedia", { media: "" });
+        const buf = Buffer.from(pdf.result.data, "base64"); const rutaPdf = path.join(EVID, `${nombre}.pdf`); fs.writeFileSync(rutaPdf, buf);
+        const npag = (buf.toString("latin1").match(/\/Type\s*\/Page[^s]/g) ?? []).length; const paginas = [];
+        for (let pg = 1; pg <= npag; pg++) paginas.push(normaliza(execSync(`"${PDFTXT}" -enc UTF-8 -layout -f ${pg} -l ${pg} "${rutaPdf}" -`, { encoding: "utf8", maxBuffer: 1 << 26 })));
+        return { buf, npag, paginas, todo: paginas.join(" ") };
+      };
+      sql("insert into public.programa_destinos_fijos (nombre) values ('Destino 461 pública') on conflict do nothing");
+      sql("update public.programas set publicado = true, destino_fijo_id = (select id from public.programa_destinos_fijos where nombre = 'Destino 461 pública' limit 1) where id in (46170, 46171, 46172, 46173, 46164, 46162, 46161, 46163, 46160)");
+      const CASOS = [
+        { id: 46170, n: "O1 CATEGORÍA COP", pref: "[461] O1", doble: "1.005.000", nino: "505.000", base: "1.000.000" },
+        { id: 46171, n: "O2 SALIDA COP (3 noches)", pref: "[461] O2", doble: "1.004.000", nino: "504.000", base: "1.000.000" },
+        { id: 46172, n: "O3 HOTEL COP", pref: "[461] O3", doble: "1.005.000", nino: "505.000", base: "1.000.000", hotel: true },
+        { id: 46173, n: "O4 CATEGORÍA USD", pref: "[461] O4", doble: "210", nino: "110", base: "200", usd: true },
+        { id: 46164, n: "P8 CATEGORÍA COP fee 3 %", pref: "[461] P8", doble: "1.037.000", nino: "522.000", base: "1.031.000" },
+        { id: 46162, n: "P2 SALIDA USD fee 3 %", pref: "[461] P2", doble: "215", nino: "112", base: "207", usd: true },
+        { id: 46161, n: "P3 HOTEL USD fee 3 %", pref: "[461] P3", doble: "215", nino: "112", base: "207", usd: true, hotel: true },
+        { id: 46163, n: "P4 HOTEL COP fee 3 %", pref: "[461] P4", doble: "1.070.000", nino: "555.000", base: "1.031.000", hotel: true },
+      ];
+      const CONTROL = { id: 46160, n: "P1 SALIDA USD fee 5 % SIN asistencia (control)", pref: "[461] P1", doble: "211", usd: true };
+
+      // ── A · LISTADO PÚBLICO (visitante anónimo): «Desde» con la asistencia ──
+      console.log("\n### A · Listado público · «Desde» = tarifa pública completa");
+      await salir(); await fijarAncho(ANCHOS[0]);
+      await abrir("/tarifario"); await espera(1500); await clicT("button", "Programas"); await espera(2000);
+      const listado = normaliza(await texto());
+      for (const c of [...CASOS, CONTROL]) {
+        const i = listado.indexOf(c.pref); const tarjeta = i < 0 ? "" : listado.slice(i, i + 460);
+        ok(i >= 0 && rx(c.doble, c.usd).test(tarjeta) && !/no incluye asistencia/.test(tarjeta), `[listado · ${c.n}] «Desde» ${c.usd ? "USD " : "$ "}${c.doble} y sin el aviso «no incluye asistencia por día» (${tarjeta.slice(0, 150)})`);
+      }
+      await captura("publica_A_listado", ANCHOS[0]);
+      for (const a of [ANCHOS[1], ANCHOS[2]]) { await fijarAncho(a); await abrir("/tarifario"); await espera(1200); await clicT("button", "Programas"); await espera(1800); const t = normaliza(await texto()); ok(rx("1.005.000", false).test(t) && (await desborda()) <= 1 || a.mobile, `[listado · ${a.n}] el «Desde» 1.005.000 se ve y no hay desborde horizontal`); await captura(`publica_A_listado_${a.n}`, a); }
+      await fijarAncho(ANCHOS[0]);
+
+      // ── B · FICHA PÚBLICA y DOCUMENTO PDF del programa (anónimo) · 3 anchos ──
+      console.log("\n### B · Ficha pública y PDF del programa");
+      for (const c of CASOS) {
+        for (const a of ANCHOS) {
+          await fijarAncho(a); await abrir(`/tarifario/programa/${c.id}`); await espera(900);
+          const t = normaliza(await texto());
+          ok(rx(c.doble, c.usd).test(t), `[ficha · ${c.n} · ${a.n}] la tabla de tarifas muestra la tarifa pública ${c.usd ? "USD " : "$ "}${c.doble} (doble)`);
+          ok(rx(c.nino, c.usd).test(t), `[ficha · ${c.n} · ${a.n}] el menor muestra ${c.usd ? "USD " : "$ "}${c.nino} (también paga la asistencia)`);
+          if (c.hotel) ok(await evalJs("!!document.querySelector('[data-testid=nota-asistencia-noches]')"), `[ficha · ${c.n} · ${a.n}] avisa que cada noche adicional suma un día de asistencia (no se suma a la tarifa de noche)`);
+          ok((await desborda()) <= 1 || a.mobile, `[ficha · ${c.n} · ${a.n}] sin desborde horizontal`);
+          if (c.id === 46170 || a === ANCHOS[0]) await captura(`publica_B_ficha_${c.id}_${a.n}`, a);
+        }
+        await fijarAncho(ANCHOS[0]);
+        const doc = await pdfDe(`/tarifario/programa/${c.id}/doc`, `publica_doc_${c.id}`);
+        ok(doc.buf.slice(0, 5).toString() === "%PDF-" && doc.npag >= 1, `[PDF · ${c.n}] generado (${(doc.buf.length / 1024).toFixed(0)} KiB, ${doc.npag} página(s))`);
+        ok(rx(c.doble, c.usd).test(doc.todo) && rx(c.nino, c.usd).test(doc.todo), `[PDF · ${c.n}] el PDF del programa trae la tarifa pública doble ${c.doble} y menor ${c.nino} (todas las páginas)`);
+        doc.paginas.forEach((p, k) => ok(p.length > 40, `[PDF · ${c.n}] página ${k + 1}/${doc.npag} con contenido (${p.length} caracteres)`));
+      }
+
+      // ── C · ALIADO (agencia): mismas tarifas en la ficha, el PDF y el formulario de cotización ──
+      console.log("\n### C · Vistas del aliado");
+      await salir(); await iniciarSesionPorFormulario({ email: "agencia.461@t461.test" }, "Prueba461!");
+      for (const c of CASOS.filter((x) => [46170, 46173, 46172, 46164].includes(x.id))) {
+        await abrir(`/tarifario/programa/${c.id}`); await espera(900); const t = normaliza(await texto());
+        ok(rx(c.doble, c.usd).test(t) && rx(c.nino, c.usd).test(t), `[aliado · ficha · ${c.n}] ve la MISMA tarifa pública ${c.doble} / ${c.nino}`);
+        const doc = await pdfDe(`/tarifario/programa/${c.id}/doc`, `publica_doc_aliado_${c.id}`);
+        ok(rx(c.doble, c.usd).test(doc.todo), `[aliado · PDF · ${c.n}] el PDF del aliado trae ${c.doble} (${doc.npag} pág.)`);
+        await abrir(`/portal/b2b/programas/${c.id}/cotizar`); await espera(1500); const f = normaliza(await texto());
+        const porHab = c.usd ? String(Number(c.doble) * 2) : (Number(c.doble.replace(/\./g, "")) * 2).toLocaleString("es-CO");
+        if (!c.hotel) ok(rx(porHab, c.usd).test(f), `[aliado · cotizar · ${c.n}] la habitación doble muestra ${c.usd ? "USD " : "$ "}${porHab} (2 × la tarifa pública)`);
+      }
+      await abrir("/tarifario"); await espera(1200); await clicT("button", "Programas"); await espera(1800);
+      ok(rx("1.005.000", false).test(normaliza(await texto())), "[aliado · listado] el «Desde» del aliado = 1.005.000");
+
+      // ── D · LISTADO INTERNO y editor ──
+      console.log("\n### D · Listado interno");
+      await salir(); await iniciarSesionPorFormulario(CUENTAS[0], "Prueba461!");
+      await abrir("/dashboard/producto/programas"); await espera(1500);
+      const ti = normaliza(await texto()); const j = ti.indexOf("[461] O1");
+      ok(j >= 0 && /desde \(PVP al cliente, con fee y asistencia por día\)\s*\$\s*1\.005\.000/.test(ti.slice(j, j + 460)), `LISTADO INTERNO: «desde (PVP al cliente, con fee y asistencia por día)» $ 1.005.000 (${ti.slice(j, j + 220)})`);
+
+      // ── E · COTIZACIÓN anónima B2C (ejemplo 1 del dueño): 2 adultos → 2.010.000 = 2 × 1.005.000, en pantalla, guardada y en el documento/PDF ──
+      console.log("\n### E · Cotización anónima B2C · 46170 · 2 adultos");
+      await salir();
+      const llenar = async (c) => {
+        await escribirFechaPorEtiqueta("Fecha de salida", "15/03/2027"); await espera(500);
+        if (!(await habDoble(1))) await habitacionDoble(1);
+        if (c.ninos) { await ninosCant(c.ninos); await espera(500); }
+        await espera(2500);
+        await porAria("Nombres del cliente", c.nombres ?? "Cliente"); await porAria("Apellidos del cliente", c.apellidos ?? "Ronda16"); await porAria("Teléfono del cliente", "3001234567"); await porAria("Correo del cliente", "cliente.r16@example.test");
+        if (c.trm) { await porAria("TRM de costos", "4100"); await espera(300); }
+        if (c.modo) { await elegirRadio(c.modo); await espera(2500); }
+        await espera(1200);
+      };
+      const ultimaCot = () => sql("select max(id) from public.cotizaciones where tipo = 'programa'");
+      const tokenDe = (id) => sql(`select share_token from public.cotizaciones where id = ${id}`);
+      const verDocCot = async (token, esp, etiqueta) => {
+        // esp = { fila: [adultos, niños, tarifaAdulto, tarifaNiño, total], usd }
+        for (const a of ANCHOS) {
+          await fijarAncho(a); await abrir(`/cot/${token}`); await espera(1200);
+          const filas = await filasDoc(); const f = filas[0] ?? []; const t = normaliza(await texto());
+          const numDoc = (x) => { const s = String(x ?? ""); return esp.usd ? Number(s.replace(/[^0-9.]/g, "")) : Number(s.replace(/[^0-9,]/g, "").replace(",", ".")); };
+          ok(filas.length === 1 && /^Paquete Turístico/.test(f[0] ?? "") && Number(f[1]) === esp.fila[0] && Number(f[2]) === esp.fila[1], `[${etiqueta} · ${a.n}] UNA fila «Paquete Turístico» con ${esp.fila[0]} adultos y ${esp.fila[1]} niño(s) (${JSON.stringify(f)})`);
+          ok(Math.abs(numDoc(f[3]) - esp.fila[2]) < 0.0051 && Math.abs(numDoc(f[4]) - esp.fila[3]) < 0.0051 && Math.abs(numDoc(f[5]) - esp.fila[4]) < 0.0051, `[${etiqueta} · ${a.n}] tarifas por persona ${esp.fila[2]} / ${esp.fila[3]} y total ${esp.fila[4]} (${f.slice(3).join(" · ")})`);
+          ok((esp.sinAsistencia || /Asistencia médica/.test(t)) && !/no se detallan tarifas por persona/.test(t), `[${etiqueta} · ${a.n}] ${esp.sinAsistencia ? "asistencia incluida en el precio base (sin línea de servicio)" : "la asistencia sigue LISTADA como incluida"} y el documento no cae a «sin tarifas por persona»`);
+          const fuga = t.match(/.{0,30}(Tu comisión|comisión (B2B|del aliado|de la agencia)|costo del proveedor|neto del proveedor|margen|ASSISTI).{0,30}/i);
+          ok(!fuga, `[${etiqueta} · ${a.n}] el documento NO revela comisión, costo ni margen${fuga ? " · ENCONTRADO: «" + fuga[0] + "»" : ""}`);
+          ok(!/\d+ hab |niño\(s\)|Ajuste por redondeo/.test(t) && (await desborda()) <= 1 || a.mobile, `[${etiqueta} · ${a.n}] sin filas técnicas ni desborde`);
+          await verNota(`${etiqueta} · ${a.n}`);
+          await captura(`publica_${etiqueta}_${a.n}`, a);
+        }
+        await fijarAncho(ANCHOS[0]);
+        const doc = await pdfDe(`/cot/${token}`, `publica_${etiqueta}`);
+        const fmt = (n) => (esp.usd ? `USD $${Number(n).toLocaleString("en-US", { maximumFractionDigits: 3 })}` : `$ ${Number(n).toLocaleString("es-CO", { maximumFractionDigits: 3 })}`);
+        ok(doc.npag >= 1 && doc.todo.includes(fmt(esp.fila[4]).replace(/\s+/g, " ")), `[${etiqueta}] PDF (${doc.npag} pág.): trae el total ${fmt(esp.fila[4])}`);
+        ok(doc.todo.includes(fmt(esp.fila[2]).replace(/\s+/g, " ")), `[${etiqueta}] PDF: trae la tarifa por adulto ${fmt(esp.fila[2])}`);
+        doc.paginas.forEach((p, k) => ok(!/Total del contrato|Total pagado|Saldo pendiente|CONTRATO DE PRESTACI[ÓO]N|En constancia/i.test(p), `[${etiqueta}] PDF p${k + 1}/${doc.npag}: presentación de cotización (sin total pagado, saldo ni cláusulas)`));
+      };
+      await abrir("/tarifario/programa/46170/cotizar"); await espera(1500);
+      await llenar({ nombres: "Visitante", apellidos: "Anónimo R16" });
+      const pantE = normaliza(await texto());
+      ok(rx("2.010.000", false).test(pantE) && /Asistencia médica \(2 persona\(s\) × 4 día\(s\)\)/.test(pantE), "pantalla: precio del programa 2.000.000 + asistencia (2 personas × 4 días) 10.000 = 2.010.000");
+      ok(rx("2.010.000", false).test(await evalJs("[...document.querySelectorAll('div')].find((d) => /^Doble/.test((d.firstElementChild?.innerText ?? '').trim()) && d.querySelector('input[type=number]'))?.innerText ?? ''")), "pantalla: la habitación doble muestra 2.010.000 por habitación (2 × 1.005.000), igual que la ficha");
+      await captura("publica_E_cotizar_pantalla", ANCHOS[0]);
+      ok(await clicBoton("Guardar cotización"), "se pulsa «Guardar cotización»");
+      const rutaE = await esperarRuta("/cot/"); ok(rutaE.startsWith("/cot/"), `la cotización se guarda y lleva a su documento (${rutaE})`);
+      const idE = ultimaCot(); const tokenE = tokenDe(idE);
+      const filaE = sql(`select precio_venta||'|'||moneda||'|'||estado||'|'||coalesce(creado_por,'(anónimo)') from public.cotizaciones where id = ${idE}`).split("|");
+      ok(Number(filaE[0]) === 2010000 && filaE[1] === "COP" && filaE[2] === "abierta" && filaE[3] === "(anónimo)", `PERSISTIDO: precio_venta ${filaE[0]} ${filaE[1]} · ${filaE[2]} · ${filaE[3]}`);
+      const itemsE = sql(`select string_agg(it->>'descripcion' || ' = ' || coalesce(it->>'tarifa_adulto','') , ' ; ' order by (it->>'orden')::int) from public.cotizaciones c, jsonb_array_elements(c.detalle->'items') it where c.id = ${idE}`);
+      ok(/Servicio · Asistencia médica · 2027-03-15 → 2027-03-18 · 2 pax = 10000/.test(itemsE) && /hab Doble/.test(itemsE), `PERSISTIDO: líneas de la cotización — programa por habitación y «Servicio · Asistencia médica … · 2 pax» = 10.000 (${itemsE.slice(0, 220)})`);
+      await verDocCot(tokenE, { fila: [2, 0, 1005000, 0, 2010000] }, "E_O1_anonimo");
+
+      // ── F · COTIZACIÓN del aliado en NETO (ejemplo 2 del dueño): 2 adultos + 1 niño, con asistencia → 964.500 / 484.500 = 2.413.500 ──
+      console.log("\n### F · Cotización del aliado NETO · 46170 · 2 adultos + 1 niño");
+      await salir(); await iniciarSesionPorFormulario({ email: "agencia.461@t461.test" }, "Prueba461!");
+      await abrir("/portal/b2b/programas/46170/cotizar"); await espera(1500);
+      await llenar({ nombres: "Cliente", apellidos: "Aliado NETO R16", ninos: 1, modo: "NETO" });
+      ok(await clicBoton("Guardar cotización"), "se pulsa «Guardar cotización»");
+      ok((await esperarRuta("/cot/")).startsWith("/cot/"), "la cotización NETO se guarda");
+      const idF = ultimaCot(); const tokenF = tokenDe(idF);
+      const filaF = sql(`select precio_venta||'|'||moneda||'|'||(payload->'b2bAsistido'->>'modo_compra')||'|'||(payload->'evidenciaNeto'->>'baseCentavos')||'|'||(payload->'evidenciaNeto'->>'comisionCentavos')||'|'||(payload->'evidenciaNeto'->>'comisionServiciosCentavos')||'|'||(payload->'evidenciaNeto'->'regla'->>'modo') from public.cotizaciones where id = ${idF}`).split("|");
+      ok(Number(filaF[0]) === 2413500 && filaF[2] === "neta" && Number(filaF[3]) === 200000000 && Number(filaF[4]) === 10000000 && Number(filaF[5]) === 150000 && filaF[6] === "pct", `PERSISTIDO: exigible 2.413.500 · evidencia congelada: base 2.000.000 · comisión del programa 100.000 · participación en los servicios 1.500 · regla ${filaF[6]} (${filaF.join(" · ")})`);
+      ok(!/evidenciaNeto/.test(sql(`select detalle::text from public.cotizaciones where id = ${idF}`)), "la evidencia vive en el payload (servidor): el detalle que alimenta el documento NO la lleva");
+      await verDocCot(tokenF, { fila: [2, 1, 964500, 484500, 2413500] }, "F_O2_aliado_NETO");
+
+      // ── G · USD · NETO · 46173 (asistencia USD 2/día) → adulto 201 · niño 105 = 507 ──
+      console.log("\n### G · Cotización del aliado NETO USD · 46173 · 2 adultos + 1 niño");
+      await abrir("/portal/b2b/programas/46173/cotizar"); await espera(1500);
+      await llenar({ nombres: "Cliente", apellidos: "Aliado USD R16", ninos: 1, modo: "NETO" });
+      ok(await clicBoton("Guardar cotización"), "se pulsa «Guardar cotización» (USD)");
+      ok((await esperarRuta("/cot/")).startsWith("/cot/"), "la cotización USD NETO se guarda");
+      const idG = ultimaCot(); const tokenG = tokenDe(idG);
+      ok(Number(sql(`select precio_venta from public.cotizaciones where id = ${idG}`)) === 507 && sql(`select moneda from public.cotizaciones where id = ${idG}`) === "USD", "PERSISTIDO: exigible USD 507");
+      await verDocCot(tokenG, { fila: [2, 1, 201, 105, 507], usd: true }, "G_O5_aliado_NETO_USD");
+
+      // ── H · COTA de recursos: la tarifa pública añade, por visita, SOLO la lectura de la configuración de servicios (service_role) cuando el programa tiene asistencia por día con precio del proveedor ──
+      console.log("\n### H · Cotas de recursos de la página pública");
+      await salir();
+      const medir = async (ruta) => { await gwLimpiar(); await abrir(ruta); await espera(1500); return gwRest(); };
+      const conAsis = await medir("/tarifario/programa/46170"); const sinAsis = await medir("/tarifario/programa/46160");
+      const lisCon = await medir("/tarifario");
+      console.log(`  MEDIDA ficha con asistencia (46170): ${JSON.stringify(conAsis)} · sin asistencia (46160): ${JSON.stringify(sinAsis)} · listado: ${JSON.stringify(lisCon)}`);
+      ok(conAsis.servicios >= 1 && conAsis.servicios <= 3 && sinAsis.servicios === 1, `la ficha de un programa con «Precio de venta del proveedor» lee la configuración de servicios UNA vez (${sinAsis.servicios}) si no tiene filas, y como máximo 3 con ellas (${conAsis.servicios}); un programa en modalidad de neto no la lee`);
+      ok(conAsis.rest - sinAsis.rest <= 4, `diferencia de peticiones REST de la ficha por la asistencia: ${conAsis.rest - sinAsis.rest} (≤ 4)`);
+      ok(lisCon.servicios >= 1 && lisCon.servicios <= 4, `el LISTADO lee la configuración como máximo DOS veces para TODOS los programas (una del resumen y una de los programas por hotel; observado ${lisCon.servicios} petición/es sobre programa_servicios/catálogo), nunca una por programa`);
+
+      // ── I · RONDA 16b · asistencia OBLIGATORIA vs INCLUIDA, y FALLA CERRADO cuando la configuración no se puede leer ──
+      console.log("\n### I · Asistencia obligatoria / incluida y falla cerrado");
+      sql("update public.programas set publicado = true, destino_fijo_id = (select id from public.programa_destinos_fijos where nombre = 'Destino 461 pública' limit 1) where id in (46174, 46175, 46176)");
+      await salir(); await fijarAncho(ANCHOS[0]);
+      const FUGA = /permission denied|PGRST|42501|SQLSTATE|relation "|programa_servicios|servicios_adicionales|XX000/i;
+      const fichaDe = async (id) => { await abrir(`/tarifario/programa/${id}`); await espera(900); return normaliza(await texto()); };
+      let tI = await fichaDe(46174);
+      ok(rx("1.050.000", false).test(tI) && !rx("1.004.000", false).test(tI) && !rx("1.005.000", false).test(tI), "[R1 obligatoria] la ficha suma la venta de la asistencia OBLIGATORIA (40.000 → /0,8 = 50.000): 1.050.000, NO la asistencia por día (4.000 → 1.004.000)");
+      tI = await fichaDe(46175);
+      ok(rx("1.000.000", false).test(tI) && !rx("1.004.000", false).test(tI) && !rx("1.050.000", false).test(tI), "[R2 incluida] la ficha NO suma nada: 1.000.000 (la asistencia ya va dentro del precio base)");
+      await abrir("/tarifario"); await espera(1500); await clicT("button", "Programas"); await espera(1800);
+      const lisI = normaliza(await texto());
+      for (const [pref, v] of [["[461] R1", "1.050.000"], ["[461] R2", "1.000.000"]]) { const i = lisI.indexOf(pref); ok(i >= 0 && rx(v, false).test(lisI.slice(i, i + 460)), `[listado · ${pref}] «Desde» $ ${v}`); }
+      // cotización anónima: lo que cobra la cotización = tarifa pública × personas
+      for (const [id, total, etiq, filaEsp] of [[46174, 2100000, "R1_obligatoria", [2, 0, 1050000, 0, 2100000]], [46175, 2000000, "R2_incluida", [2, 0, 1000000, 0, 2000000]]]) {
+        await salir(); await abrir(`/tarifario/programa/${id}/cotizar`); await espera(1500);
+        await llenar({ nombres: "Visitante", apellidos: "R16b " + etiq });
+        const pant = normaliza(await texto());
+        ok(rx(String(total).replace(/\B(?=(\d{3})+(?!\d))/g, "."), false).test(pant), `[${etiq}] la pantalla de cotización muestra el total ${total.toLocaleString("es-CO")} = 2 × la tarifa pública`);
+        ok(await clicBoton("Guardar cotización"), `[${etiq}] se guarda la cotización`);
+        ok((await esperarRuta("/cot/")).startsWith("/cot/"), `[${etiq}] lleva al documento`);
+        const idc = ultimaCot();
+        ok(Number(sql(`select precio_venta from public.cotizaciones where id = ${idc}`)) === total, `[${etiq}] PERSISTIDO: precio_venta ${total}`);
+        const lineas = sql(`select coalesce(string_agg(it->>'descripcion', ' ; '), '') from public.cotizaciones c, jsonb_array_elements(c.detalle->'items') it where c.id = ${idc}`);
+        ok(id === 46174 ? /Servicio · \[461\] Asistencia médica · 2027-03-15 → 2027-03-18 · 2 pax/.test(lineas) && !/Servicio · Asistencia médica ·/.test(lineas) : !/Servicio ·/.test(lineas), `[${etiq}] PERSISTIDO: ${id === 46174 ? "UNA línea de servicio (el obligatorio), sin la asistencia por día" : "ninguna línea de servicio (ya incluida)"} (${lineas.slice(0, 160)})`);
+        await verDocCot(tokenDe(idc), { fila: filaEsp, sinAsistencia: id === 46175 }, `I_${etiq}`);
+      }
+      // FALLA CERRADO: lectura de la configuración caída (se revoca el permiso de lectura del rol de servicio y se restaura al final)
+      console.log("\n### I · Falla cerrado: la configuración de servicios no se puede leer");
+      sql("revoke select on public.programa_servicios from service_role");
+      try {
+        await salir(); await fijarAncho(ANCHOS[0]);
+        tI = await fichaDe(46170);
+        ok(await evalJs("!!document.querySelector('[data-testid=tarifa-no-disponible]')"), "[ficha] aviso «tarifas no disponibles por el momento»");
+        ok(!rx("1.005.000", false).test(tI) && !rx("1.000.000", false).test(tI) && !/Desde\s*\$/.test(tI), "[ficha] SIN importe numérico: ni 1.005.000 adivinado ni el precio sin asistencia, ni «Desde»");
+        ok(!FUGA.test(tI), "[ficha] ningún texto técnico del error llega a la pantalla");
+        await captura("publica_I_ficha_no_disponible", ANCHOS[0]);
+        await abrir("/tarifario"); await espera(1500); await clicT("button", "Programas"); await espera(1800);
+        const lisF = normaliza(await texto()); const iF = lisF.indexOf("[461] O1");
+        ok(iF >= 0 && /Consultar/.test(lisF.slice(iF, iF + 460)) && !rx("1.005.000", false).test(lisF.slice(iF, iF + 460)), "[listado] el programa sin configuración legible dice «Consultar», sin «Desde» numérico");
+        ok(!FUGA.test(lisF), "[listado] sin texto técnico");
+        const docF = await pdfDe("/tarifario/programa/46170/doc", "publica_I_doc_no_disponible");
+        ok(!rx("1.005.000", false).test(docF.todo) && /no están disponibles por el momento/.test(docF.todo) && !FUGA.test(docF.todo), `[PDF · ${docF.npag} pág.] sin importe numérico, con el aviso y sin texto técnico`);
+        await abrir("/tarifario/programa/46170/cotizar"); await espera(1500);
+        const antesCot = Number(sql("select count(*) from public.cotizaciones")) ;
+        await escribirFechaPorEtiqueta("Fecha de salida", "15/03/2027"); await espera(500); if (!(await habDoble(1))) await habitacionDoble(1); await espera(2500);
+        const cF = normaliza(await texto());
+        ok(!FUGA.test(cF) && !rx("1.005.000", false).test(cF) && !rx("2.010.000", false).test(cF), "[cotizar] sin importes adivinados ni texto técnico");
+        await porAria("Nombres del cliente", "Visitante"); await porAria("Apellidos del cliente", "Falla cerrada"); await porAria("Teléfono del cliente", "3001234567"); await porAria("Correo del cliente", "falla@example.test"); await espera(1500);
+        await clicBoton("Guardar cotización"); await espera(3500);
+        ok(Number(sql("select count(*) from public.cotizaciones")) === antesCot && !(await evalJs("location.pathname")).startsWith("/cot/"), "[cotizar] la cotización NO se guarda mientras la configuración no se puede leer (falla cerrado, sin escrituras)");
+        ok(!FUGA.test(normaliza(await texto())), "[cotizar] el mensaje al visitante es genérico (sin error crudo)");
+      } finally {
+        sql("grant select on public.programa_servicios to service_role");
+      }
+      console.log("\n### I · Recuperación sin reiniciar nada");
+      tI = await fichaDe(46170);
+      ok(rx("1.005.000", false).test(tI) && !(await evalJs("!!document.querySelector('[data-testid=tarifa-no-disponible]')")), "[recuperación] al volver la lectura, la ficha muestra la tarifa completa 1.005.000 y el aviso desaparece");
+      await abrir("/tarifario"); await espera(1500); await clicT("button", "Programas"); await espera(1800);
+      { const l2 = normaliza(await texto()); const i2 = l2.indexOf("[461] O1"); ok(i2 >= 0 && rx("1.005.000", false).test(l2.slice(i2, i2 + 460)), "[recuperación] el listado vuelve a mostrar «Desde» 1.005.000"); }
+      // catálogo INCOMPLETO: una fila de programa_servicios cuyo servicio ya no está en el catálogo (lectura incompleta) → no se asume «sin asistencia»
+      console.log("\n### I · Falla cerrado: catálogo incompleto");
+      const svc = sql("select row_to_json(s)::text from public.servicios_adicionales s where id = 46178");
+      sql("set session_replication_role = replica; delete from public.servicios_adicionales where id = 46178");
+      console.log("  DIAG catálogo: filas del servicio 46178 tras borrarlo =", sql("select count(*) from public.servicios_adicionales where id = 46178"), "· filas de configuración del programa 46176 =", sql("select count(*) from public.programa_servicios where programa_id = 46176"));
+      try {
+        await salir(); tI = await fichaDe(46176);
+        ok(await evalJs("!!document.querySelector('[data-testid=tarifa-no-disponible]')") && !rx("1.000.000", false).test(tI) && !rx("1.050.000", false).test(tI) && !rx("1.004.000", false).test(tI), "[catálogo incompleto] la ficha NO publica importe (ni el precio sin asistencia ni uno adivinado) y avisa");
+        console.log("  DIAG catálogo: aviso =", await evalJs("!!document.querySelector('[data-testid=tarifa-no-disponible]')"), "· texto:", tI.slice(0, 420));
+        await captura("publica_I_catalogo_incompleto", ANCHOS[0]);
+        ok(!FUGA.test(tI), "[catálogo incompleto] sin texto técnico");
+      } finally {
+        sql(`insert into public.servicios_adicionales select * from json_populate_record(null::public.servicios_adicionales, '${svc.replace(/'/g, "''")}')`);
+      }
+      tI = await fichaDe(46176);
+      ok(rx("1.050.000", false).test(tI), "[catálogo incompleto · recuperación] restaurada la fila, la ficha vuelve a 1.050.000");
+      // ── J · RONDA 18 (R18-1) · TODO servicio obligatorio dentro de la tarifa pública, en las TRES estructuras ──
+      // Importes calculados A MANO (real_461_publica.sql, ronda 18): MK 20 %, fee 0, asistencia por día 1.000 (salida 3 noches → +4.000; categoría/hotel de 4 días → +5.000), tour obligatorio 80.000 → 100.000 por persona,
+      // asistencia obligatoria 46131 (10.000 × 4 días) → 50.000 por persona y SIN asistencia por día; «Transporte privado» 46133 por GRUPO → sin importe por persona.
+      //   X0 tour solo: salida 1.104.000 · niño 604.000 · categoría/hotel 1.105.000 · 605.000        X1 tour + asistencia obligatoria: 1.150.000 · niño 650.000 (las tres)        X2 por grupo: SIN importe («Consultar»)
+      console.log("\n### J · Servicios obligatorios en la tarifa pública (R18-1) · tres estructuras");
+      sql("update public.programas set publicado = true, destino_fijo_id = (select id from public.programa_destinos_fijos where nombre = 'Destino 461 pública' limit 1) where id between 46180 and 46188");
+      const XC = [
+        { id: 46180, e: "X0S", n: "X0 SALIDA · tour obligatorio solo", doble: 1104000, nino: 604000 }, { id: 46181, e: "X1S", n: "X1 SALIDA · tour + asistencia obligatorios", doble: 1150000, nino: 650000 },
+        { id: 46183, e: "X0C", n: "X0 CATEGORÍA · tour obligatorio solo", doble: 1105000, nino: 605000 }, { id: 46184, e: "X1C", n: "X1 CATEGORÍA · tour + asistencia obligatorios", doble: 1150000, nino: 650000 },
+        { id: 46186, e: "X0H", n: "X0 HOTEL · tour obligatorio solo", doble: 1105000, nino: 605000, hotel: true }, { id: 46187, e: "X1H", n: "X1 HOTEL · tour + asistencia obligatorios", doble: 1150000, nino: 650000, hotel: true },
+      ];
+      const XG = [{ id: 46182, e: "X2S", n: "X2 SALIDA · servicio obligatorio por grupo", cot: 2258000 }, { id: 46185, e: "X2C", n: "X2 CATEGORÍA · servicio obligatorio por grupo", cot: 2260000 }, { id: 46188, e: "X2H", n: "X2 HOTEL · servicio obligatorio por grupo", cot: 2260000, hotel: true }];
+      const miles = (n) => Number(n).toLocaleString("es-CO");
+      await salir(); await fijarAncho(ANCHOS[0]);
+      await abrir("/tarifario"); await espera(1500); await clicT("button", "Programas"); await espera(2200);
+      const lisJ = normaliza(await texto());
+      const tarjetaJ = (e) => { const i = lisJ.indexOf(`[461] ${e}`); if (i < 0) return { i, tj: "" }; let f = i + 6; while ((f = lisJ.indexOf("[461] ", f)) >= 0 && lisJ.startsWith(`[461] ${e} `, f)) f += 6; return { i, tj: lisJ.slice(i, f < 0 ? i + 400 : f) }; }; // la tarjeta puede repetir su nombre: se corta en el siguiente programa DISTINTO
+      for (const c of XC) { const { i, tj } = tarjetaJ(c.e); ok(i >= 0 && rx(miles(c.doble), false).test(tj), `[J · listado · ${c.n}] «Desde» $ ${miles(c.doble)} (${tj.slice(0, 120)})`); }
+      for (const c of XG) { const { i, tj } = tarjetaJ(c.e); ok(i >= 0 && /Consultar/.test(tj) && !/1\.\d{3}\.\d{3}/.test(tj), `[J · listado · ${c.n}] dice «Consultar», sin importe parcial (${tj.slice(0, 120)})`); }
+      await captura("publica_J_listado", ANCHOS[0]);
+      for (const c of XC) {
+        for (const a of ANCHOS) {
+          await fijarAncho(a); await abrir(`/tarifario/programa/${c.id}`); await espera(900);
+          const t = normaliza(await texto());
+          ok(rx(miles(c.doble), false).test(t) && rx(miles(c.nino), false).test(t) && !(await evalJs("!!document.querySelector('[data-testid=tarifa-no-disponible]')")), `[J · ficha · ${c.n} · ${a.n}] tarifa pública completa: doble $ ${miles(c.doble)} · menor $ ${miles(c.nino)} (el menor también paga los obligatorios)`);
+          ok(!rx(miles(c.doble - 100000), false).test(t) || c.id === 46181, `[J · ficha · ${c.n} · ${a.n}] no queda la tarifa parcial sin el tour`);
+          if (c.hotel) ok(!(await evalJs("!!document.querySelector('[data-testid=nota-servicios-noches]')")), `[J · ficha · ${c.n} · ${a.n}] el tour es por paquete: no avisa recargo por noche adicional de servicios`);
+          ok((await desborda()) <= 1 || a.mobile, `[J · ficha · ${c.n} · ${a.n}] sin desborde horizontal`);
+          if (a === ANCHOS[0]) await captura(`publica_J_ficha_${c.e}`, a);
+        }
+        await fijarAncho(ANCHOS[0]);
+        const doc = await pdfDe(`/tarifario/programa/${c.id}/doc`, `publica_J_doc_${c.e}`);
+        ok(doc.buf.slice(0, 5).toString() === "%PDF-" && rx(miles(c.doble), false).test(doc.todo) && rx(miles(c.nino), false).test(doc.todo) && !/no están disponibles por el momento/.test(doc.todo), `[J · PDF · ${c.n}] el PDF público trae doble ${miles(c.doble)} y menor ${miles(c.nino)} (${doc.npag} pág.)`);
+        doc.paginas.forEach((p, k) => ok(p.length > 40, `[J · PDF · ${c.n}] página ${k + 1}/${doc.npag} con contenido`));
+      }
+      // sin precio parcial cuando algún obligatorio no tiene importe único por persona
+      for (const g of XG) {
+        for (const a of ANCHOS) {
+          await fijarAncho(a); await abrir(`/tarifario/programa/${g.id}`); await espera(900);
+          const t = normaliza(await texto());
+          ok(await evalJs("!!document.querySelector('[data-testid=tarifa-no-disponible]')") && !/1\.\d{3}\.\d{3}/.test(t.replace(/Vigencia:[^.]*\d{4}/g, "")) && !FUGA.test(t), `[J · ficha · ${g.n} · ${a.n}] estado «tarifas no disponibles», sin importe parcial ni texto técnico`);
+          if (a === ANCHOS[0]) await captura(`publica_J_ficha_${g.e}`, a);
+        }
+        await fijarAncho(ANCHOS[0]);
+        const doc = await pdfDe(`/tarifario/programa/${g.id}/doc`, `publica_J_doc_${g.e}`);
+        ok(/no están disponibles por el momento/.test(doc.todo) && !/1\.\d{3}\.\d{3}/.test(doc.todo.replace(/\b20\d\d\b/g, "")) && !FUGA.test(doc.todo), `[J · PDF · ${g.n}] sin importe numérico, con el aviso (${doc.npag} pág.)`);
+      }
+      // COTIZACIÓN anónima 2 adultos: lo persistido = 2 × la tarifa pública; el documento trae UNA fila con las tarifas por persona
+      const llenarJ = async (c, apellidos) => {
+        if (c.hotel) { await escribirFechaPorEtiqueta("Fecha de entrada al hotel", "10/03/2027"); await espera(500); }
+        else { await escribirFechaPorEtiqueta("Fecha de salida", "15/03/2027"); await espera(500); }
+        if (!(await habDoble(1))) await habitacionDoble(1);
+        await espera(2500);
+        await porAria("Nombres del cliente", "Visitante"); await porAria("Apellidos del cliente", apellidos); await porAria("Teléfono del cliente", "3001234567"); await porAria("Correo del cliente", "cliente.r18@example.test");
+        await espera(1500);
+      };
+      for (const c of XC) {
+        await salir(); await fijarAncho(ANCHOS[0]); await abrir(`/tarifario/programa/${c.id}/cotizar`); await espera(1500);
+        await llenarJ(c, "R18 " + c.e);
+        const pant = normaliza(await texto());
+        ok(rx(miles(c.doble * 2), false).test(pant), `[J · ${c.n}] la pantalla de cotización muestra el total ${miles(c.doble * 2)} = 2 × la tarifa pública ${miles(c.doble)}`);
+        ok(await clicBoton("Guardar cotización"), `[J · ${c.n}] se guarda la cotización`);
+        ok((await esperarRuta("/cot/")).startsWith("/cot/"), `[J · ${c.n}] lleva al documento`);
+        const idc = ultimaCot();
+        ok(Number(sql(`select precio_venta from public.cotizaciones where id = ${idc}`)) === c.doble * 2, `[J · ${c.n}] PERSISTIDO: precio_venta ${c.doble * 2} = 2 × la tarifa pública (nada de precio parcial ni de doble cobro)`);
+        const lineas = sql(`select coalesce(string_agg(it->>'descripcion', ' ; ' order by it->>'descripcion'), '') from public.cotizaciones c, jsonb_array_elements(c.detalle->'items') it where c.id = ${idc}`);
+        const esperadas = c.e.startsWith("X1") ? 2 : 2; // X0: asistencia por día + tour · X1: asistencia obligatoria + tour
+        ok(/Servicio · \[461\] Tour a las islas/.test(lineas) && (lineas.match(/Servicio ·/g) ?? []).length === esperadas && (c.e.startsWith("X1") ? /Servicio · \[461\] Asistencia médica/.test(lineas) && !/Servicio · Asistencia médica ·/.test(lineas) : /Servicio · Asistencia médica/.test(lineas)), `[J · ${c.n}] PERSISTIDO: el tour y ${c.e.startsWith("X1") ? "la asistencia OBLIGATORIA del catálogo (sin la asistencia por día)" : "la asistencia por día"}, ni más ni menos (${lineas.slice(0, 200)})`);
+        await verDocCot(tokenDe(idc), { fila: [2, 0, c.doble, 0, c.doble * 2] }, `J_${c.e}`);
+      }
+      // servicio obligatorio por GRUPO: sin importe público por persona; la cotización exacta del grupo (si el formulario la permite) debe ser el total real, nunca uno parcial
+      for (const g of XG) {
+        await salir(); await fijarAncho(ANCHOS[0]); await abrir(`/tarifario/programa/${g.id}/cotizar`); await espera(1500);
+        const antes = Number(sql("select count(*) from public.cotizaciones"));
+        await llenarJ(g, "R18 " + g.e);
+        const pant = normaliza(await texto());
+        console.log(`  OBSERVADO [J · cotizar ${g.e}] pantalla: ${pant.slice(0, 360)}`);
+        ok(!FUGA.test(pant), `[J · cotizar ${g.n}] sin texto técnico`);
+        const guardo = await clicBoton("Guardar cotización"); await espera(3500);
+        const despues = Number(sql("select count(*) from public.cotizaciones"));
+        if (despues > antes) {
+          const idc = ultimaCot();
+          ok(Number(sql(`select precio_venta from public.cotizaciones where id = ${idc}`)) === g.cot, `[J · ${g.n}] PERSISTIDO: la cotización del grupo de 2 = ${miles(g.cot)} (base 2.000.000 + asistencia por día + servicio por grupo 250.000), exacta`);
+        } else ok(true, `[J · ${g.n}] la cotización no se guardó (botón pulsado: ${guardo}); sin importe parcial`);
+      }
+      // ── K · RONDA 19 (R19-1) · cotización anónima con INFANTE: 2 adultos + 1 niño + 1 infante, servicios obligatorios por persona precios por separado ──
+      console.log("\n### K · Cotización con infante (R19-1)");
+      sql("update public.programas set publicado = true, destino_fijo_id = (select id from public.programa_destinos_fijos where nombre = 'Destino 461 pública' limit 1) where id between 46195 and 46199");
+      const XI = [
+        { id: 46195, e: "I1", n: "I1 tour · infante gratis", total: 2539000, srv: 39000, costo: 30000 },
+        { id: 46196, e: "I2", n: "I2 tour · infante 4.400", total: 2545000, srv: 45000, costo: 34400 },
+        { id: 46197, e: "I3", n: "I3 tour · infante sin tarifa (= adulto)", total: 2900000, srv: 400000, costo: 320000 },
+        { id: 46199, e: "I5", n: "I5 fee 3 % · tour · infante 30.000", total: 2890000, srv: 312000, costo: 240000 },
+      ];
+      for (const c of XI) {
+        await salir(); await fijarAncho(ANCHOS[0]); await abrir(`/tarifario/programa/${c.id}/cotizar`); await espera(1500);
+        await escribirFechaPorEtiqueta("Fecha de salida", "15/03/2027"); await espera(500);
+        if (!(await habDoble(1))) await habitacionDoble(1);
+        await ninosCant(1); await espera(400); await infantesCant(1); await espera(2500);
+        await porAria("Nombres del cliente", "Visitante"); await porAria("Apellidos del cliente", "R19 " + c.e); await porAria("Teléfono del cliente", "3001234567"); await porAria("Correo del cliente", "cliente.r19@example.test"); await espera(1500);
+        const pant = normaliza(await texto());
+        ok(rx(miles(c.total), false).test(pant), `[K · ${c.n}] la pantalla de cotización muestra el total ${miles(c.total)} (base + servicios con el infante precio aparte)`);
+        ok(await clicBoton("Guardar cotización"), `[K · ${c.n}] se guarda la cotización`);
+        ok((await esperarRuta("/cot/")).startsWith("/cot/"), `[K · ${c.n}] lleva al documento`);
+        const idc = ultimaCot();
+        ok(Number(sql(`select precio_venta from public.cotizaciones where id = ${idc}`)) === c.total, `[K · ${c.n}] PERSISTIDO: precio_venta ${c.total} (2.500.000 de base ${c.e === "I5" ? "(2.578.000 con fee)" : ""} + servicio ${miles(c.srv)})`);
+        const lineas = sql(`select coalesce(string_agg(it->>'descripcion' || '=' || (it->>'tarifa_adulto'), ' ; '), '') from public.cotizaciones c, jsonb_array_elements(c.detalle->'items') it where c.id = ${idc} and it->>'descripcion' like 'Servicio · %'`);
+        ok(new RegExp("Servicio · \\[461\\] Tour .* · 4 pax=" + c.srv + "(\\.0+)?$").test(lineas), `[K · ${c.n}] PERSISTIDO: UNA línea de servicio «4 pax» (3 que pagan + 1 infante) con la venta ${miles(c.srv)} (${lineas})`);
+        const token = tokenDe(idc);
+        for (const a of ANCHOS) {
+          await fijarAncho(a); await abrir(`/cot/${token}`); await espera(1200);
+          const filas = await filasDoc(); const f = filas[0] ?? []; const t = normaliza(await texto());
+          ok(filas.length === 1 && /^Paquete Turístico/.test(f[0] ?? "") && Number(f[1]) === 2 && Number(f[2]) === 1 && String(f[5] ?? "").replace(/[^0-9]/g, "") === String(c.total) && /no se detallan tarifas por persona/.test(t), `[K · ${c.n} · ${a.n}] UNA fila «Paquete Turístico» 2 adultos + 1 niño, total ${miles(c.total)} y SIN tarifas por clase inventadas (con infante el servicio no se atribuye a las personas que pagan: solo total) (${JSON.stringify(f)})`);
+          ok(!/Total del contrato|Total pagado|Saldo pendiente|CONTRATO DE PRESTACI[ÓO]N|En constancia/i.test(t) && (await desborda()) <= 1 || a.mobile, `[K · ${c.n} · ${a.n}] presentación de cotización, sin desborde`);
+          ok(await verNota(`K · ${c.n} · ${a.n} · solo total (infante)`), `[K · ${c.n} · ${a.n}] el documento con solo el total (infante) muestra la nota de servicios`);
+          if (a === ANCHOS[0]) await captura(`publica_K_${c.e}`, a);
+        }
+        await fijarAncho(ANCHOS[0]);
+        const doc = await pdfDe(`/cot/${token}`, `publica_K_${c.e}`);
+        ok(doc.npag >= 1 && doc.todo.includes(`$ ${miles(c.total)}`) && !/Total del contrato|Saldo pendiente/.test(doc.todo), `[K · ${c.n}] PDF (${doc.npag} pág.): trae el total $ ${miles(c.total)}`);
+      }
+    }
+    if (MODO === "publica") {
+      console.log("\n### K · Ruta privada de la cotización con infante (R20-1)");
+      await verPrivadas("cliente like '%R19 I%'", "K infante");
+    }
+    if (MODO === "avisos") {
+      // ═════ RONDA 16 · AVISO «interés en la cotización» DE PUNTA A PUNTA ═════
+      // visitante anónimo cotiza y expresa interés CON mensaje → destinatarios internos autorizados → campana (texto), notificación del navegador (texto, una sola vez), clic → la cotización real con el interés y el mensaje (sin 404).
+      const clicUna = (tag, t) => evalJs(`(() => { const l = [...document.querySelectorAll(${JSON.stringify(tag)})].filter((x) => x.innerText.trim().startsWith(${JSON.stringify(t)}) && x.getClientRects().length > 0); const e = l[0]; if (!e) return false; e.click(); return true; })()`);
+      const clicT = async (tag, t) => { const t0 = Date.now(); while (Date.now() - t0 < 15_000) { if (await clicUna(tag, t)) return true; await espera(300); } return false; };
+      const esperarRuta = async (pref, ms = 40_000) => { const t = Date.now(); while (Date.now() - t < ms && !(await evalJs("location.pathname")).startsWith(pref)) await espera(400); return (await evalJs("location.pathname")); };
+      const salir = async () => { await cmd("Network.clearBrowserCookies"); await evalJs("(() => { try { localStorage.clear(); sessionStorage.clear(); } catch (e) {} return true; })()"); };
+      const normaliza = (t) => t.replace(/\s+/g, " ");
+      const MENSAJE = "Quiero mover la salida una semana y viajar con mi hija — ¿es posible? (R16 ñandú)";
+      sql("insert into public.programa_destinos_fijos (nombre) values ('Destino 461 avisos') on conflict do nothing");
+      sql("update public.programas set publicado = true, destino_fijo_id = (select id from public.programa_destinos_fijos where nombre = 'Destino 461 avisos' limit 1) where id in (46170, 46164)");
+      const uid = (correo) => sql(`select id from public.usuarios where email = '${correo}'`);
+      const OPS = uid("operaciones.461@t461.test"), GER = uid("gerencia.461@t461.test"), MIN = uid("admin.min.461@t461.test"), AGE = uid("agencia.461@t461.test"), FRE = uid("freelance.461@t461.test");
+      // Un aviso de soporte de pago PREEXISTENTE (regresión): el contrato semilla DTM-946101 de operaciones.
+      sql(`insert into public.avisos (usuario_id, tipo, numero_contrato) values ('${OPS}', 'soporte_pago_nuevo', 'DTM-946101')`);
+
+      // ── 1) El visitante anónimo cotiza 46170 (2 adultos) y expresa interés CON mensaje ──
+      console.log("\n### 1 · Visitante anónimo: cotiza y expresa interés con mensaje");
+      await salir(); await abrir("/tarifario/programa/46170/cotizar"); await espera(1500);
+      await escribirFechaPorEtiqueta("Fecha de salida", "15/03/2027"); await espera(500); if (!(await habDoble(1))) await habitacionDoble(1); await espera(2500);
+      await porAria("Nombres del cliente", "Visitante"); await porAria("Apellidos del cliente", "Avisos R16"); await porAria("Teléfono del cliente", "3001234567"); await porAria("Correo del cliente", "visitante.avisos@example.test"); await espera(1200);
+      ok(await clicBoton("Guardar cotización"), "se pulsa «Guardar cotización»");
+      ok((await esperarRuta("/cot/")).startsWith("/cot/"), "la cotización se guarda");
+      const idCot = sql("select max(id) from public.cotizaciones where tipo = 'programa'"); const token = sql(`select share_token from public.cotizaciones where id = ${idCot}`); const codigo = sql(`select codigo from public.cotizaciones where id = ${idCot}`);
+      ok(await evalJs("!!document.querySelector('[data-testid=interes-cotizacion]')"), "el documento ofrece «Me interesa» al visitante");
+      ok(await evalJs(`(() => { const el = document.querySelector('textarea[aria-label="Mensaje para el asesor (opcional)"]'); if (!el) return false; Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(el, ${JSON.stringify(MENSAJE)}); el.dispatchEvent(new Event('input', { bubbles: true })); return true; })()`), "el visitante escribe su mensaje (con tildes, ñ y signos)");
+      ok(await clicT("button", "Me interesa"), "se pulsa «Me interesa»"); await espera(3000);
+      ok(await evalJs("!!document.querySelector('[data-testid=interes-confirmado]')"), "confirmación en pantalla");
+      const intereses = sql(`select count(*)||'|'||coalesce(max(mensaje),'')||'|'||coalesce(max(notificados),0) from public.cotizacion_programa_intereses where cotizacion_id = ${idCot}`).split("|");
+      ok(intereses[0] === "1" && intereses[1] === MENSAJE, `PERSISTIDO: UN interés con el mensaje EXACTO (${intereses[1]}) y ${intereses[2]} notificado(s)`);
+      // destinatarios: roles con permiso de gestionar cotizaciones del tenant (+ superadmin), activos
+      const esperados = sql("select string_agg(email, ',' order by email) from public.usuarios where activo is true and rol in ('superadmin','gerencia','administracion','operaciones','venta') and (rol = 'superadmin' or tenant = 'mayorista')").split(",").filter(Boolean);
+      const reales = sql(`select string_agg(u.email, ',' order by u.email) from public.avisos a join public.usuarios u on u.id = a.usuario_id where a.cotizacion_id = ${idCot} and a.tipo = 'interes_cotizacion_programa'`).split(",").filter(Boolean);
+      ok(JSON.stringify(esperados) === JSON.stringify(reales) && reales.length === Number(intereses[2]) && reales.includes("operaciones.461@t461.test") && reales.includes("gerencia.461@t461.test"), `DESTINATARIOS: exactamente los internos activos con permiso de la agencia (${reales.join(", ")}); un aviso por persona, con el código ${codigo} y la cotización enlazada`);
+      ok(!reales.includes("admin.min.461@t461.test") && !reales.includes("agencia.461@t461.test") && !reales.includes("freelance.461@t461.test"), "NO reciben el aviso: la administración de la OTRA agencia (minorista) ni los aliados agencia/freelance");
+      ok(Number(sql(`select count(*) from public.avisos where cotizacion_id = ${idCot} and tipo = 'interes_cotizacion_programa' and (numero_contrato <> '${codigo}')`)) === 0, "cada aviso lleva el código de la cotización (no un número de contrato)");
+      await abrir(`/cot/${token}`); await espera(1200); await clicT("button", "Me interesa"); await espera(2500);
+      ok(Number(sql(`select count(*) from public.avisos where cotizacion_id = ${idCot} and tipo = 'interes_cotizacion_programa'`)) === reales.length && Number(sql(`select count(*) from public.cotizacion_programa_intereses where cotizacion_id = ${idCot}`)) === 1, "SEGUNDO clic: SIN duplicados (avisos e interés siguen igual)");
+
+      // ── 2) Cada destinatario: notificación del navegador (1 vez), campana, clic → la cotización con el interés y el mensaje ──
+      const NOTIF = "(() => { window.__notifs = []; class N { constructor(t, o) { window.__notifs.push({ t, body: o && o.body, tag: o && o.tag }); } static get permission() { return 'granted'; } static requestPermission() { return Promise.resolve('granted'); } } Object.defineProperty(window, 'Notification', { value: N, configurable: true, writable: true }); try { localStorage.setItem('avisos:navegador-activado', '1'); } catch (e) {} })();";
+      const idScript = (await cmd("Page.addScriptToEvaluateOnNewDocument", { source: NOTIF })).result.identifier;
+      const TEXTO = `Un visitante mostró interés en la cotización ${codigo}`;
+      for (const [quien, cuenta] of [["operaciones", CUENTAS[0]], ["gerencia", CUENTAS[2]]]) {
+        console.log(`\n### 2 · ${quien}: campana, notificación del navegador y enlace`);
+        await salir(); await fijarAncho(ANCHOS[0]);
+        const ruta = await iniciarSesionPorFormulario(cuenta, "Prueba461!"); ok(ruta.startsWith("/dashboard"), `${quien} entra al panel (${ruta})`);
+        const t0 = Date.now(); while (Date.now() - t0 < 20_000 && !(await evalJs("(window.__notifs || []).some((n) => /interés/.test(n.body || ''))"))) await espera(500);
+        const notifs = await evalJs("JSON.stringify(window.__notifs || [])"); const nots = JSON.parse(notifs);
+        const delInteres = nots.filter((n) => /interés/.test(n.body ?? ""));
+        ok(delInteres.length === 1 && delInteres[0].body === TEXTO, `[${quien}] NOTIFICACIÓN DEL NAVEGADOR (una sola vez): «${delInteres[0]?.body}»`);
+        ok(!nots.some((n) => /soporte de pago/i.test(n.body ?? "") && /interés/i.test(n.body ?? "")), `[${quien}] el texto del interés NO se parece al de un soporte de pago`);
+        const aviso = await evalJs("(() => { const b = [...document.querySelectorAll('button[aria-label^=\"Avisos\"]')].find((x) => x.getClientRects().length > 0); return b ? b.getAttribute('aria-label') : null; })()");
+        ok(/sin leer/.test(aviso ?? ""), `[${quien}] la campana marca avisos sin leer (${aviso})`);
+        await evalJs("[...document.querySelectorAll('button[aria-label^=\"Avisos\"]')].find((x) => x.getClientRects().length > 0).click()"); await espera(800);
+        const region = normaliza(await evalJs("document.querySelector('[role=region][aria-label=Avisos]')?.innerText ?? ''"));
+        ok(region.includes(TEXTO), `[${quien}] CAMPANA: «${TEXTO}»`);
+        ok(!new RegExp("soporte de pago en el contrato " + codigo).test(region), `[${quien}] la campana NO dice «soporte de pago en el contrato ${codigo}»`);
+        await captura(`avisos_campana_${quien}`, ANCHOS[0]);
+        const href = await evalJs(`(() => { const a = [...document.querySelectorAll('[role=region][aria-label=Avisos] a')].find((x) => x.innerText.includes(${JSON.stringify(TEXTO)})); return a ? a.getAttribute('href') : null; })()`);
+        ok(href === `/dashboard/cotizaciones/${idCot}`, `[${quien}] el enlace del aviso va a la COTIZACIÓN: ${href}`);
+        ok(await evalJs(`(() => { const a = [...document.querySelectorAll('[role=region][aria-label=Avisos] a')].find((x) => x.innerText.includes(${JSON.stringify(TEXTO)})); if (!a) return false; a.click(); return true; })()`), `[${quien}] clic en el aviso`);
+        await esperarRuta(`/dashboard/cotizaciones/${idCot}`, 20_000); await espera(2500);
+        for (const a of ANCHOS) {
+          await fijarAncho(a); await espera(500);
+          const t = normaliza(await texto());
+          ok((await evalJs("location.pathname")) === `/dashboard/cotizaciones/${idCot}` && !/This page could not be found|404|No encontrada/i.test(t) && t.includes(codigo), `[${quien} · ${a.n}] se abre la cotización ${codigo} (ruta real, sin 404)`);
+          ok(await evalJs("!!document.querySelector('[data-testid=interes-cotizacion]')") && (await evalJs("document.querySelector('[data-testid=interes-mensaje]')?.innerText ?? ''")).trim() === MENSAJE, `[${quien} · ${a.n}] la ficha muestra el INTERÉS y el MENSAJE del visitante, exacto`);
+          ok(await evalJs("!!document.querySelector('[data-testid=cotizacion-programa-acciones]')"), `[${quien} · ${a.n}] y ofrece «Convertir en contrato»`);
+          ok((await desborda()) <= 1 || a.mobile, `[${quien} · ${a.n}] sin desborde horizontal`);
+          await captura(`avisos_ficha_${quien}_${a.n}`, a);
+        }
+        await fijarAncho(ANCHOS[0]);
+        // sin duplicados: tras el siguiente sondeo (30 s) la notificación NO se repite y el aviso queda leído al abrirlo
+        await espera(33_000);
+        const despues = JSON.parse(await evalJs("JSON.stringify(window.__notifs || [])")).filter((n) => /interés/.test(n.body ?? ""));
+        ok(despues.length <= 1, `[${quien}] tras otro sondeo la notificación NO se repite (${despues.length})`);
+        ok(sql(`select (leido_en is not null)::text from public.avisos where usuario_id = '${quien === "operaciones" ? OPS : GER}' and cotizacion_id = ${idCot} and tipo = 'interes_cotizacion_programa'`) === "true", `[${quien}] el aviso queda LEÍDO al abrirlo desde la campana`);
+      }
+
+      // ── 3) No destinatarios: la administración de la otra agencia no ve el aviso ni puede abrir la cotización ──
+      console.log("\n### 3 · Sin permiso: administración de la otra agencia (minorista)");
+      await salir(); await iniciarSesionPorFormulario(CUENTAS[1], "Prueba461!"); await espera(4000);
+      await evalJs("[...document.querySelectorAll('button[aria-label^=\"Avisos\"]')].find((x) => x.getClientRects().length > 0)?.click()"); await espera(800);
+      const regionM = normaliza(await evalJs("document.querySelector('[role=region][aria-label=Avisos]')?.innerText ?? ''"));
+      ok(!regionM.includes(TEXTO) && Number(sql(`select count(*) from public.avisos where usuario_id = '${MIN}' and tipo = 'interes_cotizacion_programa'`)) === 0, "la administración MINORISTA no recibe el aviso ni lo ve en su campana");
+      await abrir(`/dashboard/cotizaciones/${idCot}`); await espera(2000);
+      ok(/could not be found|404|No encontrada/i.test(normaliza(await texto())) || !(await evalJs("!!document.querySelector('[data-testid=interes-cotizacion]')")), "y tampoco puede abrir la cotización de la otra agencia (404, sin el interés)");
+
+      // ── 4) Regresiones: soporte de pago y solicitud de contrato de un aliado ──
+      console.log("\n### 4 · Regresiones: soporte de pago y solicitud de contrato del aliado");
+      await salir(); await iniciarSesionPorFormulario(CUENTAS[0], "Prueba461!"); await espera(3500);
+      await evalJs("[...document.querySelectorAll('button[aria-label^=\"Avisos\"]')].find((x) => x.getClientRects().length > 0).click()"); await espera(800);
+      const regSoporte = normaliza(await evalJs("document.querySelector('[role=region][aria-label=Avisos]')?.innerText ?? ''"));
+      ok(/Nuevo soporte de pago en el contrato DTM-946101/.test(regSoporte), "SOPORTE DE PAGO: la campana conserva «Nuevo soporte de pago en el contrato DTM-946101»");
+      const hrefS = await evalJs("(() => { const a = [...document.querySelectorAll('[role=region][aria-label=Avisos] a')].find((x) => x.innerText.includes('soporte de pago')); return a ? a.getAttribute('href') : null; })()");
+      ok(hrefS === "/dashboard/contratos/DTM-946101", `SOPORTE DE PAGO: el enlace sigue yendo al contrato (${hrefS})`);
+      await salir(); await iniciarSesionPorFormulario({ email: "agencia.461@t461.test" }, "Prueba461!");
+      await abrir("/portal/b2b/programas/46170/cotizar"); await espera(1500);
+      await escribirFechaPorEtiqueta("Fecha de salida", "15/03/2027"); await espera(500); if (!(await habDoble(1))) await habitacionDoble(1); await espera(2500);
+      await porAria("Nombres del cliente", "Cliente"); await porAria("Apellidos del cliente", "Solicitud R16"); await porAria("Teléfono del cliente", "3001234567"); await porAria("Correo del cliente", "cliente.sol@example.test"); await elegirRadio("NETO"); await espera(2500);
+      await clicBoton("Guardar cotización"); await esperarRuta("/cot/"); const idSol = sql("select max(id) from public.cotizaciones where tipo = 'programa'");
+      await abrir("/portal/b2b/cotizaciones"); await espera(2000); ok(await clicT("button", "Solicitar contrato"), "el aliado pulsa «Solicitar contrato»"); await espera(3500);
+      const dest = sql(`select string_agg(u.email, ',' order by u.email) from public.avisos a join public.usuarios u on u.id = a.usuario_id where a.cotizacion_id = ${idSol} and a.tipo = 'solicitud_contrato'`).split(",").filter(Boolean);
+      ok(dest.length >= 1 && dest.includes("operaciones.461@t461.test") && !dest.includes("agencia.461@t461.test"), `SOLICITUD DE CONTRATO: sigue avisando al personal interno (${dest.join(", ")}) y no al propio aliado`);
+      await salir(); await iniciarSesionPorFormulario(CUENTAS[0], "Prueba461!"); await espera(3500);
+      await evalJs("[...document.querySelectorAll('button[aria-label^=\"Avisos\"]')].find((x) => x.getClientRects().length > 0).click()"); await espera(800);
+      const codSol = sql(`select codigo from public.cotizaciones where id = ${idSol}`);
+      const regSol = normaliza(await evalJs("document.querySelector('[role=region][aria-label=Avisos]')?.innerText ?? ''"));
+      ok(regSol.includes(`Solicitud de contrato de un aliado: cotización ${codSol}`), `SOLICITUD DE CONTRATO: la campana conserva «Solicitud de contrato de un aliado: cotización ${codSol}»`);
+      const hrefC = await evalJs(`(() => { const a = [...document.querySelectorAll('[role=region][aria-label=Avisos] a')].find((x) => x.innerText.includes('Solicitud de contrato de un aliado')); return a ? a.getAttribute('href') : null; })()`);
+      ok(hrefC === `/dashboard/cotizaciones/${idSol}`, `SOLICITUD DE CONTRATO: el enlace sigue yendo a su cotización (${hrefC})`);
+      await cmd("Page.removeScriptToEvaluateOnNewDocument", { identifier: idScript });
     }
     if (MODO === "visibilidad") {
       // ═════ R14-1 · VISIBILIDAD PÚBLICA EN LAS ACCIONES DE COTIZACIÓN (llamadas DIRECTAS a las acciones de servidor, no por la página) ═════

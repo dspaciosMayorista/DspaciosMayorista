@@ -18,6 +18,7 @@
 // `null` solo cuando no aplica (no es un Programa, o es un registro histórico sin ninguna línea).
 import { tarifaPaquete } from "../cotizacion/tarifaPaquete.ts";
 import { baseUnidadCentavos, comisionPorClase, type ClaseParaNeto, type EvidenciaNetoPrograma } from "./netoPrograma.ts";
+import { repartirProporcional } from "../cotizacion/tarifaPaquete.ts";
 
 export type ItemProgramaDoc = {
   id: number;
@@ -48,6 +49,12 @@ export type PresentacionPrograma =
   | { tipo: "paquete"; fila: FilaPaquetePrograma; nota: string | null }
   | { tipo: "error"; mensaje: string };
 
+/**
+ * Línea de SERVICIO guardada («Servicio · nombre · … · N pax»): importe TOTAL de la línea (centavos) y los pasajeros que dice cubrir (null = no se pudo leer). Se atribuye a las clases SOLO si cubre
+ * exactamente a las personas que pagan y su importe se divide en centavos exactos entre ellas (la asistencia por día y los servicios por persona se guardan así); de lo contrario no hay atribución verificable.
+ */
+export type ServicioPrograma = { centavos: number; pax: number | null };
+
 /** Líneas de las noches adicionales tal como las guarda la foto de la estancia (por unidad de cobro). */
 export type NochesPrograma = {
   lineas: readonly { clase: "adulto" | "nino"; cantidad: number; pvpUnit: number }[];
@@ -68,8 +75,10 @@ export function presentarPaquetePrograma(e: {
   tipoPaquete: string | null | undefined;
   /** Líneas de alojamiento por persona (sin noches ni niño gratis ni servicios). */
   items: readonly ItemProgramaDoc[];
-  /** Hay niño gratis fusionado, servicios o vuelos con precio propio, u otras líneas de precio total que NO son noches adicionales. */
+  /** Hay niño gratis fusionado, vuelos con precio propio, u otras líneas de precio total que NO son noches adicionales ni servicios. */
   hayLineasNoAtribuibles: boolean;
+  /** Servicios adicionales y asistencia por día guardados (cada uno con su importe total y los pasajeros que cubre). Vacío = ninguno. */
+  servicios?: readonly ServicioPrograma[];
   /** Noches adicionales atribuibles desde la foto de la estancia; null = no se pudo (o no hay). */
   noches: NochesPrograma | null;
   /** Hay líneas de noches adicionales en el contrato (aunque no se hayan podido atribuir). */
@@ -138,23 +147,44 @@ export function presentarPaquetePrograma(e: {
     if (nochesPvp.nino > 0 && gN.length !== 1) return soloTotal();
   }
 
+  // Servicios: cada uno debe cubrir EXACTAMENTE a las personas que pagan (adultos y niños; los infantes no pagan) y su importe dividirse en centavos exactos entre ellas. Su importe por persona es el mismo
+  // para todas (la asistencia por día y los servicios por persona cobran igual a adultos y niños desde los 2 años); nunca un promedio ni el catálogo de hoy.
+  const servicios = e.servicios ?? [];
+  const pagan = adultosTot + ninosTot;
+  let servicioPorPersona = 0;
+  for (const s of servicios) {
+    if (!Number.isSafeInteger(s.centavos) || s.centavos < 0 || s.pax !== pagan || s.centavos % pagan !== 0) return soloTotal();
+    servicioPorPersona += s.centavos / pagan;
+  }
+
   const regla = e.evidenciaNeto?.regla ?? null;
-  const baseDe = (ls: Linea[]) => (regla ? ls.reduce((s, l) => s + baseUnidadCentavos(l.unit / 100, regla) * l.personas, 0) : 0);
-  const baseNoches = (clase: "adulto" | "nino") =>
-    e.noches && regla ? e.noches.lineas.filter((l) => l.clase === clase).reduce((s, l) => s + baseUnidadCentavos(l.pvpUnit, regla) * l.cantidad, 0) : 0;
-  // Con la regla «monto fijo» las noches NO tienen base definida (el monto guardado es por persona de la estancia incluida): nunca se inventa.
-  const nochesTienenBase = !e.noches || (regla !== null && regla.modo !== "impuesto");
   const suma = (ls: Linea[], k: "personas" | "pvp") => ls.reduce((s, l) => s + l[k], 0);
+  // EVIDENCIA CONGELADA por clase (ronda 16b): para reservas/cotizaciones nuevas la base comisionable de cada clase se guarda tal como se liquidó (con cualquier fee bancario), identificada por su tarifa guardada.
+  // Es la ÚNICA fuente cuando existe: nunca se mezcla con una base reconstruida con la regla de hoy. Las clases deben cubrir exactamente a las personas del grupo, o no hay atribución.
+  const congelada = (e.evidenciaNeto?.clases?.length ?? 0) > 0;
+  const baseDe = (ls: Linea[], tipo: "adulto" | "nino") => {
+    if (!congelada) return regla ? ls.reduce((s, l) => s + baseUnidadCentavos(l.unit / 100, regla) * l.personas, 0) : 0;
+    const m = (e.evidenciaNeto!.clases ?? []).filter((c) => c.tipo === tipo && c.tarifaCentavos === ls[0].unit);
+    return m.reduce((s, c) => s + c.personas, 0) === suma(ls, "personas") ? m.reduce((s, c) => s + c.baseCentavos, 0) : -1; // -1 = sin respaldo guardado para este grupo
+  };
+  const nochesBaseCongelada = e.evidenciaNeto?.nochesBase ?? null;
+  const baseNoches = (clase: "adulto" | "nino") =>
+    congelada ? (nochesBaseCongelada ? nochesBaseCongelada[clase] : 0)
+      : e.noches && regla ? e.noches.lineas.filter((l) => l.clase === clase).reduce((s, l) => s + baseUnidadCentavos(l.pvpUnit, regla) * l.cantidad, 0) : 0;
+  // Con la regla «monto fijo» las noches NO tienen base definida (el monto guardado es por persona de la estancia incluida): nunca se inventa. Con evidencia congelada las noches tienen base solo si se guardó.
+  const nochesTienenBase = !e.noches || (congelada ? nochesBaseCongelada !== null : regla !== null && regla.modo !== "impuesto");
 
   const clases: Clase[] = [];
   gA.forEach((g, i) => {
     const conNoches = e.noches ? nochesPvp.adulto : 0;
-    clases.push({ clave: `a${i}`, tipo: "adulto", personas: suma(g, "personas"), pvp: suma(g, "pvp") + conNoches, baseSin: baseDe(g), baseCon: nochesTienenBase ? baseDe(g) + (e.noches ? baseNoches("adulto") : 0) : null });
+    clases.push({ clave: `a${i}`, tipo: "adulto", personas: suma(g, "personas"), pvp: suma(g, "pvp") + conNoches + servicioPorPersona * suma(g, "personas"), baseSin: baseDe(g, "adulto"), baseCon: nochesTienenBase ? baseDe(g, "adulto") + (e.noches ? baseNoches("adulto") : 0) : null });
   });
   gN.forEach((g, i) => {
     const conNoches = e.noches ? nochesPvp.nino : 0;
-    clases.push({ clave: `n${i}`, tipo: "nino", personas: suma(g, "personas"), pvp: suma(g, "pvp") + conNoches, baseSin: baseDe(g), baseCon: nochesTienenBase ? baseDe(g) + (e.noches ? baseNoches("nino") : 0) : null });
+    clases.push({ clave: `n${i}`, tipo: "nino", personas: suma(g, "personas"), pvp: suma(g, "pvp") + conNoches + servicioPorPersona * suma(g, "personas"), baseSin: baseDe(g, "nino"), baseCon: nochesTienenBase ? baseDe(g, "nino") + (e.noches ? baseNoches("nino") : 0) : null });
   });
+
+  if (e.neto && congelada && clases.some((c) => c.baseSin < 0)) return soloTotal(); // algún grupo sin base congelada que lo respalde
 
   // Importe de cada clase: PVP guardado, o NETO = PVP − la parte de la comisión guardada que le toca por su base (demostrada contra lo guardado).
   let importe: Map<string, number>;
@@ -163,9 +193,19 @@ export function presentarPaquetePrograma(e: {
   } else {
     const ev = e.evidenciaNeto;
     const para: ClaseParaNeto[] = clases.map((c) => ({ clave: c.clave, pvpCentavos: c.pvp, baseCentavos: c.baseSin, baseConNochesCentavos: c.baseCon }));
-    const comisiones = ev && (ev.regla || ev.comisionCentavos === 0) ? comisionPorClase(para, ev) : null;
+    // UNA sola clase (solo adultos con una misma tarifa): no hay nada que repartir, así que no se necesita la base por clase —que con fee bancario ≠ 0 no se puede demostrar porque el precio del proveedor por clase no se guarda—:
+    // la clase lleva TODA la comisión guardada (coherente con base × % efectivo) y el total exigible lo comprueba más abajo. Con varias clases la comisión se reparte solo por bases demostradas (`comisionPorClase`).
+    const unica = clases.length === 1 && ev && Number.isSafeInteger(ev.comisionCentavos) && ev.comisionCentavos >= 0
+      && (ev.comisionCentavos === 0 || (ev.baseCentavos > 0 && ev.pctEfectivo > 0 && Math.abs(Math.round(ev.baseCentavos * ev.pctEfectivo) - ev.comisionCentavos) <= 100));
+    const comisiones = unica ? new Map([[clases[0].clave, (ev as EvidenciaNetoPrograma).comisionCentavos]]) : ev && (ev.regla || congelada || ev.comisionCentavos === 0) ? comisionPorClase(para, ev) : null;
     if (!comisiones) return soloTotal();
-    importe = new Map(clases.map((c) => [c.clave, c.pvp - (comisiones.get(c.clave) ?? 0)] as const));
+    // Participación del aliado en la ganancia de los servicios (guardada): la misma ganancia por persona para todas, así que se reparte entre las clases según las personas que pagan.
+    const partServ = servicios.length ? ev?.comisionServiciosCentavos ?? 0 : 0;
+    if (!servicios.length && (ev?.comisionServiciosCentavos ?? 0) > 0) return soloTotal();
+    if (!Number.isSafeInteger(partServ) || partServ < 0) return soloTotal();
+    const partes = repartirProporcional(partServ, clases.map((c) => c.personas));
+    if (partes.reduce((s, p) => s + p, 0) !== partServ) return soloTotal();
+    importe = new Map(clases.map((c, i) => [c.clave, c.pvp - (comisiones.get(c.clave) ?? 0) - partes[i]] as const));
   }
   const todos = [...importe.values()];
   if (todos.some((x) => !Number.isSafeInteger(x) || x < 0) || todos.reduce((s, x) => s + x, 0) !== e.totalCentavos) return soloTotal();

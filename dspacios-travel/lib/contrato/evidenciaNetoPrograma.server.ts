@@ -4,6 +4,7 @@
 import { createAdminClient } from "@/lib/supabase/admin";
 import { esVentaNetoDescontada } from "@/lib/finanzas/netoB2B";
 import type { EvidenciaNetoPrograma } from "@/lib/contrato/netoPrograma";
+import { evidenciaClasesDeJson } from "@/lib/programas/evidenciaClases461";
 
 const MODOS = ["pct", "impuesto", "ninguno"] as const;
 
@@ -14,7 +15,7 @@ export async function cargarEvidenciaNetoPrograma(numero: string): Promise<Evide
   if (ev || !venta || venta.tipo_paquete !== "programa" || !esVentaNetoDescontada(venta)) return null;
   const { data: filas, error } = await sb
     .from("aliados_b2b")
-    .select("base_comision, pct_comision, comision_valor, comision_programa, programa_id")
+    .select("base_comision, pct_comision, comision_valor, comision_programa, comision_servicios, evidencia_clases, programa_id")
     .eq("numero_contrato", numero)
     .not("programa_id", "is", null);
   // Una sola comisión de programa por contrato; cualquier otra cosa (ninguna, varias, error de lectura) = sin evidencia.
@@ -33,5 +34,9 @@ export async function cargarEvidenciaNetoPrograma(numero: string): Promise<Evide
   const modo = MODOS.find((m) => m === prog.regla_comisionable_modo);
   // Solo con «Precio de venta del proveedor» la tarifa guardada de cada línea ES la tarifa del proveedor sobre la que opera la regla; en las modalidades históricas no se reconstruye.
   const regla = prog.modo_precio_matriz === "pvp_proveedor" && modo ? { modo, valor: Number(prog.regla_comisionable_valor) || 0 } : null;
-  return { baseCentavos: base, comisionCentavos: comision, pctEfectivo: pct, regla };
+  const comisionServiciosCentavos = f.comision_servicios == null ? 0 : Math.round(Number(f.comision_servicios) * 100);
+  if (!Number.isSafeInteger(comisionServiciosCentavos) || comisionServiciosCentavos < 0 || Math.abs(comision + comisionServiciosCentavos - comisionTotal) > 1) return null; // la base de datos tolera un centavo entre el total y la suma de sus dos partes
+  // Evidencia congelada por clase (migración 374, solo reservas nuevas): si existe y está bien formada manda; si no, nada se infiere (regla de hoy solo como antes, o el total exacto).
+  const cong = evidenciaClasesDeJson(f.evidencia_clases);
+  return { baseCentavos: base, comisionCentavos: comision, comisionServiciosCentavos, pctEfectivo: pct, regla, ...(cong ? { clases: cong.clases, nochesBase: cong.nochesBase } : {}) };
 }

@@ -90,8 +90,9 @@ test("noches adicionales: un día más por noche → costo 16 y 20 (con 1 y 2 no
     const costos = [0, 1, 2].map((k) => sim(unidad, unidad === "persona" ? 40 : 80, k).linea.costo);
     assert.deepEqual(costos, [12, 16, 20], `${unidad}: 2 personas × (3 + k) días × USD 2`);
   }
-  // ventas: 16 / 21 / 26 (16/0,8/0,97 = 20,6186 → 21; 20/0,8/0,97 = 25,7732 → 26)
-  assert.deepEqual([0, 1, 2].map((k) => sim("persona", 40, k).linea.pvp), [16, 21, 26]);
+  // ventas (ronda 16: el redondeo del programa se aplica UNA vez POR PERSONA y se multiplica por las personas que pagan, para que la tarifa pública × personas = lo cobrado):
+  //   3 días 6/0,8/0,97 = 7,73 → 8 × 2 = 16 · 4 días 8/0,8/0,97 = 10,31 → 11 × 2 = 22 (antes, redondeando el total: 16/0,776 = 20,62 → 21) · 5 días 10/0,8/0,97 = 12,89 → 13 × 2 = 26
+  assert.deepEqual([0, 1, 2].map((k) => sim("persona", 40, k).linea.pvp), [16, 22, 26]);
   // noches por persona con fee: 40 / 0,97 = 41,24 → 42 por persona y noche; por habitación: 80 / 0,97 = 82,47 → 83 por habitación y noche
   assert.equal(sim("persona", 40, 1).liq.estancia!.precioNoches, 84, "2 personas × 42");
   assert.equal(sim("habitacion", 80, 1).liq.estancia!.precioNoches, 83, "1 habitación × 83");
@@ -165,7 +166,7 @@ test("desglose conciliado (USD 200, fee 5 %): 400 + 21,05 + 0,95 = 422; con asis
 
 // ── P8 (categoría, COP): precio del proveedor 1.000.000 · MK 20 % · fee 3 % · asistencia COP 1.000/día · 4 días ──────────────────────────────────────────────────
 import { precioUnitarioCategoria } from "../lib/programas/precioReserva57.ts";
-test("P8: el «PVP con fee» NUNCA es la tarifa original: 1.000.000 / 0,97 = 1.030.927,8 → 1.031.000; la asistencia (4.000 por persona) va APARTE: 2 personas → 8.000 → 8.000/0,8/0,97 = 10.309 → 11.000", () => {
+test("P8: el «PVP con fee» NUNCA es la tarifa original: 1.000.000 / 0,97 = 1.030.927,8 → 1.031.000; la asistencia (4.000 por persona) va APARTE de «pvp»: 4.000/0,8/0,97 = 5.155 → 6.000 por persona × 2 = 12.000 (ronda 16: redondeo por persona; tarifa pública 1.037.000)", () => {
   const p = prog({ moneda: "COP", pct_fee_tarjeta: 0.03, asistencia_medica_dia: 1000, dias: 4 });
   const u = precioUnitarioCategoria(p, { acomodacion: "doble", neto: 800_000, pvp_proveedor: 1_000_000, bajo_solicitud: false })!;
   assert.equal(u.pvp, 1_031_000, "no 1.000.000");
@@ -180,7 +181,7 @@ test("P8: el «PVP con fee» NUNCA es la tarifa original: 1.000.000 / 0,97 = 1.0
   const r = lineaAsistenciaDiaria({ programa: p, pax: cob.pax, dias: cob.dias, proveedorId: 77, fechaIdaIso: "2027-03-15" });
   assert.ok(r.ok && r.linea);
   const l = r.linea!;
-  assert.deepEqual([l.costo, l.pvp, l.feeBancario, l.ganancia], [8000, 11000, 330, 2670], "costo 8.000 · venta 11.000 · fee 330 · ganancia 2.670 (aliado 1.335)");
+  assert.deepEqual([l.costo, l.pvp, l.feeBancario, l.ganancia], [8000, 12000, 360, 3640], "costo 8.000 · venta 12.000 · fee 360 · ganancia 3.640 (aliado 1.820)");
   assert.deepEqual(l.fechas, { desde: "2027-03-15", hasta: "2027-03-18" });
-  assert.equal(liq.precioVenta + l.pvp, 2_073_000, "total reservado = precio base + asistencia");
+  assert.equal(liq.precioVenta + l.pvp, 2_074_000, "total reservado = precio base + asistencia = 2 × 1.037.000 (la tarifa pública)");
 });

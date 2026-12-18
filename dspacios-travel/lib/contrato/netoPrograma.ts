@@ -21,8 +21,14 @@ export type EvidenciaNetoPrograma = {
   baseCentavos: number;
   /** `ventas.comision_b2b` (la comisión descontada del PVP) en centavos. */
   comisionCentavos: number;
+  /** `aliados_b2b.comision_servicios` en centavos: participación del aliado en la ganancia de los servicios (aparte de la comisión del programa). Ausente/0 = sin servicios. */
+  comisionServiciosCentavos?: number;
   /** `programa_pct_proveedor/100 × programa_pct_participacion` como fracción (0,05 = 5 %). */
   pctEfectivo: number;
+  /** Evidencia CONGELADA al reservar/cotizar (ronda 16b): base comisionable (centavos) de cada línea de pasajeros, identificada por su tarifa guardada. Con ella el reparto no depende de la regla de hoy ni del fee. */
+  clases?: { tipo: "adulto" | "nino"; tarifaCentavos: number; personas: number; baseCentavos: number }[];
+  /** Base comisionable de las noches adicionales por clase (centavos), congelada; null = sin noches o no definida. */
+  nochesBase?: { adulto: number; nino: number } | null;
   /** Regla del programa. Solo es evidencia con «Precio de venta del proveedor» (la tarifa guardada de cada línea ES la tarifa del proveedor); en las modalidades históricas es null. */
   regla: ReglaNeto | null;
 };
@@ -53,7 +59,7 @@ export function comisionPorClase(clases: readonly ClaseParaNeto[], ev: Evidencia
   const todasCero = () => new Map(clases.map((c) => [c.clave, 0] as const));
   // Comisión guardada 0 (0 % explícito del proveedor o participación 0): el NETO es el PVP; no hay nada que repartir ni que demostrar.
   if (ev.comisionCentavos === 0) return todasCero();
-  if (!ev.regla || !Number.isSafeInteger(ev.baseCentavos) || ev.baseCentavos <= 0 || !(ev.pctEfectivo > 0)) return null;
+  if (!(ev.regla || (ev.clases?.length ?? 0) > 0) || !Number.isSafeInteger(ev.baseCentavos) || ev.baseCentavos <= 0 || !(ev.pctEfectivo > 0)) return null;
 
   const sin = clases.reduce((s, c) => s + c.baseCentavos, 0);
   const conTodas = clases.every((c) => c.baseConNochesCentavos != null) ? clases.reduce((s, c) => s + (c.baseConNochesCentavos as number), 0) : null;

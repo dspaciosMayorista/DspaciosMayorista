@@ -17,7 +17,7 @@
 //   · Moneda: la venta se cobra en la moneda del programa y el servicio debe estar en ESA moneda (la regla de moneda de las obligaciones, H-1 de la migración 236: un costo en otra moneda que la de la oferta se rechaza).
 //     Una conversión entre monedas distintas no tiene regla definida: se informa, nunca se inventa. La TRM de costos (provisional, se ingresa al generar el contrato) la maneja el flujo de siempre en la reserva.
 import { resolverTarifaServicio, costoServicioContrato, MENSAJE_SIN_TARIFA, type TemporadaServicioFila, type GrupoServicioFila } from "../calc/servicioTarifa.ts";
-import { pvpPrograma } from "../calc/programaPrecio.ts";
+import { pvpPrograma, ventaAsistenciaDiariaPersona } from "../calc/programaPrecio.ts";
 import { sumarDiasIso } from "./estanciaHotel88.ts";
 import { redondearDecimalExacto } from "../calc/redondeoDecimalExacto.ts";
 import { redondearComisionOrdinaria } from "../reservar/comisionReserva.ts";
@@ -188,7 +188,20 @@ export function liquidarServiciosPrograma(e: {
     const costo = r2(costoCrudo);
     if (!Number.isFinite(costo) || costo < 0) return { ok: false, codigo: "sin_tarifa", error: `«${srv.nombre}»: el costo calculado no es válido.` };
     // Proceso de precio ESTABLECIDO del programa: costo / (1 − MK) / (1 − fee), redondeado hacia arriba (sin asistencia por día: el servicio YA es la asistencia/otro).
-    const pvp = pvpPrograma(costo, { pctMk: mk, pctFee: fee, asistenciaDia: 0, dias: 0, moneda });
+    let pvp = pvpPrograma(costo, { pctMk: mk, pctFee: fee, asistenciaDia: 0, dias: 0, moneda });
+    // Rondas 16b, 18 y 19: todo servicio OBLIGATORIO por persona (asistencia, tour, traslado…) se redondea POR PERSONA y se multiplica por quienes pagan, igual que la asistencia por día: así la tarifa pública
+    // (venta por persona de cada obligatorio, sumada) × personas = lo cobrado. Los adultos/niños que pagan y los infantes se precian POR SEPARADO con su tarifa aplicable y la misma duración (nunca se promedian sus
+    // costos): infante con tarifa explícita 0 = gratis; sin tarifa de infante (ausente) = la del adulto, como en `costoServicioContrato`. Los opcionales y los de grupo conservan su redondeo de siempre (sobre el total de la línea).
+    if (c.origen === "obligatorio" && modo === "persona" && e.paxConSilla > 0 && costo > 0) {
+      const infantes = Math.max(0, e.infantes);
+      const costoInfantes = infantes > 0 ? r2(costoServicioContrato({
+        modo, netoPersona: res.netoPersona, netoInfanteVigencia: vig?.precio_infante ?? undefined, grupos: [], paxConSilla: 0, numMenoresDeDos: infantes, liquidacion: srv.liquidacion,
+        nochesStay: Math.max(0, e.nochesViaje), totalPax: Math.max(0, e.paxConSilla) + infantes, recargoIndividual: 0,
+      })) : 0;
+      const costoPagan = r2(costo - costoInfantes);
+      const venta = (costoGrupo: number, n: number) => (n > 0 && costoGrupo > 0 ? pvpPrograma(r2(costoGrupo / n), { pctMk: mk, pctFee: fee, asistenciaDia: 0, dias: 0, moneda }) * n : 0);
+      pvp = r2(venta(costoPagan, e.paxConSilla) + venta(costoInfantes, infantes));
+    }
     if (costo > 0 && !(pvp > 0)) return { ok: false, codigo: "sin_tarifa", error: `«${srv.nombre}»: la venta calculada no es válida.` };
     const feeBancario = r2(pvp * fee);
     const categoria = categoriaDe(c.servicioId);
@@ -211,9 +224,11 @@ export function liquidarServiciosPrograma(e: {
   return { ok: true, lineas, incluidosEnBase, totalPvp, totalCosto, totalGanancia, participacionAliado, gananciaAgencia: r2(totalGanancia - participacionAliado), asistenciaDiaria };
 }
 
+export { ventaAsistenciaDiariaPersona };
+
 /**
- * Línea de la ASISTENCIA POR DÍA del programa (precio de venta del proveedor): costo = valor por persona y día × días de cobertura × personas que pagan; venta = costo / (1 − MK) / (1 − fee) con el redondeo del
- * programa, UNA sola vez. `linea: null` si el costo es 0 (sin personas). Sin días del programa o sin proveedor de asistencia NO se calcula (falla cerrado).
+ * Línea de la ASISTENCIA POR DÍA del programa (precio de venta del proveedor): costo = valor por persona y día × días de cobertura × personas que pagan; venta = (venta de UNA persona) × personas que pagan, con
+ * el redondeo del programa aplicado UNA sola vez por persona (ronda 16: antes se redondeaba el total, y la tarifa por persona mostrada no siempre multiplicaba hasta el importe cobrado). `linea: null` si el costo es 0 (sin personas). Sin días del programa o sin proveedor de asistencia NO se calcula (falla cerrado).
  */
 export function lineaAsistenciaDiaria(e: {
   programa: { moneda: string; pct_mk: number; pct_fee_tarjeta?: number | null; asistencia_medica_dia?: number | null };
@@ -232,7 +247,7 @@ export function lineaAsistenciaDiaria(e: {
   const pax = Math.max(0, Math.trunc(Number(e.pax) || 0));
   const costo = r2(valorDia * Number(e.dias) * pax);
   if (!(costo > 0)) return { ok: true, linea: null };
-  const pvp = pvpPrograma(costo, { pctMk: mk, pctFee: fee, asistenciaDia: 0, dias: 0, moneda });
+  const pvp = r2(ventaAsistenciaDiariaPersona({ ...e.programa, modo_precio_matriz: "pvp_proveedor" }, e.dias) * pax);
   const feeBancario = r2(pvp * fee);
   return {
     ok: true,

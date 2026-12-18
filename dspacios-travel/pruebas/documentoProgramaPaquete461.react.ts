@@ -226,12 +226,12 @@ test("noches adicionales SIN foto de la estancia: una fila de total, sin líneas
 // ── Servicios adicionales de otro proveedor (migración 367): el documento los describe como INCLUIDOS, sin precio propio; UN solo ítem; total exacto ───────────────────────────────
 const servicioPrograma = (nombre: string, pax: number, pvp: number): Item => ({ id: ++seq, numero_contrato: "DTM-0001", descripcion: `Servicio · ${nombre} · ${pax} pax`, adultos: 1, ninos: 0, tarifa_adulto: pvp, tarifa_nino: 0, orden: 100 + seq, modo_precio: "por_persona", valor_total: null });
 
-test("SERVICIOS ADICIONALES — PVP: programa base 2.500.000 + asistencia 150.000 + tour 300.000 = 2.950.000; UN ítem de total, servicios descritos como incluidos y SIN precio propio", () => {
+test("SERVICIOS ADICIONALES — PVP: programa base 2.500.000 + asistencia 150.000 + tour 300.000 = 2.950.000; UN ítem con tarifas por persona que INCLUYEN los servicios (adulto 1.150.000, niño 650.000), servicios descritos como incluidos y SIN precio propio (ronda 16: antes era una fila de total)", () => {
   const { texto, filas } = render({ items: [hab(1, "Doble", 2, 1_000_000), nino(1, 500_000), servicioPrograma("Asistencia médica", 3, 150_000), servicioPrograma("Tour a las islas", 3, 300_000)] });
   assert.equal(filas.length, 1, "UN solo ítem «Paquete Turístico»");
   assert.deepEqual(filas[0].slice(0, 3), [TITULO, "2", "1"], "adultos y niños una sola vez");
   assert.equal(filas[0][5], $(2_950_000), "el total exacto incluye los servicios");
-  assert.equal(filas[0][3], "—", "sin tarifa por persona inventada: el importe de los servicios no es de una tarifa");
+  assert.deepEqual(filas[0].slice(3), [$(1_150_000), $(650_000), $(2_950_000)], "cada clase paga su tarifa + la asistencia (50.000) + el tour (100.000) por persona; 2×1.150.000 + 650.000 = total exacto");
   assert.match(texto, /Asistencia médica/); assert.match(texto, /Tour a las islas/);
   assert.ok(!texto.includes($(150_000)) && !texto.includes($(300_000)), "los servicios NO muestran su propio precio");
   assert.ok(texto.includes(`Total del contrato ${$(2_950_000)}`));

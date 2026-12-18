@@ -23,6 +23,7 @@ import { rangoViajeConTraslados, trasladosDeItinerario } from "@/lib/programas/t
 import type { AliadoListado } from "@/lib/cotizacion/asistidaB2BServidor";
 import type { ModoCompra } from "@/lib/reservar/comisionReserva";
 import { validarTrmCosto } from "@/lib/finanzas/costoTrmCarrito";
+import { MENSAJE_TARIFA_NO_DISPONIBLE } from "@/lib/programas/tarifaPublica461";
 import { totalDesdePrecios, cotizarEstanciaDesdePvp, resolverBaseHotel, type CambioPrecioPrograma, type TablaHotelPvp } from "@/lib/programas/precioReserva57";
 import {
   CLAVES_TARIFA,
@@ -44,7 +45,8 @@ const paxPorHab = (a: string) => paxDeAcomodacion(a);
 export type CategoriaReserva = {
   id: number;
   nombre: string;
-  precios: { acomodacion: string; pvp: number | null; bajoSolicitud: boolean }[];
+  /** `pvp` = tarifa del programa (cálculo y conciliación); `pvpPublico` = `pvp` + asistencia por día cuando aplica (lo que se muestra por persona). */
+  precios: { acomodacion: string; pvp: number | null; pvpPublico?: number | null; bajoSolicitud: boolean }[];
   noches?: number | null;       // solo modo salida
   fechaSugerida?: string | null; // solo modo salida (fecha_desde)
 };
@@ -163,7 +165,7 @@ export function ProgramaReservaForm({
         id: 0,
         nombre: tablaHotel ? `${tablaHotel.hotel.nombre} · ${ETIQUETA_MODALIDAD[modalidad]}` : "",
         precios: baseHotel?.ok && !baseHotel.fila.bajoSolicitud
-          ? CLAVES_TARIFA.map((k) => ({ acomodacion: k, pvp: baseHotel.fila.pvp[k], bajoSolicitud: false }))
+          ? CLAVES_TARIFA.map((k) => ({ acomodacion: k, pvp: baseHotel.fila.pvp[k], pvpPublico: baseHotel.fila.pvpPublico ? baseHotel.fila.pvpPublico[k] : baseHotel.fila.pvp[k], bajoSolicitud: false }))
           : [],
       }
     : categorias.find((c) => c.id === categoriaId) ?? categorias[0];
@@ -171,6 +173,11 @@ export function ProgramaReservaForm({
   // Acomodaciones (excepto niño) con precio disponible
   const acomsAdulto = (cat?.precios ?? []).filter((p) => p.acomodacion !== "nino" && p.pvp != null && !p.bajoSolicitud);
   const precioNino = (cat?.precios ?? []).find((p) => p.acomodacion === "nino" && p.pvp != null && !p.bajoSolicitud)?.pvp ?? null;
+  const filaNino = (cat?.precios ?? []).find((p) => p.acomodacion === "nino" && p.pvp != null && !p.bajoSolicitud);
+  // `pvpPublico`: undefined = no aplica (usa `pvp`); null = SIN importe publicable (configuración de asistencia no disponible): se muestra «—», nunca el `pvp` sin asistencia como si fuera la tarifa completa.
+  const publicoDe = (x: { pvp: number | null; pvpPublico?: number | null } | undefined) => (x == null ? null : x.pvpPublico !== undefined ? x.pvpPublico : x.pvp);
+  const precioNinoPublico = publicoDe(filaNino);
+  const tarifaNoDisponible = (cat?.precios ?? []).some((p) => p.pvp != null && !p.bajoSolicitud && publicoDe(p) == null);
 
   const textoEdades = textoEdadesHotel({ ninoMin: edadNinoMin, ninoMax: edadNinoMax, infMin: 0, infMax: edadInfanteMax });
 
@@ -625,6 +632,7 @@ export function ProgramaReservaForm({
       {/* Habitaciones por acomodación */}
       <div>
         <label className={lbl}>Habitaciones por acomodación (Doble = 2 pax, Triple = 3, Sencilla = 1)</label>
+        {tarifaNoDisponible && <p role="status" data-testid="tarifa-no-disponible" className="mb-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-800">{MENSAJE_TARIFA_NO_DISPONIBLE}</p>}
         {textoEdades && <p className="mb-2 text-xs text-gray-400">{textoEdades}</p>}
         <div className="flex flex-wrap gap-3">
           {acomsAdulto.map((a) => {
@@ -634,7 +642,7 @@ export function ProgramaReservaForm({
               <div key={a.acomodacion} className="w-44 rounded-lg border border-gray-200 bg-white p-2">
                 <div className="text-xs font-medium text-gray-600">{ACOM_LABEL[a.acomodacion] ?? a.acomodacion} <span className="text-gray-400">· {cap} pax/hab</span></div>
                 <div className="mb-1 text-xs" style={{ color: "var(--brand-primary)" }}>
-                  {formatMoneda((a.pvp ?? 0) * cap, moneda)} <span className="text-gray-400">/ hab</span>
+                  {publicoDe(a) == null ? "—" : formatMoneda((publicoDe(a) as number) * cap, moneda)} <span className="text-gray-400">/ hab</span>
                 </div>
                 <Input type="number" min={0} value={habs[a.acomodacion] ?? ""} onChange={(e) => updHab(a.acomodacion, e.target.value)} placeholder="0" />
                 {nHab > 0 && <div className="mt-1 text-[11px] text-gray-400">{nHab} hab = {nHab * cap} pax</div>}
@@ -644,7 +652,7 @@ export function ProgramaReservaForm({
           {precioNino != null && (
             <div className="w-44 rounded-lg border border-gray-200 bg-white p-2">
               <div className="text-xs font-medium text-gray-600">Niños <span className="text-gray-400">· por cantidad</span></div>
-              <div className="mb-1 text-xs" style={{ color: "var(--brand-primary)" }}>{formatMoneda(precioNino, moneda)} <span className="text-gray-400">c/u</span></div>
+              <div className="mb-1 text-xs" style={{ color: "var(--brand-primary)" }}>{precioNinoPublico == null ? "—" : formatMoneda(precioNinoPublico, moneda)} <span className="text-gray-400">c/u</span></div>
               <Input type="number" min={0} value={ninos || ""} onChange={(e) => setNinos(Number(e.target.value) || 0)} placeholder="0" />
             </div>
           )}

@@ -4,7 +4,7 @@
 // Reclamar (entregar para notificación/sonido) y marcar leído son operaciones distintas: reclamar NUNCA marca leído.
 import { createClient } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
-import { SONDEO_VACIO, type AvisoVista, type RespuestaSondeo, type TipoAviso } from "./presentacion";
+import { SONDEO_VACIO, TIPOS_AVISO_DE_COTIZACION, type AvisoVista, type RespuestaSondeo, type TipoAviso } from "./presentacion";
 
 // #78: `avisos.cotizacion_id` (migración 323) aún no está en types/database.ts; este acceso sin tipo se quita cuando se regenere el esquema.
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -24,7 +24,7 @@ async function personaActiva(): Promise<{ id: string; externo: boolean } | null>
 }
 
 const hrefDe = (externo: boolean, numero: string, tipo?: string, cotizacionId?: number | null) =>
-  tipo === "solicitud_contrato" ? (cotizacionId != null ? `/dashboard/cotizaciones/${cotizacionId}` : "/dashboard/cotizaciones") :
+  tipo != null && TIPOS_AVISO_DE_COTIZACION.includes(tipo) ? (cotizacionId != null ? `/dashboard/cotizaciones/${cotizacionId}` : "/dashboard/cotizaciones") :
   externo ? "/portal/b2b/cartera?vista=soportes" : `/dashboard/contratos/${encodeURIComponent(numero)}`;
 
 const aVista = (externo: boolean) => (f: Fila): AvisoVista => ({
@@ -47,8 +47,8 @@ export async function sondearAvisos(reclamar: boolean): Promise<RespuestaSondeo>
   if (reclamar === true) {
     const { data } = await admin.rpc("avisos_reclamar", { p_usuario: yo.id, p_limite: 20 });
     const reclamados = (data ?? []) as Omit<Fila, "leido_en">[];
-    // #78: la RPC de reclamo (281) no devuelve `cotizacion_id`; solo si hay solicitudes de contrato reclamadas se lee (1 consulta extra acotada a los ids reclamados).
-    const idsSolicitud = reclamados.filter((f) => f.tipo === "solicitud_contrato").map((f) => f.id);
+    // #78 / #461: la RPC de reclamo (281) no devuelve `cotizacion_id`; solo si hay avisos de una COTIZACIÓN reclamados (solicitud de contrato, interés de un visitante) se lee (1 consulta extra acotada a los ids reclamados).
+    const idsSolicitud = reclamados.filter((f) => TIPOS_AVISO_DE_COTIZACION.includes(f.tipo)).map((f) => f.id);
     const cotDe = new Map<number, number | null>();
     if (idsSolicitud.length > 0) {
       const { data: extra } = await avisosSinTipo(admin).select("id, cotizacion_id").in("id", idsSolicitud).eq("usuario_id", yo.id);

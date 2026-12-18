@@ -58,14 +58,14 @@ export default async function ReservarProgramaPage({ params, searchParams }: { p
         ]
           .filter(Boolean)
           .join(" · "),
-        precios: s.precios.map((p) => ({ acomodacion: p.acomodacion, pvp: p.pvp, bajoSolicitud: s.bajo_solicitud })),
+        precios: s.precios.map((p) => ({ acomodacion: p.acomodacion, pvp: p.pvp, pvpPublico: p.pvpPublico, bajoSolicitud: s.bajo_solicitud })),
         noches: s.noches,
         fechaSugerida: s.fecha_desde,
       }))
     : det.categorias.map((c, i) => ({
         id: c.id,
         nombre: c.nombre ?? `Categoría ${i + 1}`,
-        precios: c.precios.map((p) => ({ acomodacion: p.acomodacion, pvp: p.pvp, bajoSolicitud: p.bajo_solicitud })),
+        precios: c.precios.map((p) => ({ acomodacion: p.acomodacion, pvp: p.pvp, pvpPublico: p.pvpPublico, bajoSolicitud: p.bajo_solicitud })),
       }));
 
   return (

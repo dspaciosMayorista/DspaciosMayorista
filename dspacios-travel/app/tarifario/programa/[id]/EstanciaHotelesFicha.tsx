@@ -5,6 +5,7 @@
 import { formatMoneda, formatFechaLarga } from "@/lib/utils";
 import { ETIQUETA_ACOM, ETIQUETA_MODALIDAD, ETIQUETA_UNIDAD, ACOMODACIONES_ADULTO } from "@/lib/programas/estanciaHotel88";
 import type { TablaHotelPvp } from "@/lib/programas/precioReserva57";
+import { MENSAJE_TARIFA_NO_DISPONIBLE } from "@/lib/programas/tarifaPublica461";
 
 const COLUMNAS = [...ACOMODACIONES_ADULTO, "nino"] as const;
 
@@ -17,6 +18,7 @@ export function EstanciaHotelesFicha({ tablas, moneda, noches, compacto = false 
       <h2 className={compacto ? "text-lg font-semibold text-gray-900" : "text-xl font-semibold text-gray-900"}>
         Hoteles y precios por persona ({moneda})
       </h2>
+      {tablas.some((t) => t.tarifaPublicaNoDisponible) && <p role="status" data-testid="tarifa-no-disponible" className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-800">{MENSAJE_TARIFA_NO_DISPONIBLE}</p>}
       <p className="text-xs text-gray-500">
         El precio base incluye {noches != null ? `las ${noches} noches` : "la estancia"} del programa y se define por la fecha de entrada al hotel.
         Las noches adicionales se agregan después de la estancia incluida y cada una se cobra con la tarifa vigente en su propia fecha.
@@ -53,7 +55,7 @@ export function EstanciaHotelesFicha({ tablas, moneda, noches, compacto = false 
                       <td className="px-3 py-2 text-gray-600">{ETIQUETA_MODALIDAD[b.modalidad]}</td>
                       {cols.map((c) => (
                         <td key={c} className={celda} style={color}>
-                          {b.bajoSolicitud ? "A solicitud" : b.pvp[c] != null ? formatMoneda(b.pvp[c]!, moneda) : "—"}
+                          {b.bajoSolicitud ? "A solicitud" : (b.pvpPublico !== undefined ? b.pvpPublico : b.pvp)[c] != null ? formatMoneda((b.pvpPublico !== undefined ? b.pvpPublico : b.pvp)[c]!, moneda) : "—"}
                         </td>
                       ))}
                     </tr>
@@ -88,6 +90,16 @@ export function EstanciaHotelesFicha({ tablas, moneda, noches, compacto = false 
                 </tbody>
               </table>
             </div>
+            {t.asistenciaPorNocheAdicional && (
+              <p className="border-t border-gray-100 px-4 py-2 text-xs text-gray-500" data-testid="nota-asistencia-noches">
+                La tarifa de la estancia incluye la asistencia médica por día. Cada noche adicional suma un día de asistencia médica por persona; se detalla en la cotización.
+              </p>
+            )}
+            {t.serviciosObligatoriosPorNocheAdicional && (
+              <p className="border-t border-gray-100 px-4 py-2 text-xs text-gray-500" data-testid="nota-servicios-noches">
+                La tarifa de la estancia incluye los servicios obligatorios del programa. Los que se cobran por noche suman otra noche por cada noche adicional; se detalla en la cotización.
+              </p>
+            )}
             <p className="border-t border-gray-100 px-4 py-2 text-xs text-gray-400">
               Cuando la noche se cobra por habitación, el valor es por habitación y noche y los menores ocupantes van incluidos; cuando se cobra por persona, cada menor paga su tarifa.
             </p>

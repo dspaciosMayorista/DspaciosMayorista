@@ -1,6 +1,6 @@
 # Guía de revisión del dueño · PR #461 · Comisión B2B de Programas (Netlify + base TEST)
 
-> **ESTADO VIGENTE (lea esto primero):** el resumen único y autorizado de la entrega es [`pr461-resumen-liberacion.md`](./pr461-resumen-liberacion.md) (en inglés). **Orden de migraciones para TEST: …370 → 371 → 372 → 373** (cada una con su `preflight_…` antes y su `postcheck_…` después; las tres nuevas son **aditivas**, no tocan datos existentes y traen su `rollback_…` que se niega si ya hay datos). Esta guía conserva el historial por rondas: donde una frase de una ronda anterior contradiga a una posterior (por ejemplo «el aliado no puede elegir servicios» o «la asistencia por día se ignora»), **manda la ronda posterior** y la frase antigua queda como historia.
+> **ESTADO VIGENTE (lea esto primero):** el resumen único y autorizado de la entrega es [`pr461-resumen-liberacion.md`](./pr461-resumen-liberacion.md) (en inglés). **Orden de migraciones para TEST: …370 → 371 → 372 → 373 (ya pasaron sus postchecks en su TEST) → 374 (única pendiente: preflight → aplicar → postcheck, y recién después el código)** (cada una con su `preflight_…` antes y su `postcheck_…` después; las tres nuevas son **aditivas**, no tocan datos existentes y traen su `rollback_…` que se niega si ya hay datos). Esta guía conserva el historial por rondas: donde una frase de una ronda anterior contradiga a una posterior (por ejemplo «el aliado no puede elegir servicios» o «la asistencia por día se ignora»), **manda la ronda posterior** y la frase antigua queda como historia.
 
 > Solo para la **base de revisión (TEST)** y su despliegue de **Netlify**. Todo lo que se crea es inventado y está marcado `[461]`
 > (programas 46101–46109, aliados 46101/46102, correos `@t461.test`, contratos `DTM-946101`/`DTM-946102`). **Nunca en producción.**
@@ -288,3 +288,46 @@ Las tres son **aditivas** (no tocan datos existentes) y cada una trae su `rollba
 * Los avisos de «solicitud de contrato» del aliado ya se alinean con los del visitante: la migración 372 reemplaza el bloque de avisos de la función original de la 323 y notifica a usuarios internos activos de los roles permitidos y de la agencia de la cotización (superadmin sin ese filtro de agencia). Ya no usa los correos de `config_solicitudes`. No hace falta otra migración ni una decisión adicional para ese cambio.
 * En el portal del aliado, la **vista previa de comisión de Programas por hotel y vigencia** sigue sin mostrar comisión (ya era así).
 * Si la base falla DESPUÉS de numerar un contrato (muy raro) se consume el número DTM sin contrato; un intento rechazado antes de numerar no consume número.
+
+
+---
+
+## Ronda 16 — lo que cambió después de su rechazo de la Preview (léalo antes de volver a revisar)
+
+> La aprobación técnica anterior queda **retirada**. Esta ronda corrige **juntos** los tres puntos que usted rechazó. Detalle técnico (en inglés): [`pr461-ronda16-rechazo-preview.md`](./pr461-ronda16-rechazo-preview.md). **No hay migración nueva** (siguen 371 → 372 → 373; la siguiente libre es la 374) y el código nuevo no la necesita.
+
+### 1. Documento del cliente: una sola fila «Paquete Turístico» **con** las tarifas de adulto y de niño
+
+* Antes, con cualquier servicio (por ejemplo la asistencia) el documento mostraba «—» en las tarifas por persona. Ahora muestra UNA fila con la tarifa del adulto y del niño **incluyendo** la asistencia, los servicios y las noches adicionales que se pueden atribuir con certeza. Los servicios siguen listados como incluidos, **sin precio propio**, y el total guardado no cambia.
+* Sus dos ejemplos: **2 adultos con asistencia (PVP)** → 2 × **$ 1.005.000** = **$ 2.010.000**. **2 adultos + 1 niño en NETO** (comisión del programa 100.000 + participación en la asistencia 1.500) → adulto **$ 964.500**, niño **$ 484.500** = **$ 2.413.500**.
+* Cuándo sigue mostrando solo el total exacto (siempre dice por qué): un servicio que cubre a alguien que no paga (un infante) o cuyo importe no se divide en centavos exactos entre quienes pagan; y **en NETO con fee bancario ≠ 0 cuando hay adultos Y niño** (el precio del proveedor por clase no se guarda, así que la comisión por clase no se puede demostrar). Con fee 0, o con solo adultos, sí se detalla. Nunca se inventan promedios ni se recalcula con el catálogo de hoy.
+* Las cotizaciones de un aliado en NETO ahora guardan esa evidencia y también muestran las tarifas por persona.
+
+### 2. Tarifa pública completa: la asistencia por día ya está incluida
+
+* Con «Precio de venta del proveedor» y asistencia por día configurada en General, el **listado**, el **«Desde»**, las **tablas de la ficha**, el **PDF público del programa** y las vistas del aliado muestran la tarifa **con** la asistencia (antes decían «no incluye asistencia por día»). Ejemplo: 1.000.000 + 5.000 = **1.005.000** por adulto; con 2 adultos la cotización da **2.010.000**, igual.
+* Se calcula una sola vez, por persona, con los días aplicables, el MK y el fee del programa y el redondeo del programa. Si el programa ya tiene una asistencia incluida en el precio base (o una obligatoria) **no se suma otra vez**. En hoteles por vigencia, cada noche adicional suma un día de asistencia: la ficha lo avisa y la cotización lo detalla.
+* **Decisión suya pendiente:** para que «tarifa pública × personas = total cobrado» sea exacto con cualquier número de pasajeros, el redondeo de la asistencia ahora se aplica **por persona** (antes, sobre el total). En sus importes limpios no cambia nada; en las pruebas sintéticas con fee, p. ej. P8 pasó de 2.073.000 a 2.074.000. Los contratos ya guardados no se tocan. Si prefiere el criterio anterior, es un cambio de una línea, pero la tarifa pública no cuadraría con el total para algunos tamaños de grupo.
+
+### 3. Aviso de «interés en la cotización» completo
+
+* El aviso dice **«Un visitante mostró interés en la cotización C-xxxx»** (campana y notificación del navegador), y al hacer clic abre **la cotización** (ya no un contrato inexistente / 404). La ficha de la cotización muestra ahora **el interés, la fecha y el mensaje** del visitante.
+* Lo reciben los usuarios internos activos con permiso de su agencia (más superadmin), una sola vez por persona aunque el visitante pulse varias veces; no lo reciben la otra agencia ni los aliados. Los avisos de soporte de pago y de solicitud de contrato de un aliado funcionan como antes.
+
+**Cómo verlo en Netlify (TEST):** (a) abra un programa con «Precio de venta del proveedor» y asistencia por día: compare el «Desde» del listado, la ficha y el PDF con la cotización de 2 adultos; (b) genere una reserva de 2 adultos + 1 niño con asistencia y abra su documento; (c) como visitante, cotice y pulse «Me interesa» con un mensaje; entre como operaciones/gerencia, abra la campana y haga clic.
+
+### Ronda 16b — alcance completado tras el segundo rechazo (léalo junto con lo anterior)
+
+* **Decisión suya confirmada:** la asistencia por día se redondea **por persona** y luego se multiplica, para ventas **nuevas**; los contratos ya guardados no se tocan.
+* **NETO con fee distinto de 0, adultos y niño:** ahora el documento trae las tarifas de adulto y de niño **para reservas y cotizaciones nuevas**, porque la reserva **congela** la evidencia exacta por clase. Requiere la **migración 374** (aditiva): orden para TEST **…373 → 374 (preflight → aplicar → postcheck) → recién después el código**. Los contratos anteriores a la 374 siguen mostrando el total exacto (no se infiere nada).
+* **Asistencia incluida vs. asistencia obligatoria adicional:** si está **incluida en el precio base**, la tarifa pública no suma nada; si hay una **asistencia adicional obligatoria**, la reserva no suma la asistencia por día sino ese servicio, y la tarifa pública suma **su precio de venta por persona** (MK y fee una sola vez); si no hay ninguna, suma la asistencia por día. Cuando el precio de ese servicio no es único para la oferta (por grupo, recargo individual, vigencias distintas, otra moneda…), no se publica un número.
+* **Falla cerrado:** si la configuración de servicios no se puede leer o está incompleta, el listado dice «Consultar» y la ficha, el PDF y la cotización muestran «Las tarifas de este programa no están disponibles por el momento» — sin importes adivinados y sin errores técnicos —; al volver la lectura, se recupera sola.
+* **Estado de la verificación:** build `LqamVGDH69JW9flYS4hgf`; migración 374 probada (preflight, aplicar, postcheck, reaplicar, rollback) en una base desechable; las ocho modalidades en pila real, una tras otra, con 0 fallos (avisos 72, pública 279, reservas 972, servicios 645, cotizaciones 247, asistencia 117, estructuras 287, recursos 66). Detalle en [`pr461-ronda16-rechazo-preview.md`](./pr461-ronda16-rechazo-preview.md) §9.
+
+
+### Ronda 18 — servicios obligatorios en la tarifa pública
+
+* La tarifa pública por persona (listado, «Desde», ficha, PDF y vistas del aliado) ahora suma **todo servicio adicional obligatorio** del programa (tour, traslado, otro, además de la asistencia), con el mismo margen y fee que usa la cotización, una sola vez. Lo **opcional** y lo **incluido en el precio base** no se suma.
+* Si algún obligatorio **no tiene un importe único por persona** (cobro por grupo, recargo individual, vigencias distintas, otra moneda…), el programa muestra **Consultar** / «tarifas no disponibles», nunca un precio parcial; en ese caso la cotización en línea tampoco se ofrece (la reserva interna sigue calculando el precio exacto del grupo).
+* **Decisión suya por confirmar:** el redondeo por persona (ya confirmado para la asistencia) se extiende a todo servicio obligatorio por persona en ventas NUEVAS, para que tarifa pública × personas = cotización. Los contratos guardados no se recalculan.
+* Sin migración nueva. Detalle y estado de la verificación en [`pr461-ronda18-servicios-obligatorios.md`](./pr461-ronda18-servicios-obligatorios.md).

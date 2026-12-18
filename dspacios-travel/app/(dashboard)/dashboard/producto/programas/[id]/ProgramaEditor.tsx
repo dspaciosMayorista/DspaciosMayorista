@@ -783,7 +783,7 @@ function MatrizEditor({
               <div className={lbl}>{modoMatriz === "neto" ? `Precio neto por acomodación (${moneda})` : `Precio de venta (PVP) por acomodación (${moneda})`}</div>
               {modoMatriz === "pvp_proveedor" && (Number(pvpOpt.asistenciaDia) || 0) > 0 && (
                 <p className="mb-2 text-xs text-gray-500" data-testid="nota-asistencia-matriz">
-                  Estos precios <b>no incluyen</b> la asistencia por día de General: {formatMoneda(Number(pvpOpt.asistenciaDia), moneda)} por persona y día × {pvpOpt.dias ?? "?"} día(s) = costo de {formatMoneda((Number(pvpOpt.asistenciaDia) || 0) * (Number(pvpOpt.dias) || 0), moneda)} por persona que paga. Se suma aparte al reservar, con el MK y el fee del programa (una sola línea por reserva).
+                  El precio de venta del proveedor <b>no lleva</b> la asistencia por día de General; esta se suma a la tarifa pública: {formatMoneda(Number(pvpOpt.asistenciaDia), moneda)} por persona y día × {pvpOpt.dias ?? "?"} día(s) = costo de {formatMoneda((Number(pvpOpt.asistenciaDia) || 0) * (Number(pvpOpt.dias) || 0), moneda)} por persona que paga, con el MK y el fee del programa, una sola vez: {formatMoneda(pvpPrograma((Number(pvpOpt.asistenciaDia) || 0) * (Number(pvpOpt.dias) || 0), { ...pvpOpt, asistenciaDia: 0, dias: 0 }), moneda)} por persona en la tarifa pública y en la reserva (donde se detalla como una línea). Si en la pestaña Servicios hay una asistencia incluida en el precio base u obligatoria, la tarifa pública usa esa configuración en lugar de la asistencia por día (la ficha pública, el listado y el PDF la resuelven en el servidor).
                 </p>
               )}
               <div className="flex flex-wrap gap-3">
@@ -807,6 +807,7 @@ function MatrizEditor({
                       {modoMatriz === "pvp_proveedor" && !c.precios[acom]?.bs && previa && (
                         <div className="mt-1 text-xs" style={{ color: "var(--brand-primary)" }}>
                           <div>PVP al cliente (con fee, sin asistencia) {formatMoneda(pvpPrograma(Number(c.precios[acom].pvp), { ...pvpOpt, pctMk: 0, asistenciaDia: 0, dias: 0 }), moneda)}</div>
+                          {(Number(pvpOpt.asistenciaDia) || 0) > 0 && <div data-testid="pvp-publico-matriz">Tarifa pública (con asistencia por día) {formatMoneda(pvpPrograma(Number(c.precios[acom].pvp), { ...pvpOpt, pctMk: 0, asistenciaDia: 0, dias: 0 }) + pvpPrograma((Number(pvpOpt.asistenciaDia) || 0) * (Number(pvpOpt.dias) || 0), { ...pvpOpt, asistenciaDia: 0, dias: 0 }), moneda)}</div>}
                           <div>Comisión {formatMoneda(previa.comision, moneda)}</div>
                           <div>CxP (neto a pagar) {formatMoneda(previa.neto, moneda)}</div>
                           {!previa.configurado && <div className="text-amber-700">sin % configurado</div>}

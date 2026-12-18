@@ -29,6 +29,7 @@ import {
   type EstanciaEntrada,
 } from "@/lib/programas/precioReserva57";
 import { liquidarServiciosPrograma, coberturaAsistencia, type LineaServicioPrograma } from "@/lib/programas/serviciosAdicionales461";
+import { construirEvidenciaClases, evidenciaClasesParaColumna } from "@/lib/programas/evidenciaClases461";
 import { cargarServiciosPrograma, registrarFalloLecturaServicios, type ProveedorServicio } from "@/lib/programas/serviciosAdicionalesDatos461";
 import { cxpDeServicios, costosDeServicios, itemsDeServicios } from "@/lib/programas/obligacionesServicios461";
 import {
@@ -4076,6 +4077,8 @@ type CotizacionProgramaCalculada = {
   servicios: { nombre: string; categoria: string; pvp: number; pax: number; fechas: { desde: string; hasta: string } | null }[];
   asistenciaCubierta: boolean;
   plan: { modoCompra: string; base: number; comision: number; pct: number; comisionEstado: string; totalExigible: number } | null;
+  /** #461 (ronda 16): lo que el servidor liquidó para repartir el NETO por clase en el documento (centavos). Solo con «Precio de venta del proveedor» y plan B2B; se guarda en `payload` (nunca llega al navegador). */
+  evidenciaNeto?: { baseCentavos: number; comisionCentavos: number; comisionServiciosCentavos: number; pctEfectivo: number; regla: { modo: string; valor: number }; clases?: { tipo: "adulto" | "nino"; tarifaCentavos: number; personas: number; baseCentavos: number }[]; nochesBase?: { adulto: number; nino: number } | null };
 };
 
 /** #57 — `ReservaResult` + el rechazo por cambio de precio (sin escrituras). */
@@ -4757,6 +4760,13 @@ async function reservarProgramaInterno(
       servicios: lineasServicios.map((l) => ({ nombre: l.nombre, categoria: l.categoria, pvp: l.pvp, pax: l.paxConSilla + l.infantes, fechas: l.fechas ?? null })),
       asistenciaCubierta: coberturaAsis.cubierta,
       plan: planB2B ? { modoCompra: planB2B.modoCompra ?? "", base: planB2B.base, comision: planB2B.comision ?? 0, pct: planB2B.pct, comisionEstado: planB2B.comisionEstado ?? "", totalExigible: planB2B.precioFinal } : null,
+      ...(planB2B && comisionPrograma && prog.modo_precio_matriz === "pvp_proveedor" && ["pct", "impuesto", "ninguno"].includes(String(prog.regla_comisionable_modo))
+        ? { evidenciaNeto: {
+            baseCentavos: Math.round(planB2B.base * 100), comisionCentavos: Math.round((comisionPrograma.importePrograma ?? comisionPrograma.importe) * 100),
+            comisionServiciosCentavos: Math.round((comisionPrograma.importeServicios ?? 0) * 100), pctEfectivo: planB2B.pct, regla: { modo: String(prog.regla_comisionable_modo), valor: Number(prog.regla_comisionable_valor) || 0 },
+            ...(() => { const cong = construirEvidenciaClases(liq); return cong ? { clases: cong.clases, nochesBase: cong.noches } : {}; })(),
+          } }
+        : {}),
     };
     return _rechazarValidacionPrograma({ ok: false, error: "Cotización calculada (no se generó ningún contrato)." });
   }
@@ -5099,6 +5109,16 @@ async function reservarProgramaInterno(
   if (aliadoPrograma && coberturaAsis.cubierta) {
     const { error: errAsis } = await createAdminClient(idc).from("ventas").update({ asistencia_medica: true }).eq("numero_contrato", numero);
     if (errAsis) return await _errorHijas("error_asistencia_medica_venta", errAsis);
+  }
+
+  // 5quater) #461 (ronda 16b, migración 374): EVIDENCIA CONGELADA por clase para repartir el NETO del documento (base comisionable de cada línea de pasajeros y de las noches adicionales, tal como se liquidó; con cualquier
+  // fee bancario). Solo reservas B2B con «Precio de venta del proveedor» y solo si TODA la base es verificable y suma exactamente la guardada; un fallo de escritura revierte el contrato entero por el camino de siempre.
+  if (aliadoPrograma && prog.modo_precio_matriz === "pvp_proveedor") {
+    const evClases = construirEvidenciaClases(liq);
+    if (evClases) {
+      const { error: errEv } = await createAdminClient(idc).from("aliados_b2b").update({ evidencia_clases: evidenciaClasesParaColumna(evClases) as never }).eq("numero_contrato", numero).not("programa_id", "is", null);
+      if (errEv) return await _errorHijas("error_evidencia_clases", errEv);
+    }
   }
 
   // 6) Pasajeros + responsable — vía crear_pasajeros_contrato (migración
@@ -5646,6 +5666,7 @@ export async function guardarCotizacionPrograma(input: CotizacionProgramaInput):
       programaId: input.programaId, categoriaId: Number(input.categoriaId) || 0, salidaId: input.salidaId ? Number(input.salidaId) : null, fechaIda: input.fechaIda, paxPorAcom: input.paxPorAcom, ninos: input.ninos, infantes: input.infantes ?? 0,
       estancia: input.estancia ?? null, serviciosAdicionales: input.serviciosAdicionales ?? [], tipoAsesor: actor.tipo === "aliado" ? actor.rol : "interno", aliadoId: actor.tipo === "aliado" ? actor.aliadoId : null, modoCompra: actor.tipo === "aliado" ? input.modoCompra ?? null : null,
     }),
+    ...(actor.tipo === "aliado" && cot.plan?.modoCompra === "neta" && cot.evidenciaNeto ? { evidenciaNeto: cot.evidenciaNeto } : {}),
     ...(actor.tipo === "aliado" && cot.plan ? { b2bAsistido: { aliado_id: actor.aliadoId, modo_compra: cot.plan.modoCompra, total_exigible: cot.plan.totalExigible, comision: cot.plan.comision, origen: "aliado_directo", asistido_por: { rol: actor.rol } } } : {}),
   };
   const fila = {

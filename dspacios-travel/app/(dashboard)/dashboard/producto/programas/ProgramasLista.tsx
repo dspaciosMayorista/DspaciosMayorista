@@ -26,7 +26,7 @@ export type ProgramaListado = {
   /** El destino asignado es el PROVISIONAL «Por clasificar» (marca es_provisional, no el nombre). */
   destino_es_provisional: boolean;
   proveedor: string | null;
-  desde: { valor: number; moneda: string; tipo: "neto" | "pvp"; asistenciaAparte: boolean } | null;
+  desde: { valor: number; moneda: string; tipo: "neto" | "pvp"; asistenciaAparte: boolean } | null; // asistenciaAparte: heredado (siempre false: el «desde» ya incluye la asistencia por día)
 };
 
 export type FiltroPendientes = "sin_destino" | "por_clasificar";
@@ -166,7 +166,7 @@ export function ProgramasLista({ programas }: { programas: ProgramaListado[] }) 
               </div>
               {p.desde && (
                 <div className="text-right">
-                  <div className="text-xs text-gray-400" data-testid="lista-desde-etiqueta">{p.desde.tipo === "pvp" ? `desde (PVP al cliente, con fee${p.desde.asistenciaAparte ? ", sin asistencia por día" : ""})` : "desde (neto)"}</div>
+                  <div className="text-xs text-gray-400" data-testid="lista-desde-etiqueta">{p.desde.tipo === "pvp" ? `desde (PVP al cliente, con fee y asistencia por día)` : "desde (neto)"}</div>
                   <div className="font-semibold" style={{ color: "var(--brand-primary)" }}>
                     {formatMoneda(p.desde.valor, p.desde.moneda)}
                   </div>

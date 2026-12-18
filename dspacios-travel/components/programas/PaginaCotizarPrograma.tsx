@@ -35,11 +35,11 @@ export async function PaginaCotizarPrograma({ id, contexto }: { id: number; cont
     ? det.salidas.map((s) => ({
         id: s.id,
         nombre: [[s.etiqueta, s.fecha_desde ? formatFecha(s.fecha_desde) : null].filter(Boolean).join(" — ") || "Salida", s.columna, s.noches != null ? `${s.noches}N` : null].filter(Boolean).join(" · "),
-        precios: s.precios.map((p) => ({ acomodacion: p.acomodacion, pvp: p.pvp, bajoSolicitud: s.bajo_solicitud })),
+        precios: s.precios.map((p) => ({ acomodacion: p.acomodacion, pvp: p.pvp, pvpPublico: p.pvpPublico, bajoSolicitud: s.bajo_solicitud })),
         noches: s.noches,
         fechaSugerida: s.fecha_desde,
       }))
-    : det.categorias.map((c, i) => ({ id: c.id, nombre: c.nombre ?? `Categoría ${i + 1}`, precios: c.precios.map((p) => ({ acomodacion: p.acomodacion, pvp: p.pvp, bajoSolicitud: p.bajo_solicitud })) }));
+    : det.categorias.map((c, i) => ({ id: c.id, nombre: c.nombre ?? `Categoría ${i + 1}`, precios: c.precios.map((p) => ({ acomodacion: p.acomodacion, pvp: p.pvp, pvpPublico: p.pvpPublico, bajoSolicitud: p.bajo_solicitud })) }));
 
   return (
     <div className="mx-auto max-w-3xl p-4 md:p-8" data-testid="pagina-cotizar-programa">
