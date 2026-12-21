@@ -4078,7 +4078,7 @@ type CotizacionProgramaCalculada = {
   asistenciaCubierta: boolean;
   plan: { modoCompra: string; base: number; comision: number; pct: number; comisionEstado: string; totalExigible: number } | null;
   /** #461 (ronda 16): lo que el servidor liquidó para repartir el NETO por clase en el documento (centavos). Solo con «Precio de venta del proveedor» y plan B2B; se guarda en `payload` (nunca llega al navegador). */
-  evidenciaNeto?: { baseCentavos: number; comisionCentavos: number; comisionServiciosCentavos: number; pctEfectivo: number; regla: { modo: string; valor: number }; clases?: { tipo: "adulto" | "nino"; tarifaCentavos: number; personas: number; baseCentavos: number }[]; nochesBase?: { adulto: number; nino: number } | null };
+  evidenciaNeto?: { baseCentavos: number; comisionCentavos: number; comisionServiciosCentavos: number; comisionServiciosInfanteCentavos?: number; pctEfectivo: number; regla: { modo: string; valor: number }; clases?: { tipo: "adulto" | "nino"; tarifaCentavos: number; personas: number; baseCentavos: number }[]; nochesBase?: { adulto: number; nino: number } | null };
 };
 
 /** #57 — `ReservaResult` + el rechazo por cambio de precio (sin escrituras). */
@@ -4175,7 +4175,8 @@ export async function cotizarServiciosPrograma(input: { programaId: number; fech
     configs: d.datos.configs, seleccion: (input.seleccion ?? []).map((x) => Number(x)), catalogo: d.datos.catalogo, tarifas: d.datos.tarifas,
     fechaViaje: new Date(`${input.fechaIda}T00:00:00`), fechaIdaIso: input.fechaIda, nochesViaje: Math.max(0, Math.trunc(Number(input.nochesViaje) || 0)),
     paxConSilla: Math.max(0, Math.trunc(Number(input.paxConSilla) || 0)), infantes: Math.max(0, Math.trunc(Number(input.infantes) || 0)),
-    ...(diariaPvp ? { asistenciaDiaria: { pax: Math.max(0, Math.trunc(Number(input.paxConSilla) || 0)), dias: diasCobertura, proveedorId: prog.proveedor_asistencia_id ?? null } } : {}),
+    // Regla del dueño (dic-2026): la asistencia diaria también cubre y cobra al infante (al mismo valor por persona), así que esta vista previa lleva el mismo conteo que usará la reserva real.
+    ...(diariaPvp ? { asistenciaDiaria: { pax: Math.max(0, Math.trunc(Number(input.paxConSilla) || 0)), dias: diasCobertura, infantes: Math.max(0, Math.trunc(Number(input.infantes) || 0)), proveedorId: prog.proveedor_asistencia_id ?? null } } : {}),
   });
   if (!r.ok) return { ok: false, error: r.error };
   return { ok: true, lineas: r.lineas.map((l) => ({ servicioId: l.servicioId, nombre: l.nombre, categoria: l.categoria, origen: l.origen, pvp: l.pvp, ...(l.diaria ? { diaria: { dias: l.diaria.dias, pax: l.diaria.pax } } : {}) })), incluidosEnBase: r.incluidosEnBase, totalPvp: r.totalPvp, asistenciaDiaria: r.asistenciaDiaria };
@@ -4595,6 +4596,9 @@ async function reservarProgramaInterno(
   // #461 (reglas confirmadas por el dueño): el aliado gana el 50 % de la GANANCIA de los servicios (venta − costo − fee), además de la comisión base del programa; son DOS bases y DOS cálculos distintos.
   let gananciaServicios = 0;
   let participacionServicios = 0;
+  // Corrección Codex (dic-2026): participación del aliado atribuible SOLO al infante, de SU PROPIA ganancia de servicios — se persiste aparte (nunca se reparte en el documento por
+  // proporción de venta, que inventaría un número distinto cuando la tarifa de servicio del infante no es igual a la de quienes pagan).
+  let participacionServiciosInfante = 0;
   // FALLA CERRADO: sin la clave de servicio o con cualquier error de lectura de la configuración/catálogo NO se reserva (antes de numerar y de toda escritura). Omitir la lectura dejaría
   // pasar un servicio OBLIGATORIO sin cobro ni obligación.
   if (!process.env.SUPABASE_SERVICE_ROLE_KEY) {
@@ -4617,7 +4621,8 @@ async function reservarProgramaInterno(
         programa: { moneda: prog.moneda, pct_mk: prog.pct_mk, pct_fee_tarjeta: prog.pct_fee_tarjeta, modo_precio_matriz: prog.modo_precio_matriz, asistencia_medica_dia: prog.asistencia_medica_dia },
         configs: dsv.datos.configs, seleccion: serviciosSeleccion, catalogo: dsv.datos.catalogo, tarifas: dsv.datos.tarifas,
         fechaViaje: new Date(`${input.fechaIda}T00:00:00`), fechaIdaIso: input.fechaIda, nochesViaje: nochesViaje ?? 0, paxConSilla: totalPax - numInfantes, infantes: numInfantes,
-        ...(diariaPvp ? { asistenciaDiaria: { pax: coberturaDiaria.pax, dias: coberturaDiaria.dias, proveedorId: prog.proveedor_asistencia_id ?? null } } : {}),
+        // Regla del dueño (dic-2026): la asistencia diaria también cubre y cobra al infante, al mismo valor por persona que un adulto — antes quedaba excluido de esta cobertura.
+        ...(diariaPvp ? { asistenciaDiaria: { pax: coberturaDiaria.pax, dias: coberturaDiaria.dias, infantes: numInfantes, proveedorId: prog.proveedor_asistencia_id ?? null } } : {}),
       });
       if (!sv.ok) return _rechazarValidacionPrograma({ ok: false, error: sv.error });
       lineasServicios = sv.lineas;
@@ -4636,6 +4641,7 @@ async function reservarProgramaInterno(
       if (lineasServicios.length) precioVenta = Math.round((liq.precioVenta + sv.totalPvp) * 100) / 100;
       gananciaServicios = sv.totalGanancia;
       participacionServicios = sv.participacionAliado;
+      participacionServiciosInfante = sv.participacionAliadoInfante;
     }
   }
   const totalPvpServicios = Math.round((precioVenta - liq.precioVenta) * 100) / 100;
@@ -4763,7 +4769,12 @@ async function reservarProgramaInterno(
       ...(planB2B && comisionPrograma && prog.modo_precio_matriz === "pvp_proveedor" && ["pct", "impuesto", "ninguno"].includes(String(prog.regla_comisionable_modo))
         ? { evidenciaNeto: {
             baseCentavos: Math.round(planB2B.base * 100), comisionCentavos: Math.round((comisionPrograma.importePrograma ?? comisionPrograma.importe) * 100),
-            comisionServiciosCentavos: Math.round((comisionPrograma.importeServicios ?? 0) * 100), pctEfectivo: planB2B.pct, regla: { modo: String(prog.regla_comisionable_modo), valor: Number(prog.regla_comisionable_valor) || 0 },
+            comisionServiciosCentavos: Math.round((comisionPrograma.importeServicios ?? 0) * 100),
+            // Corrección Codex (dic-2026): parte de la participación de servicios SOLO del infante, calculada sobre SU PROPIA ganancia (nunca una proporción de venta). Se congela
+            // aquí mismo (payload.evidenciaNeto de la cotización) igual que para un contrato ya convertido (aliados_b2b.comision_servicios_infante): el documento de la cotización
+            // NETO necesita la misma evidencia que el del contrato para no inventar el reparto del infante.
+            ...(numInfantes > 0 ? { comisionServiciosInfanteCentavos: Math.round(participacionServiciosInfante * 100) } : {}),
+            pctEfectivo: planB2B.pct, regla: { modo: String(prog.regla_comisionable_modo), valor: Number(prog.regla_comisionable_valor) || 0 },
             ...(() => { const cong = construirEvidenciaClases(liq); return cong ? { clases: cong.clases, nochesBase: cong.noches } : {}; })(),
           } }
         : {}),
@@ -5119,6 +5130,15 @@ async function reservarProgramaInterno(
       const { error: errEv } = await createAdminClient(idc).from("aliados_b2b").update({ evidencia_clases: evidenciaClasesParaColumna(evClases) as never }).eq("numero_contrato", numero).not("programa_id", "is", null);
       if (errEv) return await _errorHijas("error_evidencia_clases", errEv);
     }
+  }
+
+  // 5quinquies) Corrección Codex (dic-2026): participación del aliado en la ganancia de servicios atribuible SOLO al infante — columna INDEPENDIENTE de `evidencia_clases` (esa exige
+  // una base comisionable de alojamiento verificable que no siempre existe; esta evidencia de SERVICIOS puede calcularse aunque esa base no se haya podido congelar). Se escribe
+  // siempre que hubo infantes en la reserva (incluido 0: el infante participó en servicios pero su ganancia fue $0, igual evidencia autoritativa que un número positivo); un fallo de
+  // escritura revierte el contrato entero por el mismo camino que cualquier hija.
+  if (aliadoPrograma && numInfantes > 0 && lineasServicios.length) {
+    const { error: errEvInf } = await createAdminClient(idc).from("aliados_b2b").update({ comision_servicios_infante: participacionServiciosInfante }).eq("numero_contrato", numero).not("programa_id", "is", null);
+    if (errEvInf) return await _errorHijas("error_comision_servicios_infante", errEvInf);
   }
 
   // 6) Pasajeros + responsable — vía crear_pasajeros_contrato (migración

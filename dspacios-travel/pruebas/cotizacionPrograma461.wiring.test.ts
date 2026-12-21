@@ -66,7 +66,11 @@ test("las páginas: la pública exige programa PUBLICADO con destino; la del ali
   assert.match(leer("components/programas/PaginaCotizarPrograma.tsx"), /if \(!det \|\| !programaVisibleEnPublico\(det\.programa\)\) notFound\(\);/);
   assert.match(leer("app/portal/b2b/programas/[id]/cotizar/page.tsx"), /if \(ctx\.estado !== "ok"\) return <PortalGate ctx=\{ctx\} \/>;/);
   assert.match(leer("app/tarifario/programa/[id]/cotizar/page.tsx"), /redirect\(`\/portal\/b2b\/programas\/\$\{id\}\/cotizar`\)/);
-  assert.match(leer("app/tarifario/programa/[id]/reservar/page.tsx"), /redirect\(`\/portal\/b2b\/programas\/\$\{id\}`\)/);
+  // #461 (corrección): un aliado que llega a "Reservar" (su acción real es cotizar) va DIRECTO al flujo de cotización, nunca a la vista previa de comisión
+  // (que solo cubre 2 de 3 estructuras de precio y confundía "sin configurar" con "no soportada").
+  assert.match(leer("app/tarifario/programa/[id]/reservar/page.tsx"), /redirect\(`\/portal\/b2b\/programas\/\$\{id\}\/cotizar`\)/);
+  // El back-link del aliado vuelve a la ficha real del programa, no a esa vista previa de comisión.
+  assert.match(leer("components/programas/PaginaCotizarPrograma.tsx"), /<Link href=\{`\/tarifario\/programa\/\$\{id\}`\}/);
 });
 
 test("conversión: la reserva interna de siempre (precio y comisión recalculados), precargada; si el precio cambió se exige reconfirmación expresa", () => {

@@ -101,12 +101,14 @@ test("noches adicionales: un día más por noche → costo 16 y 20 (con 1 y 2 no
   assert.equal(sim("habitacion", 80, 1).liq.estancia!.tarifaProveedorNoches, 80);
 });
 
-test("niños pagan y están cubiertos; los infantes no pagan ni cuentan: 2 adultos + 1 niño + 1 infante → 3 personas", () => {
+test("niños pagan y están cubiertos en la habitación; el infante NUNCA ocupa silla: 2 adultos + 1 niño + 1 infante → 3 pasajeros CON SILLA", () => {
   const liq = sale(P3, { doble: 1 }, 1, 1);
-  assert.equal(liq.paxCubiertos, 3);
+  assert.equal(liq.paxCubiertos, 3, "ocupación del hotel/silla: el infante no cuenta aquí (regla sin cambios)");
   const cob = coberturaDiariaAsistencia(liq);
+  // Esta llamada NO pasa `infantes` a `lineaAsistenciaDiaria` (propósito de la prueba: `cob.pax` solo trae a quienes pagan la tarifa de persona del hotel) — por eso da el mismo resultado de
+  // siempre. La regla NUEVA del dueño (dic-2026: la asistencia diaria SÍ cobra al infante) se prueba enhebrando también el infante, en `pruebas/asistenciaDiariaInfantes461.test.ts`.
   const l = (lineaAsistenciaDiaria({ programa: P3, pax: cob.pax, dias: cob.dias, proveedorId: 77 }) as { linea: { costo: number; pvp: number } }).linea;
-  assert.deepEqual([l.costo, l.pvp], [18, 24], "3 × 3 días × 2 = 18; 18 / 0,8 / 0,97 = 23,2 → 24");
+  assert.deepEqual([l.costo, l.pvp], [18, 24], "3 × 3 días × 2 = 18; 18 / 0,8 / 0,97 = 23,2 → 24 (sin infante en esta línea)");
 });
 
 test("sin proveedor de asistencia o sin días: NO se calcula (falla cerrado), nunca se omite la asistencia", () => {

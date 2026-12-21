@@ -28,7 +28,7 @@ export function PaqueteProgramaCliente({ presentacion, titulo, moneda, esNeto }:
       </ul>
     );
   };
-  const hayA = fila.adultos > 0, hayN = fila.ninos > 0;
+  const hayA = fila.adultos > 0, hayN = fila.ninos > 0, hayI = fila.infantes > 0;
   const lineaMovil = (etiqueta: string, cuantos: number, ts: readonly TarifaPersonas[]) => (
     <div className="space-y-0.5">
       <div className="flex items-baseline justify-between gap-3"><dd className="text-gray-600">{etiqueta} ({cuantos}){fila.detalladas ? ` · tarifa${sufijo}` : ""}</dd>
@@ -45,6 +45,7 @@ export function PaqueteProgramaCliente({ presentacion, titulo, moneda, esNeto }:
           <dt className="font-semibold text-gray-800">{titulo}</dt>
           {hayA && lineaMovil("Adultos", fila.adultos, fila.tarifasAdulto)}
           {hayN && lineaMovil("Niños", fila.ninos, fila.tarifasNino)}
+          {hayI && lineaMovil("Infantes", fila.infantes, fila.tarifasInfante)}
           <div className="flex items-baseline justify-between gap-3 border-t border-gray-100 pt-1 font-medium"><dd>Valor total{sufijo}</dd><dd className="shrink-0 whitespace-nowrap tabular-nums">{dinero(fila.totalCentavos / 100)}</dd></div>
         </dl>
       </div>
@@ -55,8 +56,10 @@ export function PaqueteProgramaCliente({ presentacion, titulo, moneda, esNeto }:
               <th className="border border-gray-200 px-2 py-1">Ítem</th>
               <th className="border border-gray-200 px-2 py-1">Adultos</th>
               <th className="border border-gray-200 px-2 py-1">Niños</th>
+              {hayI && <th className="border border-gray-200 px-2 py-1">Infantes</th>}
               <th className="border border-gray-200 px-2 py-1">Tarifa Adulto{sufijo}</th>
               <th className="border border-gray-200 px-2 py-1">Tarifa Niño{sufijo}</th>
+              {hayI && <th className="border border-gray-200 px-2 py-1">Tarifa Infante{sufijo}</th>}
               <th className="border border-gray-200 px-2 py-1">Valor total{sufijo}</th>
             </tr>
           </thead>
@@ -65,8 +68,10 @@ export function PaqueteProgramaCliente({ presentacion, titulo, moneda, esNeto }:
               <td className="border border-gray-200 px-2 py-1">{titulo}</td>
               <td className="border border-gray-200 px-2 py-1">{fila.adultos}</td>
               <td className="border border-gray-200 px-2 py-1">{fila.ninos}</td>
+              {hayI && <td className="border border-gray-200 px-2 py-1" data-testid="paquete-infantes-cantidad">{fila.infantes}</td>}
               <td className="border border-gray-200 px-2 py-1">{desglose(fila.tarifasAdulto, hayA)}</td>
               <td className="border border-gray-200 px-2 py-1">{desglose(fila.tarifasNino, hayN)}</td>
+              {hayI && <td className="border border-gray-200 px-2 py-1" data-testid="paquete-infantes-tarifa">{desglose(fila.tarifasInfante, hayI)}</td>}
               <td className="border border-gray-200 px-2 py-1 font-medium">{dinero(fila.totalCentavos / 100)}</td>
             </tr>
           </tbody>

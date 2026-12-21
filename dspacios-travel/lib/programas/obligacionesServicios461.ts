@@ -2,6 +2,7 @@
 // el costo de cada servicio va a la misma columna de `ventas` que su CxP (asistencia → costo_asistencia; tour/traslado y «otro» → costo_receptivo).
 import { costosServicioPorColumna } from "../reservar/serviciosPaquete.ts";
 import type { LineaServicioPrograma } from "./serviciosAdicionales461.ts";
+import { redondearDecimalExacto } from "../calc/redondeoDecimalExacto.ts";
 
 export type ProveedorObligacion = { nombre: string | null; aplicaRetencion: boolean; pctRetencion: number };
 export type FilaCxpServicio = {
@@ -38,8 +39,28 @@ export function costosDeServicios(lineas: readonly LineaServicioPrograma[]): { c
   return { costo_receptivo: Math.round(c.costo_receptivo * 100) / 100, costo_asistencia: Math.round(c.costo_asistencia * 100) / 100 };
 }
 
-/** Líneas de `contrato_items` de los servicios, con el MISMO formato que la reserva de paquetes: «Servicio · nombre · N pax», 1 unidad a su venta (el documento del cliente las describe como incluidas, sin precio propio). */
+/**
+ * Líneas de `contrato_items` de los servicios, con el MISMO formato que la reserva de paquetes: «Servicio · nombre · N pax», 1 unidad a su venta (el documento del cliente las describe como incluidas, sin precio propio).
+ *
+ * `pvpInfante` (regla del dueño, dic-2026 — la asistencia diaria ahora también cobra al infante): cuando una línea trae su venta separable en «lo que pagan» + «lo del infante» (`LineaServicioPrograma.pvpInfante`,
+ * un NÚMERO — incluido 0 — nunca `undefined`), se guardan DOS ítems — uno por cada bolsa — en vez de uno combinado. Así la venta del infante queda como SU PROPIO importe trazable (nunca mezclado dentro del de
+ * adultos/niños), y el documento del paquete único (`presentarPaquetePrograma`) puede atribuirle su propia tarifa — exacta, aunque sea $0 (tarifa de infante explícita gratis: SIGUE siendo evidencia autoritativa,
+ * no "ausente"; Codex, corrección post-publicación: antes exigir `pvpInfante > 0` perdía justo este caso, dejando la línea combinada sin forma de atribuirse a los adultos que sí pagaron).
+ * Sin `pvpInfante` (`undefined`: la mayoría de los servicios — opcionales, por grupo, o sin infantes en la reserva): un solo ítem, exactamente como siempre.
+ */
 export function itemsDeServicios(lineas: readonly LineaServicioPrograma[]): { descripcion: string; pvp: number }[] {
-  // Con fechas REALES de cobertura (asistencia): «Servicio · nombre · ida → regreso · N pax» (el formato que ya lee el documento del cliente). Sin fechas (tour, traslado…): como siempre; el documento dice «Por confirmar».
-  return lineas.map((l) => ({ descripcion: `Servicio · ${l.nombre}${l.fechas ? ` · ${l.fechas.desde === l.fechas.hasta ? l.fechas.desde : `${l.fechas.desde} → ${l.fechas.hasta}`}` : ""} · ${l.paxConSilla + l.infantes} pax`, pvp: l.pvp }));
+  const out: { descripcion: string; pvp: number }[] = [];
+  for (const l of lineas) {
+    // Con fechas REALES de cobertura (asistencia): «Servicio · nombre · ida → regreso · N pax» (el formato que ya lee el documento del cliente). Sin fechas (tour, traslado…): como siempre; el documento dice «Por confirmar».
+    const fechasTxt = l.fechas ? ` · ${l.fechas.desde === l.fechas.hasta ? l.fechas.desde : `${l.fechas.desde} → ${l.fechas.hasta}`}` : "";
+    const pvpInfante = l.pvpInfante;
+    if (pvpInfante != null && l.infantes > 0) {
+      const pvpPagan = redondearDecimalExacto(l.pvp - pvpInfante, 2);
+      out.push({ descripcion: `Servicio · ${l.nombre}${fechasTxt} · ${l.paxConSilla} pax`, pvp: pvpPagan });
+      out.push({ descripcion: `Servicio · ${l.nombre} (infante)${fechasTxt} · ${l.infantes} pax`, pvp: pvpInfante });
+    } else {
+      out.push({ descripcion: `Servicio · ${l.nombre}${fechasTxt} · ${l.paxConSilla + l.infantes} pax`, pvp: l.pvp });
+    }
+  }
+  return out;
 }

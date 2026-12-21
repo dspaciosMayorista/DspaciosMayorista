@@ -36,9 +36,13 @@ export type FilaPaquetePrograma = {
   /** Adultos y niños del paquete, contados UNA sola vez. */
   adultos: number;
   ninos: number;
-  /** Desglose de tarifas de los adultos / niños (suma de `personas` = adultos / niños). Vacío si la fila es de total (sin tarifas por persona). */
+  /** Infantes del paquete (regla del dueño, dic-2026): nunca tienen línea de alojamiento propia, así que su presencia aquí sale ÚNICAMENTE de lo que cobren los servicios por persona
+   * (asistencia diaria u otro servicio obligatorio con tarifa de infante) — su importe nunca se mezcla dentro del de adultos/niños. 0 cuando el contrato no declaró infantes. */
+  infantes: number;
+  /** Desglose de tarifas de los adultos / niños / infantes (suma de `personas` = adultos / niños / infantes). Vacío si la fila es de total (sin tarifas por persona). */
   tarifasAdulto: TarifaPersonas[];
   tarifasNino: TarifaPersonas[];
+  tarifasInfante: TarifaPersonas[];
   /** Total exacto del paquete (centavos). */
   totalCentavos: number;
   /** false = fila de TOTAL (sin tarifa por persona: no hay atribución verificable). */
@@ -51,9 +55,13 @@ export type PresentacionPrograma =
 
 /**
  * Línea de SERVICIO guardada («Servicio · nombre · … · N pax»): importe TOTAL de la línea (centavos) y los pasajeros que dice cubrir (null = no se pudo leer). Se atribuye a las clases SOLO si cubre
- * exactamente a las personas que pagan y su importe se divide en centavos exactos entre ellas (la asistencia por día y los servicios por persona se guardan así); de lo contrario no hay atribución verificable.
+ * exactamente a las personas que pagan (o, si `esInfante`, exactamente a los infantes) y su importe se divide en centavos exactos entre ellas; de lo contrario no hay atribución verificable.
+ *
+ * `esInfante` (regla del dueño, dic-2026 — la asistencia diaria ahora también cobra al infante): marca la línea sintética que `itemsDeServicios` guarda APARTE para la parte de infantes de un
+ * servicio con venta separable (`LineaServicioPrograma.pvpInfante`) — nunca se infiere por coincidencia de cantidad de pasajeros (dos bolsas podrían tener el mismo tamaño por casualidad), siempre
+ * viene del texto guardado («… (infante) · N pax»).
  */
-export type ServicioPrograma = { centavos: number; pax: number | null };
+export type ServicioPrograma = { centavos: number; pax: number | null; esInfante?: boolean };
 
 /** Líneas de las noches adicionales tal como las guarda la foto de la estancia (por unidad de cobro). */
 export type NochesPrograma = {
@@ -69,7 +77,7 @@ const cent = (n: unknown) => Math.round(Number(n) * 100);
 const entero = (v: unknown) => { const n = Number(v); return Number.isSafeInteger(n) && n >= 0 ? n : null; };
 
 type Linea = { personas: number; pvp: number; unit: number };
-type Clase = { clave: string; tipo: "adulto" | "nino"; personas: number; pvp: number; baseSin: number; baseCon: number | null };
+type Clase = { clave: string; tipo: "adulto" | "nino" | "infante"; personas: number; pvp: number; baseSin: number; baseCon: number | null };
 
 export function presentarPaquetePrograma(e: {
   tipoPaquete: string | null | undefined;
@@ -89,6 +97,8 @@ export function presentarPaquetePrograma(e: {
   totalCentavos: number;
   /** Lo guardado al reservar; sin esto no hay tarifas NETO por persona. */
   evidenciaNeto: EvidenciaNetoPrograma | null;
+  /** Infantes declarados del contrato/cotización (nunca se deduce de los ítems, que no los tienen). 0 = sin infantes, el comportamiento es IDÉNTICO al de siempre. */
+  infantes?: number;
 }): PresentacionPrograma | null {
   if (e.tipoPaquete !== "programa") return null;
   const error: PresentacionPrograma = { tipo: "error", mensaje: MENSAJE_DETALLE_NO_VALIDO };
@@ -105,10 +115,11 @@ export function presentarPaquetePrograma(e: {
     adultosTot += a; ninosTot += n;
   }
   if (adultosTot + ninosTot < 1) return error;
+  const infantesTot = Math.max(0, Math.trunc(Number(e.infantes) || 0));
 
   const soloTotal = (): PresentacionPrograma => ({
     tipo: "paquete",
-    fila: { clave: "programa-total", adultos: adultosTot, ninos: ninosTot, tarifasAdulto: [], tarifasNino: [], totalCentavos: e.totalCentavos, detalladas: false },
+    fila: { clave: "programa-total", adultos: adultosTot, ninos: ninosTot, infantes: infantesTot, tarifasAdulto: [], tarifasNino: [], tarifasInfante: [], totalCentavos: e.totalCentavos, detalladas: false },
     nota: NOTA_TOTAL_PAQUETE,
   });
   if (e.hayLineasNoAtribuibles || (e.hayNoches && !e.noches)) return soloTotal();
@@ -147,14 +158,23 @@ export function presentarPaquetePrograma(e: {
     if (nochesPvp.nino > 0 && gN.length !== 1) return soloTotal();
   }
 
-  // Servicios: cada uno debe cubrir EXACTAMENTE a las personas que pagan (adultos y niños; los infantes no pagan) y su importe dividirse en centavos exactos entre ellas. Su importe por persona es el mismo
-  // para todas (la asistencia por día y los servicios por persona cobran igual a adultos y niños desde los 2 años); nunca un promedio ni el catálogo de hoy.
+  // Servicios: cada uno debe cubrir EXACTAMENTE a las personas que pagan (adultos y niños) y su importe dividirse en centavos exactos entre ellas; su importe por persona es el mismo para todas
+  // (la asistencia por día y los servicios por persona cobran igual a adultos y niños desde los 2 años). Nunca un promedio ni el catálogo de hoy.
+  // Infantes (regla del dueño, dic-2026 — la asistencia diaria ahora también los cubre y cobra): una línea marcada `esInfante` es OTRA bolsa, con su propio redondeo por persona — nunca se
+  // mezcla con la de adultos/niños ni se deduce por coincidencia de cantidad (dos bolsas podrían, por casualidad, cubrir al mismo número de personas).
   const servicios = e.servicios ?? [];
   const pagan = adultosTot + ninosTot;
   let servicioPorPersona = 0;
+  let servicioInfantePorPersona = 0;
   for (const s of servicios) {
-    if (!Number.isSafeInteger(s.centavos) || s.centavos < 0 || s.pax !== pagan || s.centavos % pagan !== 0) return soloTotal();
-    servicioPorPersona += s.centavos / pagan;
+    if (!Number.isSafeInteger(s.centavos) || s.centavos < 0) return soloTotal();
+    if (s.esInfante) {
+      if (infantesTot <= 0 || s.pax !== infantesTot || s.centavos % infantesTot !== 0) return soloTotal();
+      servicioInfantePorPersona += s.centavos / infantesTot;
+    } else {
+      if (s.pax !== pagan || s.centavos % pagan !== 0) return soloTotal();
+      servicioPorPersona += s.centavos / pagan;
+    }
   }
 
   const regla = e.evidenciaNeto?.regla ?? null;
@@ -183,6 +203,11 @@ export function presentarPaquetePrograma(e: {
     const conNoches = e.noches ? nochesPvp.nino : 0;
     clases.push({ clave: `n${i}`, tipo: "nino", personas: suma(g, "personas"), pvp: suma(g, "pvp") + conNoches + servicioPorPersona * suma(g, "personas"), baseSin: baseDe(g, "nino"), baseCon: nochesTienenBase ? baseDe(g, "nino") + (e.noches ? baseNoches("nino") : 0) : null });
   });
+  // Infantes: NUNCA tienen alojamiento ni noches adicionales propias (base comisionable siempre 0) — su única parte posible del total es la de un servicio por persona con venta separable para
+  // infantes (`servicioInfantePorPersona`). `baseCon` espeja la misma condición de `nochesTienenBase` que las demás clases para que `comisionPorClase` las trate de forma uniforme.
+  if (infantesTot > 0) {
+    clases.push({ clave: "inf", tipo: "infante", personas: infantesTot, pvp: servicioInfantePorPersona * infantesTot, baseSin: 0, baseCon: nochesTienenBase ? 0 : null });
+  }
 
   if (e.neto && congelada && clases.some((c) => c.baseSin < 0)) return soloTotal(); // algún grupo sin base congelada que lo respalde
 
@@ -199,29 +224,45 @@ export function presentarPaquetePrograma(e: {
       && (ev.comisionCentavos === 0 || (ev.baseCentavos > 0 && ev.pctEfectivo > 0 && Math.abs(Math.round(ev.baseCentavos * ev.pctEfectivo) - ev.comisionCentavos) <= 100));
     const comisiones = unica ? new Map([[clases[0].clave, (ev as EvidenciaNetoPrograma).comisionCentavos]]) : ev && (ev.regla || congelada || ev.comisionCentavos === 0) ? comisionPorClase(para, ev) : null;
     if (!comisiones) return soloTotal();
-    // Participación del aliado en la ganancia de los servicios (guardada): la misma ganancia por persona para todas, así que se reparte entre las clases según las personas que pagan.
+    // Participación del aliado en la ganancia de los servicios (guardada): las clases que PAGAN comparten SIEMPRE la misma tarifa de servicio por persona (es la regla del programa; adulto
+    // y niño nunca tienen una tarifa de servicio distinta) — repartir entre ellas por cantidad de personas es EXACTO, nunca una aproximación. El infante puede tener su PROPIA tarifa de
+    // servicio (p. ej. un tour con costo de infante propio): repartir por proporción de venta ahí SÍ sería inventado (dos tarifas distintas no reparten su ganancia conjunta por revenue-weight
+    // sin evidencia) — Codex, corrección post-publicación: la versión anterior hacía justo eso y daba un NETO de infante no demostrable. Por eso la parte del infante SOLO sale de evidencia
+    // GUARDADA (`comisionServiciosInfanteCentavos`, calculada al reservar sobre SU PROPIA ganancia, nunca sobre un promedio); sin ella, si el infante generó ganancia de servicios
+    // (`servicioInfantePorPersona > 0`), no hay atribución verificable y el documento muestra el total exacto. Sin ganancia de servicios del infante (el caso más común: tarifa de infante $0,
+    // o sin servicios con tarifa de infante propia) no hace falta evidencia: su parte es $0 por construcción, sin inventar nada.
     const partServ = servicios.length ? ev?.comisionServiciosCentavos ?? 0 : 0;
     if (!servicios.length && (ev?.comisionServiciosCentavos ?? 0) > 0) return soloTotal();
     if (!Number.isSafeInteger(partServ) || partServ < 0) return soloTotal();
-    const partes = repartirProporcional(partServ, clases.map((c) => c.personas));
-    if (partes.reduce((s, p) => s + p, 0) !== partServ) return soloTotal();
+    let partInfante = 0;
+    if (infantesTot > 0 && servicioInfantePorPersona > 0) {
+      const ei = ev?.comisionServiciosInfanteCentavos;
+      if (ei == null || !Number.isSafeInteger(ei) || ei < 0 || ei > partServ) return soloTotal();
+      partInfante = ei;
+    }
+    const clasesPagan = clases.filter((c) => c.tipo !== "infante");
+    const partesPagan = repartirProporcional(partServ - partInfante, clasesPagan.map((c) => c.personas));
+    if (partesPagan.reduce((s, p) => s + p, 0) !== partServ - partInfante) return soloTotal();
+    const partesPorClave = new Map<string, number>(clasesPagan.map((c, i) => [c.clave, partesPagan[i]] as const));
+    const partes = clases.map((c) => (c.tipo === "infante" ? partInfante : partesPorClave.get(c.clave) as number));
     importe = new Map(clases.map((c, i) => [c.clave, c.pvp - (comisiones.get(c.clave) ?? 0) - partes[i]] as const));
   }
   const todos = [...importe.values()];
   if (todos.some((x) => !Number.isSafeInteger(x) || x < 0) || todos.reduce((s, x) => s + x, 0) !== e.totalCentavos) return soloTotal();
 
   // UNA sola fila: cada clase aporta su tarifa exacta por persona (importe ÷ personas); el total es la suma exacta de las clases.
-  const tarifas = (tipo: "adulto" | "nino"): TarifaPersonas[] =>
+  const tarifas = (tipo: "adulto" | "nino" | "infante"): TarifaPersonas[] =>
     clases.filter((c) => c.tipo === tipo).map((c) => ({ tarifa: (importe.get(c.clave) as number) / c.personas / 100, personas: c.personas }));
-  // Comprobación de coherencia con la función común de tarifas (mismo resultado con UNA tarifa de adulto y una de niño).
-  if (clases.length === 2 || (clases.length === 1)) {
+  // Comprobación de coherencia con la función común de tarifas (mismo resultado con UNA tarifa de adulto y una de niño): `tarifaPaquete` solo conoce adulto/niño, así que esta doble
+  // verificación se omite cuando hay infantes (la verificación principal de abajo —la suma exacta de TODAS las clases contra el total guardado— ya es la que de verdad garantiza esto).
+  if (infantesTot === 0 && (clases.length === 2 || clases.length === 1)) {
     const a = clases.find((c) => c.tipo === "adulto"), n = clases.find((c) => c.tipo === "nino");
     const t = tarifaPaquete({ adultos: a?.personas ?? 0, ninos: n?.personas ?? 0, baseAdultoCentavos: a ? (importe.get(a.clave) as number) : 0, baseNinoCentavos: n ? (importe.get(n.clave) as number) : 0, adicionales: [], neto: e.neto });
     if (!t.ok || t.totalCentavos !== e.totalCentavos) return soloTotal();
   }
   return {
     tipo: "paquete",
-    fila: { clave: "programa", adultos: adultosTot, ninos: ninosTot, tarifasAdulto: tarifas("adulto"), tarifasNino: tarifas("nino"), totalCentavos: e.totalCentavos, detalladas: true },
+    fila: { clave: "programa", adultos: adultosTot, ninos: ninosTot, infantes: infantesTot, tarifasAdulto: tarifas("adulto"), tarifasNino: tarifas("nino"), tarifasInfante: tarifas("infante"), totalCentavos: e.totalCentavos, detalladas: true },
     nota: null,
   };
 }

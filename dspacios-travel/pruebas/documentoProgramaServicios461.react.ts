@@ -22,6 +22,9 @@ const total = (descripcion: string, valor: number): Item => ({ id: ++seq, numero
 /** Línea de servicio TAL COMO la guarda la reserva: «Servicio · nombre[ · fechas] · N pax», adultos 1, tarifa = importe TOTAL de la línea. */
 const servicio = (nombre: string, pax: number, pvp: number, fechas = ""): Item => ({ id: ++seq, numero_contrato: "DTM-0001", descripcion: `Servicio · ${nombre}${fechas ? ` · ${fechas}` : ""} · ${pax} pax`, adultos: 1, ninos: 0, tarifa_adulto: pvp, tarifa_nino: 0, orden: 100 + seq, modo_precio: "por_persona", valor_total: null });
 const ASIS = (pax: number, pvp: number) => servicio("Asistencia médica", pax, pvp, "2027-03-15 → 2027-03-18");
+// #461 (corrección, dic-2026): la bolsa SEPARADA de un servicio para el infante, TAL COMO la guarda `itemsDeServicios` cuando la venta trae `pvpInfante` — mismo nombre con el
+// sufijo «(infante)», que `ContratoDocumento` detecta para atribuirla a la clase infante en vez de a la de quienes pagan.
+const ASIS_INFANTE = (pax: number, pvp: number) => servicio("Asistencia médica (infante)", pax, pvp, "2027-03-15 → 2027-03-18");
 
 const ventaBase = {
   numero_contrato: "DTM-0001", cliente: "Cliente Prueba", cliente_documento: "1000", cliente_direccion: null, cliente_telefono: null,
@@ -31,19 +34,26 @@ const ventaBase = {
   destino: "Destino sintético 461", tipo_paquete: "programa",
 };
 
-function render(o: { items: Item[]; venta?: Record<string, unknown>; neto?: number | null; moneda?: string; evidencia?: unknown; estancia?: unknown }) {
+function render(o: { items: Item[]; venta?: Record<string, unknown>; neto?: number | null; moneda?: string; evidencia?: unknown; estancia?: unknown; infantesCotizacion?: number }) {
   const moneda = o.moneda ?? "COP";
   const props = {
     venta: { ...ventaBase, moneda, ...(o.venta ?? {}) }, pasajeros: [], hoteles: [], vuelos: [], items: o.items, totalPagado: 0,
     agencia: AGENCIA_PRUEBA, condiciones: null, habitacionesBernalo: [], netoTotalExigible: o.neto ?? null, ...(o.estancia ? { estancia: o.estancia } : {}), ...(o.evidencia ? { evidenciaNetoPrograma: o.evidencia } : {}),
+    ...(o.infantesCotizacion != null ? { infantesProgramaCotizacion: o.infantesCotizacion } : {}),
   };
   const html = renderToStaticMarkup(createElement(ContratoDocumento as ComponentType<Record<string, unknown>>, props));
   const texto = html.replace(/<[^>]+>/g, " ").replace(/&nbsp;/g, " ").replace(/\s+/g, " ");
   const filas = [...html.matchAll(/<tr[^>]*data-testid="fila-paquete-turistico"[^>]*>([\s\S]*?)<\/tr>/g)].map((m) => [...m[1].matchAll(/<td[^>]*>([\s\S]*?)<\/td>/g)].map((c) => c[1].replace(/<[^>]+>/g, "").replace(/&nbsp;/g, " ").replace(/\s+/g, " ").trim()));
   return { html, texto, filas };
 }
-/** Evidencia guardada (centavos): base comisionable y comisión del PROGRAMA, y la participación en la ganancia de los servicios. */
-const evid = (base: number, comision: number, comisionServicios = 0) => ({ baseCentavos: base * 100, comisionCentavos: comision * 100, comisionServiciosCentavos: comisionServicios * 100, pctEfectivo: 0.05, regla: { modo: "pct", valor: 20 } });
+/** Evidencia guardada (centavos): base comisionable y comisión del PROGRAMA, la participación TOTAL en la ganancia de los servicios y (corrección Codex, dic-2026) la parte de esa
+ * participación que corresponde SOLO al infante — calculada al reservar sobre SU PROPIA ganancia, nunca una proporción de venta inventada; sin este dato, si el infante generó ganancia
+ * de servicios, el documento degrada a total exacto (ver el test de esa reproducción más abajo). */
+const evid = (base: number, comision: number, comisionServicios = 0, comisionServiciosInfante: number | null = null) => ({
+  baseCentavos: base * 100, comisionCentavos: comision * 100, comisionServiciosCentavos: comisionServicios * 100,
+  ...(comisionServiciosInfante != null ? { comisionServiciosInfanteCentavos: comisionServiciosInfante * 100 } : {}),
+  pctEfectivo: 0.05, regla: { modo: "pct", valor: 20 },
+});
 const $ = (n: number, m = "COP") => formatMoneda(n, m).replace(/\s+/g, " ");
 const TITULO = "Paquete Turístico Destino sintético 461";
 
@@ -188,4 +198,61 @@ test("R20-1 — con tarifas por persona visibles Y con solo el total exacto (inf
   assert.match(soloTotal.texto, NOTA_SERVICIOS);
   assert.doesNotMatch(soloTotal.texto, /tarifas por pasajero del paquete/, "la nota ya no promete tarifas por pasajero que el documento no muestra");
   assert.match(soloTotal.filas[0][5], new RegExp($(2_000_000 + 500_000 + 45_000).replace(/[$.]/g, "\\$&")), "el total guardado no cambia");
+});
+
+// ── #461 (corrección, dic-2026): infante en la MISMA fila «Paquete Turístico» — regla aprobada por el dueño. El infante solo aparece con cantidad y tarifa cuando la venta de
+// un servicio por persona trae su bolsa SEPARADA (`itemsDeServicios` ya la guarda como un segundo ítem «… (infante)»); el documento NUNCA mezcla su importe con el de adultos/niños.
+test("PVP con asistencia que YA cubre al infante (regla nueva, dic-2026): la fila «Paquete Turístico» gana columnas de Infantes y Tarifa Infante, con SU propio importe", () => {
+  // 2 adultos pagan la asistencia (10.000 en total, 5.000/persona) y el infante tiene su propia bolsa (5.000, el MISMO valor por persona que un adulto).
+  const items = [hab(1, "Doble", 2, 1_000_000), ASIS(2, 10_000), ASIS_INFANTE(1, 5_000)];
+  const { texto, filas } = render({ items, venta: { tipo_asesor: "interno", agencia_nombre: null }, infantesCotizacion: 1 });
+  assert.equal(filas.length, 1, "sigue siendo UN solo ítem «Paquete Turístico»");
+  assert.deepEqual(filas[0], [TITULO, "2", "0", "1", $(1_005_000), $(0), $(5_000), $(2_015_000)], "adulto 1.000.000+5.000=1.005.000; infante 5.000 (su propia bolsa); total exacto 2.015.000");
+  assert.match(texto, /Asistencia médica/, "la asistencia sigue listada como incluida, sin precio propio");
+  assert.ok(!texto.includes($(5_000)) || filas[0].includes($(5_000)), "el 5.000 del infante solo aparece en SU columna de la fila, nunca repetido como precio de servicio aparte");
+  assert.ok(texto.includes(`Total del contrato ${$(2_015_000)}`));
+  sinFilasTecnicas(texto);
+  // Corrección Codex (dic-2026, item 3 "coverage presentation"): la sección «Servicios incluidos» presenta la asistencia como UN solo servicio cubriendo a TODOS (2 adultos + 1 infante
+  // = 3), nunca como «Asistencia médica» + «Asistencia médica (infante)» con coberturas parciales fragmentadas (p. ej. «2 de 3 pasajeros» y «1 de 3 pasajeros» por separado).
+  assert.match(texto, /Todos los pasajeros \(3\)/, "cobertura unificada de la asistencia: todos los pasajeros, no fragmentada");
+  assert.doesNotMatch(texto, /Asistencia médica \(infante\)/, "el nombre sintético «(infante)» nunca se le muestra al cliente en Servicios incluidos");
+  assert.doesNotMatch(texto, /\d+ de 3 pasajeros/, "ninguna cobertura parcial fragmentada para esta asistencia");
+});
+
+test("REPRODUCCIÓN EXACTA DEL HALLAZGO DE CODEX (item 3) — 2 adultos + 1 niño + 1 infante = 4: la sección Servicios incluidos dice «Todos los pasajeros (4)», NUNCA «3 de 4» + «1 de 4» por separado", () => {
+  const items = [hab(1, "Doble", 2, 1_000_000), nino(1, 500_000), ASIS(3, 12_000), ASIS_INFANTE(1, 4_000)];
+  const { texto } = render({ items, venta: { tipo_asesor: "interno", agencia_nombre: null, pax: 4 }, infantesCotizacion: 1 });
+  assert.match(texto, /Todos los pasajeros \(4\)/, "la MISMA asistencia, identidad unificada, cubre a los 4");
+  assert.doesNotMatch(texto, /3 de 4 pasajeros/, "ya no queda la cobertura fragmentada del hallazgo reportado");
+  assert.doesNotMatch(texto, /1 de 4 pasajeros/, "ni su mitad reportada como servicio aparte");
+  assert.doesNotMatch(texto, /Asistencia médica \(infante\)/, "el nombre sintético interno nunca llega al cliente");
+});
+
+test("sin ningún servicio que cobre al infante (aunque esté declarado): la columna Infante aparece con cantidad y tarifa $0 — nunca se inventa ni se oculta la columna", () => {
+  const items = [hab(1, "Doble", 2, 1_000_000)];
+  const { filas } = render({ items, venta: { tipo_asesor: "interno", agencia_nombre: null }, infantesCotizacion: 1 });
+  assert.deepEqual(filas[0], [TITULO, "2", "0", "1", $(1_000_000), $(0), $(0), $(2_000_000)]);
+});
+
+test("sin infantes declarados: la fila conserva EXACTAMENTE las 6 columnas de siempre (sin columnas de Infantes) — comportamiento idéntico al de antes de esta corrección", () => {
+  const items = [hab(1, "Doble", 2, 1_000_000), ASIS(2, 10_000)];
+  const { filas } = render({ items, venta: { tipo_asesor: "interno", agencia_nombre: null } });
+  assert.equal(filas[0].length, 6);
+  assert.deepEqual(filas[0], [TITULO, "2", "0", $(1_005_000), $(0), $(2_010_000)]);
+});
+
+test("NETO con infante cubierto por la asistencia: comisión del proveedor SIEMPRE $0 para el infante (base 0); SU parte de la participación en la ganancia de los servicios, tomada de la evidencia guardada (nunca una proporción de venta inventada)", () => {
+  // Programa: 2 adultos a 1.000.000 (base = tarifa − 20 % = 1.600.000 → comisión 5 % = 80.000). Asistencia: pagan 10.000 (2×5.000), infante 5.000 (misma tarifa por persona).
+  // Ganancia de los servicios 3.000 (participación total 1.500); la EVIDENCIA guardada dice que 500 de esos 1.500 son del infante (aquí coincide con lo que daría repartir por personas
+  // porque la tarifa de servicio del infante es igual a la de un adulto — pero el documento NUNCA lo calcula así: solo usa el dato guardado).
+  const items = [hab(1, "Doble", 2, 1_000_000), ASIS(2, 10_000), ASIS_INFANTE(1, 5_000)];
+  const { filas } = render({ items, neto: 2_015_000 - 80_000 - 1_500, evidencia: evid(1_600_000, 80_000, 1_500, 500), infantesCotizacion: 1 });
+  // adulto: PVP (2.000.000+10.000) − comisión 80.000 − participación 1.000 (1.500 − 500 del infante) = 1.929.000 → ÷2 = 964.500; infante: PVP 5.000 − 0 − 500 (de la evidencia) = 4.500
+  assert.deepEqual(filas[0], [TITULO, "2", "0", "1", $(964_500), $(0), $(4_500), $(2_015_000 - 80_000 - 1_500)]);
+});
+
+test("CONTROL DE CODEX — sin la evidencia de la participación del infante (histórico, o guardado antes de esta corrección): el infante SÍ generó ganancia de servicios y no hay dato separable → total exacto (tarifas en «—»), nunca un reparto por proporción de venta inventado", () => {
+  const items = [hab(1, "Doble", 2, 1_000_000), ASIS(2, 10_000), ASIS_INFANTE(1, 5_000)];
+  const { filas } = render({ items, neto: 2_015_000 - 80_000 - 1_500, evidencia: evid(1_600_000, 80_000, 1_500), infantesCotizacion: 1 });
+  assert.deepEqual(filas[0], [TITULO, "2", "0", "1", "—", "—", "—", $(2_015_000 - 80_000 - 1_500)], "el total exacto SÍ se muestra (nunca un reparto inventado); sin él las tarifas por clase quedan en «—», nunca los 964.500/4.500 del hallazgo de Codex");
 });

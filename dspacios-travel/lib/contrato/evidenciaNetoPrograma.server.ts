@@ -15,7 +15,7 @@ export async function cargarEvidenciaNetoPrograma(numero: string): Promise<Evide
   if (ev || !venta || venta.tipo_paquete !== "programa" || !esVentaNetoDescontada(venta)) return null;
   const { data: filas, error } = await sb
     .from("aliados_b2b")
-    .select("base_comision, pct_comision, comision_valor, comision_programa, comision_servicios, evidencia_clases, programa_id")
+    .select("base_comision, pct_comision, comision_valor, comision_programa, comision_servicios, comision_servicios_infante, evidencia_clases, programa_id")
     .eq("numero_contrato", numero)
     .not("programa_id", "is", null);
   // Una sola comisión de programa por contrato; cualquier otra cosa (ninguna, varias, error de lectura) = sin evidencia.
@@ -36,7 +36,17 @@ export async function cargarEvidenciaNetoPrograma(numero: string): Promise<Evide
   const regla = prog.modo_precio_matriz === "pvp_proveedor" && modo ? { modo, valor: Number(prog.regla_comisionable_valor) || 0 } : null;
   const comisionServiciosCentavos = f.comision_servicios == null ? 0 : Math.round(Number(f.comision_servicios) * 100);
   if (!Number.isSafeInteger(comisionServiciosCentavos) || comisionServiciosCentavos < 0 || Math.abs(comision + comisionServiciosCentavos - comisionTotal) > 1) return null; // la base de datos tolera un centavo entre el total y la suma de sus dos partes
+  // Migración 375 (#461, corrección Codex dic-2026): parte de `comisionServiciosCentavos` SOLO del infante (su propia ganancia de servicios) — columna INDEPENDIENTE de `evidencia_clases`
+  // (374), que exige una base de alojamiento congelada que no siempre existe. NULL = sin infantes o fila histórica: el documento no inventa ningún reparto para el infante en ese caso.
+  // Mal formada (negativa o mayor que el total de servicios) se descarta como si no existiera, nunca se usa un número fuera de rango.
+  const comisionServiciosInfanteRaw = f.comision_servicios_infante == null ? null : Math.round(Number(f.comision_servicios_infante) * 100);
+  const comisionServiciosInfanteCentavos = comisionServiciosInfanteRaw != null && Number.isSafeInteger(comisionServiciosInfanteRaw) && comisionServiciosInfanteRaw >= 0 && comisionServiciosInfanteRaw <= comisionServiciosCentavos
+    ? comisionServiciosInfanteRaw : null;
   // Evidencia congelada por clase (migración 374, solo reservas nuevas): si existe y está bien formada manda; si no, nada se infiere (regla de hoy solo como antes, o el total exacto).
   const cong = evidenciaClasesDeJson(f.evidencia_clases);
-  return { baseCentavos: base, comisionCentavos: comision, comisionServiciosCentavos, pctEfectivo: pct, regla, ...(cong ? { clases: cong.clases, nochesBase: cong.nochesBase } : {}) };
+  return {
+    baseCentavos: base, comisionCentavos: comision, comisionServiciosCentavos, pctEfectivo: pct, regla,
+    ...(comisionServiciosInfanteCentavos != null ? { comisionServiciosInfanteCentavos } : {}),
+    ...(cong ? { clases: cong.clases, nochesBase: cong.nochesBase } : {}),
+  };
 }

@@ -244,6 +244,9 @@ export default async function CotizacionDetallePage({
     ninos?: number; tarifaNino?: number; recobro?: number; recobroAliado?: number;
     tipoAsesor?: "interno" | "agencia" | "freelance";
   };
+  // #461 (corrección): contacto del visitante/cliente YA guardado en `payload.cliente` al cotizar (guardarCotizacionPrograma, reservar/actions.ts) — nunca se mostraba aquí, obligando a abrir el PDF.
+  // Solo datos realmente suministrados (sin inventar "CC"/email); el acceso ya pasó por `autorizaTenant` arriba, así que no hace falta ninguna lectura privilegiada adicional.
+  const contactoCliente = esPrograma ? { nombres: payload.cliente?.nombres ?? "", apellidos: payload.cliente?.apellidos ?? "", telefono: payload.cliente?.telefono ?? "", email: payload.cliente?.email ?? "" } : null;
   const esB2B = (payload.tipoAsesor ?? "interno") !== "interno";
   const tienePasajeros = Array.isArray(payload.pasajeros) && payload.pasajeros.length > 0;
   // 234: una oferta #63 en USD cotizada SIN TRM (todas sus fuentes en USD) pide, al convertir a contrato, la TRM provisional con la que se
@@ -379,6 +382,16 @@ export default async function CotizacionDetallePage({
         <Dato label="Fechas" value={`${formatFechaLarga(c.fecha_salida)} → ${formatFechaLarga(c.fecha_regreso)}`} />
         <Dato label="Asesor" value={c.asesor ?? "—"} />
       </div>
+
+      {/* #461 (owner follow-up): contacto guardado del visitante/cliente de una cotización de Programa, visible aquí mismo para que el personal interno no tenga que abrir el PDF.
+          Solo lo guardado realmente (nunca se inventa un correo o un nombre): un dato ausente se muestra como "—", igual que el resto de esta ficha. */}
+      {contactoCliente && (
+        <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-3" data-testid="contacto-visitante-programa">
+          <Dato label="Nombre" value={`${contactoCliente.nombres} ${contactoCliente.apellidos}`.trim() || "—"} />
+          <Dato label="Teléfono" value={contactoCliente.telefono || "—"} />
+          <Dato label="Correo" value={contactoCliente.email || "—"} />
+        </div>
+      )}
 
       {avisoPersonas}
 

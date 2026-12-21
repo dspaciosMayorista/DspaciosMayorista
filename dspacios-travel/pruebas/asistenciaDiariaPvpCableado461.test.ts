@@ -11,7 +11,8 @@ const CARGADOR = leer("lib/programas/serviciosAdicionalesDatos461.ts");
 
 test("la reserva y la vista previa B2B liquidan la asistencia por día con el MISMO motor que los servicios (una sola ruta, sin doble cobro)", () => {
   assert.match(ACCIONES, /coberturaDiariaAsistencia\(liq\)/);
-  assert.match(ACCIONES, /asistenciaDiaria: \{ pax: coberturaDiaria\.pax, dias: coberturaDiaria\.dias, proveedorId: prog\.proveedor_asistencia_id/);
+  // #461 (corrección, dic-2026): `asistenciaDiaria` ahora también lleva `infantes` (regla del dueño — la asistencia diaria cubre y cobra al infante al mismo valor por persona).
+  assert.match(ACCIONES, /asistenciaDiaria: \{ pax: coberturaDiaria\.pax, dias: coberturaDiaria\.dias, infantes: numInfantes, proveedorId: prog\.proveedor_asistencia_id/);
   assert.match(ACCIONES, /dsv\.datos\.configs\.length \|\| serviciosSeleccion\.length \|\| diariaPvp/, "se liquida aunque no haya servicios configurados");
 });
 

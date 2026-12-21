@@ -163,7 +163,8 @@ export function calcularVistaPrevia(e: EntradaVistaPrevia): VistaPrevia {
   const valorDia = Number(programa.asistencia_medica_dia) || 0;
   if (esPvpProveedor && valorDia > 0 && !e.asistenciaCubiertaPor) {
     const cob = coberturaDiariaAsistencia(liq);
-    const d = lineaAsistenciaDiaria({ programa, pax: cob.pax, dias: cob.dias, proveedorId: programa.proveedor_asistencia_id ?? null });
+    // Regla del dueño (dic-2026): la asistencia diaria también cubre y cobra al infante — esta vista previa (antes de comprar) debe reflejar lo mismo que calculará la reserva real.
+    const d = lineaAsistenciaDiaria({ programa, pax: cob.pax, dias: cob.dias, infantes: nInfantes, proveedorId: programa.proveedor_asistencia_id ?? null });
     if (!d.ok) return { ok: false, causa: d.error };
     lineaDiaria = d;
   }

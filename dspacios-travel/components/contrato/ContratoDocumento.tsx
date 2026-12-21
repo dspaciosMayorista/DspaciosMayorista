@@ -160,6 +160,12 @@ type Props = {
    * siempre — ver lib/contrato/efectoAjusteRedondeoNeto.ts.
    */
   terminosNetoAjuste?: TerminosLiquidacionNeto | null;
+  /**
+   * #461 (corrección, dic-2026): infantes declarados de una COTIZACIÓN de Programa (`payload.programaCotizacion.infantes`) — antes de convertir a contrato no existe ninguna fila real en
+   * `contrato_pasajeros` (`pasajeros` llega vacío), así que ahí no hay de dónde contarlos. Un contrato REAL siempre los cuenta de `pasajeros` (`es_infante`), nunca de aquí: esto solo rellena
+   * el hueco de la etapa de cotización. Ausente/null = 0 infantes (nunca se inventa un conteo).
+   */
+  infantesProgramaCotizacion?: number | null;
 };
 
 // Marca por tenant: mayorista mantiene los colores/logo de siempre;
@@ -242,6 +248,7 @@ export function ContratoDocumento({
   paqueteSnapshot = null,
   resumenPrecios = null,
   terminosNetoAjuste = null,
+  infantesProgramaCotizacion = null,
 }: Props) {
   // #125 (corrección del dueño): el beneficio del niño gratis se pliega en la tarifa del niño al que pertenece; solo presentación, el contrato guardado y su total no cambian.
   const { items: itemsNinoGratis, plegado: ninoGratisPlegado } = plegarNinoGratisItems(itemsEntrada);
@@ -386,17 +393,24 @@ export function ContratoDocumento({
   // habitación/categoría, ítem aparte del niño, noches adicionales ni servicios con su precio propio. Si algo no se puede atribuir: una fila con el total exacto y sin tarifas por persona.
   // R15-1: presentación EXPLÍCITA de cotización para un Programa (también en impresión/PDF). El contrato real nunca entra aquí.
   const cotizacionPrograma = esCotizacion && (venta as { tipo_paquete?: string | null }).tipo_paquete === "programa";
+  // #461 (corrección, dic-2026): infantes del paquete — un contrato real los cuenta SIEMPRE de `pasajeros` (`es_infante`, server-side, nunca de lo que mandó el navegador); una cotización de
+  // Programa aún sin convertir no tiene pasajeros reales todavía, así que cae al conteo declarado al cotizar (`infantesProgramaCotizacion`). Nunca se mezclan: si hay pasajeros reales, SON
+  // la fuente (incluso si da 0 — 0 infantes reales es tan válido como 0 declarados).
+  const infantesPrograma = pasajeros.length > 0 ? pasajeros.filter((p) => p.es_infante).length : Math.max(0, Math.trunc(Number(infantesProgramaCotizacion) || 0));
+  // Una línea de servicio marcada «(infante)» (ver `itemsDeServicios`) es la bolsa aparte de la venta de ese servicio para infantes — nunca se infiere por coincidencia de cantidad de pasajeros.
+  const esLineaServicioInfante = (descripcion: string | null | undefined) => !!leerLineaServicio(descripcion ?? "")?.nombre.endsWith(" (infante)");
   const presentacionPrograma = (!esCotizacion || (venta as { tipo_paquete?: string | null }).tipo_paquete === "programa") && !resumen && !filaPaquete
     ? presentarPaquetePrograma({
         tipoPaquete: (venta as { tipo_paquete?: string | null }).tipo_paquete,
         items: alojPersonasSinNG,
-        servicios: servicioItems.map((it) => ({ centavos: centDoc(valorVisibleContratoItem(it)), pax: leerLineaServicio(it.descripcion ?? "")?.pax ?? null })),
+        servicios: servicioItems.map((it) => ({ centavos: centDoc(valorVisibleContratoItem(it)), pax: leerLineaServicio(it.descripcion ?? "")?.pax ?? null, esInfante: esLineaServicioInfante(it.descripcion) })),
         hayLineasNoAtribuibles: lineasVuelo.length > 0 || alojPersonasSinNG.length !== alojItemsPorPersona.length || alojItemsTotal.some((it) => !esLineaNoche(it)),
         noches: nochesDeFoto,
         hayNoches: alojItemsTotal.length > 0,
         neto: esNeto,
         totalCentavos: centDoc(total),
         evidenciaNeto: evidenciaNetoPrograma ?? null,
+        infantes: infantesPrograma,
       })
     : null;
   const tituloProgramaDoc = tituloPaqueteEditado(tituloPaquete) ?? tituloItemPaquete(ventaTexto.destino, null);

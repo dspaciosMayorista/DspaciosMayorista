@@ -18,7 +18,7 @@ import { tituloDocumento } from "@/lib/utils/tituloDocumento";
 import { paginaPublicaComparativa } from "@/lib/cotizacion/comparativaDocumento";
 import { netoTotalExigibleDeDetalle } from "@/lib/cotizacion/asistidaB2B";
 import type { SnapshotPaquete } from "@/lib/cotizacion/tarifaPaquete";
-import { snapshotDelDocumentoPublico, terminosNetoAjusteDelDocumentoPublico, evidenciaNetoDelDocumentoPublico } from "@/lib/cotizacion/paqueteSnapshotDocumento";
+import { snapshotDelDocumentoPublico, terminosNetoAjusteDelDocumentoPublico, evidenciaNetoDelDocumentoPublico, infantesDeCotizacionProgramaPublico } from "@/lib/cotizacion/paqueteSnapshotDocumento";
 import { cargarAgenciaDeCotizacion } from "@/lib/cotizacion/agenciaCotizacion";
 import { logoParaDocumentoPorToken, type AdminLogo } from "@/lib/aliados/logoServidor";
 import { abiertaConSalidaPasada, cotizacionVencida, hoyBogota, MENSAJE_SALIDA_PASADA } from "@/lib/cotizacion/vigencia";
@@ -105,6 +105,8 @@ export default async function CotizacionPublicaPage({ params }: { params: Promis
   const terminosNetoAjuste = await terminosNetoAjusteDelDocumentoPublico(sb, token);
   // #461: evidencia congelada del NETO de una cotización de Programa (tarifas por clase demostradas con lo guardado); null = total exacto.
   const evidenciaNetoPrograma = cot.tipo === "programa" && netoTotalExigible != null ? await evidenciaNetoDelDocumentoPublico(sb, token) : null;
+  // #461 (corrección): infantes declarados al cotizar un Programa — la cotización todavía no tiene pasajeros reales que contar.
+  const infantesProgramaCotizacion = cot.tipo === "programa" ? await infantesDeCotizacionProgramaPublico(sb, token) : null;
   // RNT, NIT y cuenta de pago de la agencia dueña de la cotización (el tenant sale de la fila hallada por el token, no de la URL).
   const agenciaRes = await cargarAgenciaDeCotizacion(sb, cot.tenant);
   // Falla explícita (no se imprime el RNT de otra agencia): error técnico, fila ausente o sin RNT en Minorista.
@@ -159,6 +161,7 @@ export default async function CotizacionPublicaPage({ params }: { params: Promis
             netoTotalExigible={netoTotalExigible}
             terminosNetoAjuste={terminosNetoAjuste}
             evidenciaNetoPrograma={evidenciaNetoPrograma}
+            infantesProgramaCotizacion={infantesProgramaCotizacion}
             agencia={agencia}
             logoAliado={logoAliado}
             incluye={d.incluye ?? null}

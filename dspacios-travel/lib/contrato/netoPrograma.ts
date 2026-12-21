@@ -23,6 +23,11 @@ export type EvidenciaNetoPrograma = {
   comisionCentavos: number;
   /** `aliados_b2b.comision_servicios` en centavos: participación del aliado en la ganancia de los servicios (aparte de la comisión del programa). Ausente/0 = sin servicios. */
   comisionServiciosCentavos?: number;
+  /** `aliados_b2b.comision_servicios_infante` en centavos (corrección Codex, dic-2026): parte de `comisionServiciosCentavos` que corresponde SOLO al infante, calculada al reservar sobre
+   * SU PROPIA ganancia de servicios (nunca por proporción de venta con los que pagan, que da un número distinto cuando la tarifa de servicio del infante no es igual). Ausente/null =
+   * sin evidencia separable guardada: si el infante participó en ganancia de servicios, el documento NO reparte nada inventado. 0 = el infante no participa (tarifa de infante $0 o sin
+   * servicio con tarifa de infante propia): no hace falta evidencia para saber que su parte es $0. */
+  comisionServiciosInfanteCentavos?: number | null;
   /** `programa_pct_proveedor/100 × programa_pct_participacion` como fracción (0,05 = 5 %). */
   pctEfectivo: number;
   /** Evidencia CONGELADA al reservar/cotizar (ronda 16b): base comisionable (centavos) de cada línea de pasajeros, identificada por su tarifa guardada. Con ella el reparto no depende de la regla de hoy ni del fee. */

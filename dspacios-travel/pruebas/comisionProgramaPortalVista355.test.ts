@@ -53,19 +53,24 @@ const db: Record<string, Fila[]> = {
 };
 
 let usuario: { id: string; email: string } | null = null;
+// Tabla cuya lectura debe fallar TÉCNICAMENTE en la próxima llamada (item 4, Codex): simula un error real
+// de Supabase (red/permiso) — nunca "fila ausente" — para probar que no se trata como si el dato no existiera.
+let fallarTabla: string | null = null;
 
 function cliente() {
   const from = (tabla: string) => {
     const filtros: [string, unknown][] = [];
     const coincide = (f: Fila) => filtros.every(([k, v]) => f[k] === v);
     const leer = () => (db[tabla] ?? []).filter(coincide);
+    const falla = () => fallarTabla === tabla;
     const b: Record<string, unknown> = {};
     Object.assign(b, {
       select: () => b,
       eq: (k: string, v: unknown) => { filtros.push([k, v]); return b; },
       order: () => b,
-      maybeSingle: async () => ({ data: leer()[0] ?? null, error: null }),
-      then: (ok: (v: unknown) => unknown, ko?: (e: unknown) => unknown) => Promise.resolve({ data: leer(), error: null }).then(ok, ko),
+      maybeSingle: async () => (falla() ? { data: null, error: { message: "fallo técnico simulado" } } : { data: leer()[0] ?? null, error: null }),
+      then: (ok: (v: unknown) => unknown, ko?: (e: unknown) => unknown) =>
+        Promise.resolve(falla() ? { data: null, error: { message: "fallo técnico simulado" } } : { data: leer(), error: null }).then(ok, ko),
     });
     return b;
   };
@@ -76,7 +81,16 @@ mock.module("@/lib/supabase/server", { namedExports: { createClient: async () =>
 mock.module("@/lib/supabase/admin", { namedExports: { createAdminClient: () => cliente() } });
 
 const { resolverContextoPortal } = await import("../lib/portal/b2bPortalServidor.ts");
-const { cargarComisionProgramaPortal } = await import("../lib/portal/comisionProgramaPortal.ts");
+const { cargarComisionProgramaPortal: cargarComisionProgramaPortalCrudo } = await import("../lib/portal/comisionProgramaPortal.ts");
+
+// #461 (corrección Codex, dic-2026, item 4): `cargarComisionProgramaPortal` ahora devuelve un resultado discriminado
+// (`{estado:"ok", info}` | "no_disponible" | "estructura_no_soportada" | "error_lectura"), ya no `info | null`. Este
+// helper desenvuelve a `info | null` para no reescribir cada aserción de las pruebas ya existentes (que validan la
+// composición de `info`, no el discriminado en sí — ese aspecto nuevo se prueba aparte, ver abajo).
+async function cargarComisionProgramaPortal(...args: Parameters<typeof cargarComisionProgramaPortalCrudo>) {
+  const r = await cargarComisionProgramaPortalCrudo(...args);
+  return r.estado === "ok" ? r.info : null;
+}
 
 async function sesion(userId: string | null) {
   usuario = userId ? { id: userId, email: `${userId}@x.test` } : null;
@@ -191,4 +205,119 @@ test("un programa sin regla_comisionable activa no muestra comisión (no se inve
   // La salida/acomodación SÍ se muestran (para elegir) — solo la comisión queda sin mostrar.
   assert.ok((info?.salidas.length ?? 0) > 0);
   assert.equal(info?.comision, null);
+  assert.equal(info?.motivoSinComision, "sin_configurar");
+});
+
+// --- #461 (corrección Codex, dic-2026, item 4): el resultado discriminado en sí. Pruebas del VALOR devuelto por la función real
+// (no una reimplementación), agencia y freelance por igual, cubriendo las 4 causas y la distinción "0% explícito" vs "sin configurar".
+
+test("0% de proveedor EXPLÍCITO (el proveedor ya dio tarifa neta) se distingue de 'sin configurar': comisión null pero motivoSinComision='cero_explicito', para agencia y freelance", async () => {
+  db.programas.push({
+    id: 5, nombre: "Cero explícito", moneda: "COP", modo_precio: "salida", pct_mk: 0, pct_fee_tarjeta: 0, asistencia_medica_dia: 0, dias: 3,
+    regla_comisionable: true, regla_comisionable_modalidad_mk: "historica", regla_comisionable_modo: "ninguno", regla_comisionable_valor: 0,
+    regla_comisionable_pct_comision: 0, regla_comisionable_impuesto_por_acomodacion: false, pct_participacion_b2b: 0.5, publicado: true,
+  });
+  db.programa_salidas.push({ id: 50, programa_id: 5, etiqueta: "Salida única", orden: 1, noches: 3, bajo_solicitud: false, tarifa_doble: 1000, neto_doble: 1000 });
+  for (const id of ["u-agencia", "u-freelance"]) {
+    usuario = { id, email: `${id}@x.test` };
+    const info = await cargarComisionProgramaPortal(cliente() as never, 5, { habitaciones: { doble: 1 } });
+    assert.equal(info?.comision, null);
+    assert.equal(info?.motivoSinComision, "cero_explicito");
+  }
+});
+
+test("programa inexistente y programa no publicado colapsan al MISMO estado 'no_disponible' (no se filtra cuál de los dos es)", async () => {
+  usuario = { id: "u-agencia", email: "a@x.test" };
+  db.programas.push({
+    id: 6, nombre: "Borrador", moneda: "COP", modo_precio: "salida", pct_mk: 0, pct_fee_tarjeta: 0, asistencia_medica_dia: 0, dias: 3,
+    regla_comisionable: true, regla_comisionable_modalidad_mk: "historica", regla_comisionable_modo: "ninguno", regla_comisionable_valor: 0,
+    regla_comisionable_pct_comision: 10, regla_comisionable_impuesto_por_acomodacion: false, pct_participacion_b2b: 0.5, publicado: false,
+  });
+  const inexistente = await cargarComisionProgramaPortalCrudo(cliente() as never, 999999);
+  const noPublicado = await cargarComisionProgramaPortalCrudo(cliente() as never, 6);
+  assert.equal(inexistente.estado, "no_disponible");
+  assert.equal(noPublicado.estado, "no_disponible");
+});
+
+test("estructura de precio no soportada (hotel + vigencia, ni salida ni categoría pvp_proveedor) se distingue de 'no disponible': el programa SÍ existe y está publicado", async () => {
+  db.programas.push({
+    id: 7, nombre: "Hotel y vigencia", moneda: "COP", modo_precio: "hotel_vigencia", pct_mk: 0, pct_fee_tarjeta: 0, asistencia_medica_dia: 0, dias: 3,
+    regla_comisionable: true, regla_comisionable_modalidad_mk: "historica", regla_comisionable_modo: "ninguno", regla_comisionable_valor: 0,
+    regla_comisionable_pct_comision: 10, regla_comisionable_impuesto_por_acomodacion: false, pct_participacion_b2b: 0.5, publicado: true,
+  });
+  // Matriz de categoría en modalidad "neto" (no "pvp_proveedor"): tampoco tiene base comisionable del proveedor, igual que hotel_vigencia.
+  db.programas.push({
+    id: 8, nombre: "Matriz neta", moneda: "COP", modo_precio: "categoria", modo_precio_matriz: "neto", pct_mk: 0, pct_fee_tarjeta: 0, asistencia_medica_dia: 0, dias: 3,
+    regla_comisionable: true, regla_comisionable_modalidad_mk: "historica", regla_comisionable_modo: "ninguno", regla_comisionable_valor: 0,
+    regla_comisionable_pct_comision: 10, regla_comisionable_impuesto_por_acomodacion: false, pct_participacion_b2b: 0.5, publicado: true,
+  });
+  for (const id of ["u-agencia", "u-freelance"]) {
+    usuario = { id, email: `${id}@x.test` };
+    const hotelVigencia = await cargarComisionProgramaPortalCrudo(cliente() as never, 7);
+    const matrizNeta = await cargarComisionProgramaPortalCrudo(cliente() as never, 8);
+    assert.equal(hotelVigencia.estado, "estructura_no_soportada");
+    assert.equal(matrizNeta.estado, "estructura_no_soportada");
+  }
+});
+
+test("un fallo TÉCNICO de lectura (programas) nunca se presenta como 'no disponible' ni como 'sin comisión' — estado propio 'error_lectura'", async () => {
+  usuario = { id: "u-agencia", email: "a@x.test" };
+  fallarTabla = "programas";
+  try {
+    const r = await cargarComisionProgramaPortalCrudo(cliente() as never, 1);
+    assert.equal(r.estado, "error_lectura");
+  } finally {
+    fallarTabla = null;
+  }
+});
+
+test("un fallo TÉCNICO de lectura de programa_salidas (modo salida) también da 'error_lectura', para agencia y freelance", async () => {
+  fallarTabla = "programa_salidas";
+  try {
+    for (const id of ["u-agencia", "u-freelance"]) {
+      usuario = { id, email: `${id}@x.test` };
+      const r = await cargarComisionProgramaPortalCrudo(cliente() as never, 1);
+      assert.equal(r.estado, "error_lectura");
+    }
+  } finally {
+    fallarTabla = null;
+  }
+});
+
+// --- Modo CATEGORÍA (matriz "pvp_proveedor", #461/migración 360): misma paridad agencia/freelance y los mismos 4 estados que en modo salida.
+
+const PROGRAMA_CATEGORIA_ID = 9;
+db.programas.push({
+  id: PROGRAMA_CATEGORIA_ID, nombre: "Circuito por categoría", moneda: "COP", modo_precio: "categoria", modo_precio_matriz: "pvp_proveedor",
+  pct_mk: 0, pct_fee_tarjeta: 0, asistencia_medica_dia: 0, dias: 3, regla_comisionable: true, regla_comisionable_modalidad_mk: "historica",
+  regla_comisionable_modo: "ninguno", regla_comisionable_valor: 0, regla_comisionable_pct_comision: 10,
+  regla_comisionable_impuesto_por_acomodacion: false, pct_participacion_b2b: 0.5, publicado: true,
+});
+db.programa_categorias = [{ id: 90, programa_id: PROGRAMA_CATEGORIA_ID, nombre: "Categoría única", orden: 1 }];
+db.programa_precios = [{ acomodacion: "doble", categoria_id: 90, neto: 900, pvp_proveedor: 1000, bajo_solicitud: false }];
+
+test("modo categoría: agencia y freelance ven la misma comisión total ($100, 1 Doble = 2 pax), igual criterio que modo salida", async () => {
+  for (const id of ["u-agencia", "u-freelance"]) {
+    usuario = { id, email: `${id}@x.test` };
+    const info = await cargarComisionProgramaPortal(cliente() as never, PROGRAMA_CATEGORIA_ID, { categoriaId: 90, habitaciones: { doble: 1 } });
+    assert.equal(info?.modo, "categoria");
+    assert.equal(info?.totalPax, 2);
+    assert.equal(info?.comision?.importe, 100);
+  }
+});
+
+test("modo categoría: un fallo técnico leyendo programa_categorias o programa_precios también da 'error_lectura' (nunca 'no disponible')", async () => {
+  usuario = { id: "u-agencia", email: "a@x.test" };
+  fallarTabla = "programa_categorias";
+  try {
+    assert.equal((await cargarComisionProgramaPortalCrudo(cliente() as never, PROGRAMA_CATEGORIA_ID)).estado, "error_lectura");
+  } finally {
+    fallarTabla = null;
+  }
+  fallarTabla = "programa_precios";
+  try {
+    assert.equal((await cargarComisionProgramaPortalCrudo(cliente() as never, PROGRAMA_CATEGORIA_ID)).estado, "error_lectura");
+  } finally {
+    fallarTabla = null;
+  }
 });

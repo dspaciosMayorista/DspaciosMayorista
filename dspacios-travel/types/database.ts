@@ -1114,6 +1114,8 @@ export type Database = {
           comision_servicios: number | null;
           /** Migración 374 (#461, ronda 16b): base comisionable congelada por clase de pasajero y noches adicionales; NULL = histórica. */
           evidencia_clases: Json | null;
+          /** Migración 375 (#461, corrección Codex dic-2026): parte de `comision_servicios` atribuible SOLO al infante (su propia ganancia de servicios); NULL = sin infantes o histórica. */
+          comision_servicios_infante: number | null;
         };
         Insert: {
           id?: number;
@@ -1145,6 +1147,7 @@ export type Database = {
           pct_participacion_servicios?: number | null;
           comision_servicios?: number | null;
           evidencia_clases?: Json | null;
+          comision_servicios_infante?: number | null;
         };
         Update: Partial<Database["public"]["Tables"]["aliados_b2b"]["Insert"]>;
         Relationships: [];

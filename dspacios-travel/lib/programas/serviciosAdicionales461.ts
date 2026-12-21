@@ -56,6 +56,13 @@ export type LineaServicioPrograma = {
   moneda: string; proveedorId: number;
   /** Pasajeros cubiertos: los que ocupan silla (a la tarifa de persona) e infantes (a su tarifa). */
   paxConSilla: number; infantes: number;
+  /** Parte de `pvp` que corresponde SOLO a los infantes: presente (como número, incluido 0) siempre que esta línea calculó la parte de los infantes POR SEPARADO de la de `paxConSilla`
+   * (nunca un promedio) — una tarifa de infante explícita $0 deja `pvpInfante: 0`, que SIGUE siendo evidencia autoritativa (no es lo mismo que "ausente"). `undefined` = esta línea no separó
+   * nada (opcional, por grupo, sin infantes, o el servicio no distingue) — el único caso sin atribución verificable. */
+  pvpInfante?: number;
+  /** Ganancia (venta − costo − fee) atribuible SOLO a los infantes de esta línea, de SU PROPIA bolsa — nunca de un promedio ni de una proporción de venta con quienes pagan. Presente
+   * (incluido 0) exactamente cuando `pvpInfante` también lo está (la misma rama que separa ambas bolsas); base de la participación del aliado por infante (`paqueteProgramaDocumento.ts`). */
+  gananciaInfante?: number;
   vigencia: string;
   /** Asistencia por día del programa: cuántos días y personas cubre (informativo). */
   diaria?: { dias: number; pax: number; valorPersonaDia: number };
@@ -83,6 +90,12 @@ export type ResultadoServiciosPrograma =
       participacionAliado: number;
       /** Lo que queda para la agencia: ganancia − participación. */
       gananciaAgencia: number;
+      /** Σ `gananciaInfante` de las líneas que la tuvieron (corrección Codex, dic-2026): ganancia de servicios atribuible SOLO a los infantes, de SU PROPIA bolsa. 0 cuando ninguna línea
+       * separó una bolsa de infante (sin infantes, o ninguna con tarifa de infante propia que generara ganancia distinta). */
+      totalGananciaInfante: number;
+      /** 50 % de `totalGananciaInfante`, ya redondeada — la evidencia que se persiste para que el documento NETO no tenga que repartir por proporción de venta (que da un número distinto
+       * si la tarifa de servicio del infante no es igual a la de quienes pagan). */
+      participacionAliadoInfante: number;
       asistenciaDiaria: EstadoAsistenciaDiaria;
     }
   | { ok: false; error: string; codigo: "no_configurado" | "incluido_en_base" | "duplicado" | "asistencia_duplicada" | "sin_proveedor" | "moneda" | "sin_tarifa" | "solo_carrito" | "invalido" };
@@ -112,8 +125,9 @@ export function liquidarServiciosPrograma(e: {
   hoy?: string;
   /** Fecha ISO de salida/entrada (la misma de `fechaViaje`): con ella se calculan las fechas de cobertura de la asistencia. */
   fechaIdaIso?: string;
-  /** Asistencia por día del programa (solo «Precio de venta del proveedor»): personas que pagan, días de cobertura y proveedor de asistencia del programa. */
-  asistenciaDiaria?: { pax: number; dias: number | null; proveedorId: number | null };
+  /** Asistencia por día del programa (solo «Precio de venta del proveedor»): personas que pagan, días de cobertura, infantes cubiertos (regla del dueño, dic-2026: la asistencia diaria SÍ cubre y cobra
+   * infante, al mismo valor por persona que un adulto — no hay tarifa de infante propia para este concepto) y proveedor de asistencia del programa. */
+  asistenciaDiaria?: { pax: number; dias: number | null; infantes?: number; proveedorId: number | null };
 }): ResultadoServiciosPrograma {
   const moneda = String(e.programa.moneda ?? "COP").toUpperCase();
   const mk = Number(e.programa.pct_mk);
@@ -189,6 +203,12 @@ export function liquidarServiciosPrograma(e: {
     if (!Number.isFinite(costo) || costo < 0) return { ok: false, codigo: "sin_tarifa", error: `«${srv.nombre}»: el costo calculado no es válido.` };
     // Proceso de precio ESTABLECIDO del programa: costo / (1 − MK) / (1 − fee), redondeado hacia arriba (sin asistencia por día: el servicio YA es la asistencia/otro).
     let pvp = pvpPrograma(costo, { pctMk: mk, pctFee: fee, asistenciaDia: 0, dias: 0, moneda });
+    // `pvpInfante`: parte de `pvp` separable de la de `paxConSilla` — solo cuando el servicio la calculó aparte (rama de abajo). Ausente en el resto de los casos (opcional, por grupo, o sin infantes/costo).
+    let pvpInfante: number | undefined;
+    // `gananciaInfante` (corrección Codex, dic-2026): la GANANCIA (no solo la venta) atribuible SOLO al infante — venta − costo − fee, cada uno de SU PROPIA bolsa, nunca de un promedio con
+    // quienes pagan. Es la base de la participación del aliado en infante, que de otro modo (repartir la ganancia TOTAL por proporción de venta) da un número distinto cuando la tarifa de
+    // infante no es igual a la de adulto/niño — ver `paqueteProgramaDocumento.ts`.
+    let gananciaInfante: number | undefined;
     // Rondas 16b, 18 y 19: todo servicio OBLIGATORIO por persona (asistencia, tour, traslado…) se redondea POR PERSONA y se multiplica por quienes pagan, igual que la asistencia por día: así la tarifa pública
     // (venta por persona de cada obligatorio, sumada) × personas = lo cobrado. Los adultos/niños que pagan y los infantes se precian POR SEPARADO con su tarifa aplicable y la misma duración (nunca se promedian sus
     // costos): infante con tarifa explícita 0 = gratis; sin tarifa de infante (ausente) = la del adulto, como en `costoServicioContrato`. Los opcionales y los de grupo conservan su redondeo de siempre (sobre el total de la línea).
@@ -200,7 +220,18 @@ export function liquidarServiciosPrograma(e: {
       })) : 0;
       const costoPagan = r2(costo - costoInfantes);
       const venta = (costoGrupo: number, n: number) => (n > 0 && costoGrupo > 0 ? pvpPrograma(r2(costoGrupo / n), { pctMk: mk, pctFee: fee, asistenciaDia: 0, dias: 0, moneda }) * n : 0);
-      pvp = r2(venta(costoPagan, e.paxConSilla) + venta(costoInfantes, infantes));
+      const ventaPagan = venta(costoPagan, e.paxConSilla);
+      const ventaInfantes = venta(costoInfantes, infantes);
+      pvp = r2(ventaPagan + ventaInfantes);
+      // Codex (corrección, ronda post-publicación): ANTES solo se guardaba `pvpInfante` cuando `ventaInfantes > 0`, así que una tarifa de infante EXPLÍCITA 0 (gratis, un dato real y
+      // autoritativo — no "sin evidencia") perdía su atribución: la línea volvía a quedar combinada con «N pax» = pagan+infantes, y el documento ya no podía repartirla entre los adultos
+      // que sí pagaron. Hay evidencia separable SIEMPRE que haya infantes dentro de esta rama (que calculó su costo/venta por separado, sea $0 o no): se guarda el importe exacto,
+      // nunca un promedio ni una inferencia de "ausente = gratis".
+      if (infantes > 0) {
+        pvpInfante = ventaInfantes;
+        const feeInfante = r2(ventaInfantes * fee);
+        gananciaInfante = r2(ventaInfantes - costoInfantes - feeInfante);
+      }
     }
     if (costo > 0 && !(pvp > 0)) return { ok: false, codigo: "sin_tarifa", error: `«${srv.nombre}»: la venta calculada no es válida.` };
     const feeBancario = r2(pvp * fee);
@@ -213,6 +244,7 @@ export function liquidarServiciosPrograma(e: {
       servicioId: c.servicioId, nombre: srv.nombre, categoria, tipoCxp: tipoProveedorCxpServicio(categoria),
       origen: c.origen === "obligatorio" ? "obligatorio" : "opcional", modo, costo, pvp, feeBancario, ganancia: r2(pvp - costo - feeBancario),
       moneda, proveedorId: srv.proveedorId, paxConSilla: Math.max(0, e.paxConSilla), infantes: Math.max(0, e.infantes), vigencia: res.temporada,
+      ...(pvpInfante != null ? { pvpInfante } : {}), ...(gananciaInfante != null ? { gananciaInfante } : {}),
     });
   }
   const cent = (n: number) => redondearDecimalExacto(n * 100, 0);
@@ -220,19 +252,29 @@ export function liquidarServiciosPrograma(e: {
   const totalCosto = lineas.reduce((s, l) => s + cent(l.costo), 0) / 100;
   const totalGanancia = lineas.reduce((s, l) => s + cent(l.ganancia), 0) / 100;
   const participacionAliado = redondearParticipacion(totalGanancia * PARTICIPACION_ALIADO_SERVICIOS, moneda);
+  const totalGananciaInfante = lineas.reduce((s, l) => s + cent(l.gananciaInfante ?? 0), 0) / 100;
+  const participacionAliadoInfante = redondearParticipacion(totalGananciaInfante * PARTICIPACION_ALIADO_SERVICIOS, moneda);
   const asistenciaDiaria: EstadoAsistenciaDiaria = !diariaConfigurada ? "no_aplica" : cubiertaPor ?? (lineas.some((l) => l.diaria) ? "agregada" : "no_aplica");
-  return { ok: true, lineas, incluidosEnBase, totalPvp, totalCosto, totalGanancia, participacionAliado, gananciaAgencia: r2(totalGanancia - participacionAliado), asistenciaDiaria };
+  return {
+    ok: true, lineas, incluidosEnBase, totalPvp, totalCosto, totalGanancia, participacionAliado, gananciaAgencia: r2(totalGanancia - participacionAliado),
+    totalGananciaInfante, participacionAliadoInfante, asistenciaDiaria,
+  };
 }
 
 export { ventaAsistenciaDiariaPersona };
 
 /**
- * Línea de la ASISTENCIA POR DÍA del programa (precio de venta del proveedor): costo = valor por persona y día × días de cobertura × personas que pagan; venta = (venta de UNA persona) × personas que pagan, con
- * el redondeo del programa aplicado UNA sola vez por persona (ronda 16: antes se redondeaba el total, y la tarifa por persona mostrada no siempre multiplicaba hasta el importe cobrado). `linea: null` si el costo es 0 (sin personas). Sin días del programa o sin proveedor de asistencia NO se calcula (falla cerrado).
+ * Línea de la ASISTENCIA POR DÍA del programa (precio de venta del proveedor): costo = valor por persona y día × días de cobertura × personas cubiertas; venta = (venta de UNA persona) × personas cubiertas, con
+ * el redondeo del programa aplicado UNA sola vez por persona (ronda 16: antes se redondeaba el total, y la tarifa por persona mostrada no siempre multiplicaba hasta el importe cobrado). `linea: null` si el costo es 0
+ * (sin personas cubiertas). Sin días del programa o sin proveedor de asistencia NO se calcula (falla cerrado).
+ *
+ * Regla del dueño (dic-2026): la asistencia diaria SÍ cubre y cobra al infante, al MISMO valor por persona que un adulto/niño — este concepto no tiene (ni tenía) una tarifa de infante propia, a diferencia
+ * de los servicios del catálogo (`costoServicioContrato`, que sí distingue tarifa de infante explícita/ausente). Cobrar al infante no lo hace ocupar silla ni contar como adulto en ningún otro cálculo: `paxConSilla`
+ * sigue siendo SOLO quienes pagan la tarifa de persona; el infante se cuenta aparte en `infantes` y su parte de la venta en `pvpInfante`, nunca promediada con la de `paxConSilla`.
  */
 export function lineaAsistenciaDiaria(e: {
   programa: { moneda: string; pct_mk: number; pct_fee_tarjeta?: number | null; asistencia_medica_dia?: number | null };
-  pax: number; dias: number | null; proveedorId: number | null;
+  pax: number; dias: number | null; infantes?: number; proveedorId: number | null;
   /** Fecha ISO de salida/entrada: con ella la línea lleva sus fechas de cobertura (días cubiertos desde esa fecha). */
   fechaIdaIso?: string;
 }): { ok: true; linea: LineaServicioPrograma | null } | { ok: false; error: string; codigo: "invalido" | "sin_proveedor" } {
@@ -245,16 +287,32 @@ export function lineaAsistenciaDiaria(e: {
   if (!(Number(e.dias) > 0)) return { ok: false, codigo: "invalido", error: "El programa no tiene definidos sus días: la asistencia por día no se puede calcular. Corrígelo en la pestaña General." };
   if (e.proveedorId == null) return { ok: false, codigo: "sin_proveedor", error: "La asistencia médica de este programa tiene costo y no tiene configurado el proveedor de la asistencia: asígnalo en la pestaña General del programa antes de reservar." };
   const pax = Math.max(0, Math.trunc(Number(e.pax) || 0));
-  const costo = r2(valorDia * Number(e.dias) * pax);
+  const infantes = Math.max(0, Math.trunc(Number(e.infantes) || 0));
+  const costoPagan = r2(valorDia * Number(e.dias) * pax);
+  const costoInfantes = r2(valorDia * Number(e.dias) * infantes);
+  const costo = r2(costoPagan + costoInfantes);
   if (!(costo > 0)) return { ok: true, linea: null };
-  const pvp = r2(ventaAsistenciaDiariaPersona({ ...e.programa, modo_precio_matriz: "pvp_proveedor" }, e.dias) * pax);
+  const ventaUnitPersona = ventaAsistenciaDiariaPersona({ ...e.programa, modo_precio_matriz: "pvp_proveedor" }, e.dias);
+  const pvpPagan = r2(ventaUnitPersona * pax);
+  const pvpInfante = r2(ventaUnitPersona * infantes);
+  const pvp = r2(pvpPagan + pvpInfante);
   const feeBancario = r2(pvp * fee);
+  // Ganancia atribuible SOLO al infante, de SU PROPIA bolsa (fee incluido): base de SU participación — la asistencia diaria no tiene tarifa de infante propia (cobra lo mismo que un
+  // adulto), pero costo/venta/fee se calculan por separado igual que en los servicios del catálogo, así que la ganancia también se puede separar sin inventar nada.
+  const feeBancarioInfante = r2(pvpInfante * fee);
+  const gananciaInfante = infantes > 0 ? r2(pvpInfante - costoInfantes - feeBancarioInfante) : undefined;
   return {
     ok: true,
     linea: {
       servicioId: null, nombre: "Asistencia médica", categoria: "asistencia", tipoCxp: "asistencia", origen: "obligatorio", modo: "persona",
-      costo, pvp, feeBancario, ganancia: r2(pvp - costo - feeBancario), moneda, proveedorId: e.proveedorId, paxConSilla: pax, infantes: 0, vigencia: "General",
-      diaria: { dias: Number(e.dias), pax, valorPersonaDia: valorDia },
+      costo, pvp, feeBancario, ganancia: r2(pvp - costo - feeBancario), moneda, proveedorId: e.proveedorId, paxConSilla: pax, infantes, vigencia: "General",
+      // `diaria.pax` = TOTAL de personas cubiertas (pagan + infantes): es lo que de verdad se multiplica contra `valorPersonaDia` para las noches adicionales (abajo, reservar/actions.ts) y lo que
+      // muestran las vistas previas — antes excluía al infante y esas vistas (y el prorrateo de noches adicionales) se quedaban cortas frente a lo realmente cobrado.
+      diaria: { dias: Number(e.dias), pax: pax + infantes, valorPersonaDia: valorDia },
+      // Igual que en los servicios del catálogo (Codex, corrección): la evidencia se guarda siempre que haya infantes en esta rama, no solo cuando `pvpInfante > 0` — aquí en la práctica
+      // la asistencia diaria SIEMPRE cobra lo mismo al infante que a un adulto (no tiene tarifa de infante propia), así que `pvpInfante` solo sería 0 sin infantes declarados; se deja la
+      // misma condición `infantes > 0` por coherencia con el resto del módulo.
+      ...(infantes > 0 ? { pvpInfante, gananciaInfante } : {}),
       ...(e.fechaIdaIso && /^\d{4}-\d{2}-\d{2}$/.test(e.fechaIdaIso) ? { fechas: { desde: e.fechaIdaIso, hasta: sumarDiasIso(e.fechaIdaIso, Number(e.dias) - 1) } } : {}),
     },
   };

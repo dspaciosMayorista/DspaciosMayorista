@@ -43,7 +43,9 @@ export async function PaginaCotizarPrograma({ id, contexto }: { id: number; cont
 
   return (
     <div className="mx-auto max-w-3xl p-4 md:p-8" data-testid="pagina-cotizar-programa">
-      <Link href={contexto === "aliado" ? `/portal/b2b/programas/${id}` : `/tarifario/programa/${id}`} className="text-sm text-gray-400 hover:text-gray-700">← Ver programa</Link>
+      {/* #461 (corrección): la ficha real del programa es la pública (`/tarifario/programa/[id]`), igual para el aliado — ahí ya está el botón "Cotizar" que trae aquí. Antes el aliado
+          volvía a la vista previa de comisión (`/portal/b2b/programas/[id]`, cubre solo 2 de 3 estructuras de precio y confunde "sin configurar" con "no soportada"), no a la ficha. */}
+      <Link href={`/tarifario/programa/${id}`} className="text-sm text-gray-400 hover:text-gray-700">← Ver programa</Link>
       <h1 className="mt-2 text-2xl font-semibold text-gray-900">Cotizar · {det.programa.nombre}</h1>
       <p className="mb-6 text-sm text-gray-500">
         {det.programa.subtitulo ?? ""}{det.programa.dias ? ` · ${det.programa.dias} días / ${det.programa.noches ?? ""} noches` : ""} · {det.programa.moneda}

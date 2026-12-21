@@ -53,13 +53,16 @@ export default async function PortalComisionPrograma({
   }
   const huboSeleccion = Object.keys(habitacionesPedidas).length > 0;
 
-  const info = Number.isInteger(programaId) && programaId > 0
+  // #461 (corrección Codex, dic-2026, item 4): resultado discriminado — ya no se conflan "no existe/no publicado", "estructura no soportada" y "falló
+  // la lectura" bajo un mismo `null`; cada causa muestra su propio mensaje, y un fallo técnico real nunca se presenta como si el dato no existiera.
+  const resultado: Awaited<ReturnType<typeof cargarComisionProgramaPortal>> = Number.isInteger(programaId) && programaId > 0
     ? await cargarComisionProgramaPortal(createAdminClient(), programaId, {
         salidaId: Number.isInteger(salidaId) ? salidaId : null,
         categoriaId: Number.isInteger(categoriaId) ? categoriaId : null,
         habitaciones: huboSeleccion ? habitacionesPedidas : null,
       })
-    : null;
+    : { estado: "no_disponible" };
+  const info = resultado.estado === "ok" ? resultado.info : null;
 
   return (
     <PortalShell nombre={ctx.nombre} rol={ctx.rol} cta={<BotonTarifario />}>
@@ -69,7 +72,11 @@ export default async function PortalComisionPrograma({
           Cotizar este programa para un cliente →
         </a>
       </p>
-      {!info ? (
+      {resultado.estado === "estructura_no_soportada" ? (
+        <Aviso>Esta vista previa de comisión todavía no está disponible para la modalidad de precio de este programa. Puedes cotizarlo igual: tu comisión se calcula automáticamente al generar la cotización.</Aviso>
+      ) : resultado.estado === "error_lectura" ? (
+        <Aviso>No se pudo cargar la información de este programa en este momento. Intenta de nuevo en unos minutos; si el problema persiste, cotízalo igual desde &quot;Cotizar este programa para un cliente&quot; (tu comisión se calcula automáticamente al generar la cotización).</Aviso>
+      ) : !info ? (
         <Aviso>No hay comisión B2B configurada para este programa por ahora.</Aviso>
       ) : (
         <div>
@@ -135,6 +142,8 @@ export default async function PortalComisionPrograma({
           )}
           {info.acomodaciones.length > 0 && info.errorSeleccion ? (
             <Aviso>{info.errorSeleccion}</Aviso>
+          ) : info.acomodaciones.length > 0 && !info.comision && info.motivoSinComision === "cero_explicito" ? (
+            <Aviso>Este programa no paga comisión al aliado para esta selección (0% configurado).</Aviso>
           ) : info.acomodaciones.length > 0 && !info.comision ? (
             <Aviso>
               {info.modo === "categoria"

@@ -62,13 +62,37 @@ export function evidenciaNetoDelPayload(payload: unknown): EvidenciaNetoPrograma
   const r = ev.regla as { modo?: unknown; valor?: unknown } | null | undefined;
   const regla = r && (r.modo === "pct" || r.modo === "impuesto" || r.modo === "ninguno") && Number.isFinite(Number(r.valor)) ? { modo: r.modo as "pct" | "impuesto" | "ninguno", valor: Number(r.valor) } : null;
   if (base == null || comision == null || serv == null || !Number.isFinite(pct)) return null;
+  // Corrección Codex (dic-2026): parte de `serv` atribuible SOLO al infante (su propia ganancia de servicios), guardada aparte por `guardarCotizacionPrograma` — ausente/mal formada
+  // (negativa o mayor que `serv`) se descarta como si no existiera; el documento NO inventa ningún reparto para el infante en ese caso.
+  const servInfanteRaw = entero(ev.comisionServiciosInfanteCentavos);
+  const servInfante = servInfanteRaw != null && servInfanteRaw <= serv ? servInfanteRaw : null;
   // Evidencia congelada por clase (ronda 16b): solo se acepta completa y bien formada; si no, el documento usa lo de siempre (regla) o el total exacto.
   const cong = (ev as { clases?: unknown }).clases !== undefined ? evidenciaClasesDeJson({ v: 1, clases: (ev as { clases?: unknown }).clases, noches: (ev as { nochesBase?: unknown }).nochesBase ?? null }) : null;
-  return { baseCentavos: base, comisionCentavos: comision, comisionServiciosCentavos: serv, pctEfectivo: pct, regla, ...(cong ? { clases: cong.clases, nochesBase: cong.nochesBase } : {}) };
+  return {
+    baseCentavos: base, comisionCentavos: comision, comisionServiciosCentavos: serv, pctEfectivo: pct, regla,
+    ...(servInfante != null ? { comisionServiciosInfanteCentavos: servInfante } : {}),
+    ...(cong ? { clases: cong.clases, nochesBase: cong.nochesBase } : {}),
+  };
 }
 
 /** Enlace público (`/cot/[token]`): relee el payload SOLO por el mismo `share_token`, nunca lo expone. */
 export async function evidenciaNetoDelDocumentoPublico(sb: SelectPayload, token: string): Promise<EvidenciaNetoPrograma | null> {
   const { data } = (await sb.from("cotizaciones").select("payload").eq("share_token", token).maybeSingle()) as { data: { payload: unknown } | null };
   return evidenciaNetoDelPayload(data?.payload ?? null);
+}
+
+/**
+ * #461 (corrección, dic-2026): infantes declarados al COTIZAR un Programa (`payload.programaCotizacion.infantes`, guardado por `guardarCotizacionPrograma` — el `input` del formulario
+ * conservado tal cual, salvo cliente/claveEnvio). Antes de convertir a contrato no existen pasajeros reales que contar; el documento de la cotización usa esto SOLO para esa etapa —
+ * un contrato real siempre cuenta de `contrato_pasajeros` (`es_infante`), nunca de aquí. Ausente/inválido → 0 (nunca se inventa un conteo mayor que el declarado).
+ */
+export function infantesDeCotizacionPrograma(payload: unknown): number {
+  const n = Number((payload as { programaCotizacion?: { infantes?: unknown } } | null)?.programaCotizacion?.infantes);
+  return Number.isFinite(n) && n > 0 ? Math.trunc(n) : 0;
+}
+
+/** Enlace público (`/cot/[token]`): relee el payload SOLO por el mismo `share_token`, nunca lo expone. */
+export async function infantesDeCotizacionProgramaPublico(sb: SelectPayload, token: string): Promise<number> {
+  const { data } = (await sb.from("cotizaciones").select("payload").eq("share_token", token).maybeSingle()) as { data: { payload: unknown } | null };
+  return infantesDeCotizacionPrograma(data?.payload ?? null);
 }
