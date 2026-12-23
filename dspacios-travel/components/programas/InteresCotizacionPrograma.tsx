@@ -4,9 +4,21 @@
 // los usuarios internos con permiso de gestionar cotizaciones. Una sola vez por cotización (o solicitud, en el caso B2B-directo).
 import { useCallback, useEffect, useState, useTransition } from "react";
 import { registrarInteresCotizacionPrograma, resolverOrigenInteresCotizacionPrograma } from "@/app/(dashboard)/dashboard/reservar/actions";
+import { textoResultado } from "@/lib/portal/solicitudContrato";
+
+/** #461 (corrección Codex, dic-2026 — ronda 8): texto honesto para el visitante anónimo (origen !== "b2b_directo"), con la
+ * MISMA regla de 3 casos que `textoResultado` (reutilizada tal cual para el aliado dueño, abajo): nuevo+destinatarios,
+ * nuevo+cero destinatarios, y duplicado SIN afirmar un nuevo aviso ni una gestión activa. */
+function textoInteresVisitante(estado: "registrado" | "ya_registrado", notificados: number): string {
+  if (estado === "ya_registrado") return "Ya habíamos registrado tu interés anteriormente. Esta cotización no es una reserva.";
+  return notificados > 0
+    ? "¡Listo! Avisamos a un asesor para que te contacte. Esta cotización no es una reserva."
+    : "Tu interés quedó registrado, pero en este momento no hay responsables configurados para recibir el aviso. Esta cotización no es una reserva.";
+}
 
 export function InteresCotizacionPrograma({ token }: { token: string }) {
   const [estado, setEstado] = useState<"idle" | "registrado" | "ya_registrado">("idle");
+  const [notificados, setNotificados] = useState(0);
   // #461 (corrección Codex, dic-2026 — ronda 2/3, item 3/2): resuelto en el SERVIDOR (`resolverOrigenInteresCotizacionPrograma`, SOLO lectura) al
   // montar — compara la sesión actual contra `payload.b2bAsistido` ya guardado al cotizar, el MISMO criterio que decide a qué RPC delega
   // `registrarInteresCotizacionPrograma` al pulsar. `null` = todavía resolviendo; `"error"` = la lectura falló de VERDAD (nunca se clasifica un
@@ -37,6 +49,7 @@ export function InteresCotizacionPrograma({ token }: { token: string }) {
       // La respuesta REAL del servidor manda sobre la estimación previa (`origen`, de antes de pulsar) — nunca al revés.
       setOrigen(r.origen);
       setEstado(r.estado);
+      setNotificados(r.notificados);
     });
   };
   const directo = origen === "b2b_directo";
@@ -74,9 +87,13 @@ export function InteresCotizacionPrograma({ token }: { token: string }) {
         </>
       ) : (
         <p role="status" className="font-medium text-green-700" data-testid="interes-confirmado">
+          {/* #461 (corrección Codex, dic-2026 — ronda 8): el texto ya NO afirma "avisamos"/"lo está gestionando" sin importar el
+           * resultado real — el aliado dueño reutiliza EXACTAMENTE la misma regla que el portal interno (`textoResultado`,
+           * `lib/portal/solicitudContrato.ts`: mismo RPC, mismos 3 casos honestos). El visitante anónimo usa la variante
+           * paralela de arriba (mismo principio: nuevo+destinatarios / nuevo+cero destinatarios / duplicado sin sobre-prometer). */}
           {directo
-            ? (estado === "registrado" ? "¡Listo! Avisamos a un asesor para que confirme y convierta tu cotización en contrato." : "Ya habíamos registrado tu solicitud de confirmación: un asesor la está gestionando.")
-            : (estado === "registrado" ? "¡Listo! Avisamos a un asesor para que te contacte. Esta cotización no es una reserva." : "Ya habíamos registrado tu interés: un asesor te contactará. Esta cotización no es una reserva.")}
+            ? textoResultado({ estado: estado === "ya_registrado" ? "ya_solicitada" : "solicitada", notificados })
+            : textoInteresVisitante(estado === "ya_registrado" ? "ya_registrado" : "registrado", notificados)}
         </p>
       )}
     </section>

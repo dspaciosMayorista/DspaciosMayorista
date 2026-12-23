@@ -11,4 +11,6 @@ export const CRED = {
   agencia: { email: leer("E2E461_AGENCIA_EMAIL"), password: leer("E2E461_AGENCIA_PASSWORD") },
   freelance: { email: leer("E2E461_FREELANCE_EMAIL"), password: leer("E2E461_FREELANCE_PASSWORD") },
   staff: { email: leer("E2E461_STAFF_EMAIL"), password: leer("E2E461_STAFF_PASSWORD") },
+  venta1: { email: leer("E2E461_VENTA1_EMAIL"), password: leer("E2E461_VENTA1_PASSWORD") },
+  ventaMinorista: { email: leer("E2E461_VENTA_MINORISTA_EMAIL"), password: leer("E2E461_VENTA_MINORISTA_PASSWORD") },
 };

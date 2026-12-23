@@ -5810,7 +5810,10 @@ export async function resolverOrigenInteresCotizacionPrograma(token: string): Pr
 
 /** Visitante (o cualquiera con el enlace): «me interesa / necesito asesoría». Atómico y sin duplicados; avisa a los usuarios internos activos con permiso de gestionar cotizaciones. No crea contrato, abono ni obligación. */
 // identidad:n/a — interés del visitante sobre una cotización: no escribe tablas del contrato
-export async function registrarInteresCotizacionPrograma(token: string, mensaje?: string): Promise<{ ok: true; estado: "registrado" | "ya_registrado"; origen: "b2b_directo" | "visitante" } | { ok: false; error: string }> {
+// #461 (corrección Codex, dic-2026 — ronda 8): `notificados` (de la RPC autoritativa) ahora viaja hasta la UI — antes se descartaba
+// y `InteresCotizacionPrograma` siempre afirmaba "avisamos a un asesor"/"lo está gestionando" sin importar cuántos destinatarios reales
+// hubo. Ver `lib/portal/solicitudContrato.ts: textoResultado` para la regla honesta que reutiliza el camino b2b_directo.
+export async function registrarInteresCotizacionPrograma(token: string, mensaje?: string): Promise<{ ok: true; estado: "registrado" | "ya_registrado"; origen: "b2b_directo" | "visitante"; notificados: number } | { ok: false; error: string }> {
   if (!ES_UUID.test(String(token ?? ""))) return { ok: false, error: "Enlace inválido." };
   const admin = createAdminClient(); // identidad:n/a — la cotización no es un contrato
   const { data: cot } = await admin.from("cotizaciones").select("id, tipo, tenant, codigo, payload").eq("share_token", token).maybeSingle();
@@ -5833,9 +5836,10 @@ export async function registrarInteresCotizacionPrograma(token: string, mensaje?
       registrarErrorTecnico("cotizar_programa", generarFlujoId(), "interes", "error_solicitar_contrato_b2b_directo", rSolicitud.error);
       return { ok: false, error: "No fue posible registrar tu solicitud. Intenta de nuevo." };
     }
-    const estadoSolicitud = (rSolicitud.data as { estado?: string } | null)?.estado;
+    const datosSolicitud = rSolicitud.data as { estado?: string; notificados?: number } | null;
+    const estadoSolicitud = datosSolicitud?.estado;
     if (estadoSolicitud === "solicitada" || estadoSolicitud === "reemplazada" || estadoSolicitud === "ya_solicitada") {
-      return { ok: true, estado: estadoSolicitud === "ya_solicitada" ? "ya_registrado" : "registrado", origen: "b2b_directo" };
+      return { ok: true, estado: estadoSolicitud === "ya_solicitada" ? "ya_registrado" : "registrado", origen: "b2b_directo", notificados: typeof datosSolicitud?.notificados === "number" ? datosSolicitud.notificados : 0 };
     }
     // #461 (corrección Codex, dic-2026 — ronda 2, item 3): una respuesta inesperada del RPC B2B-directo NUNCA cae al camino genérico de interés
     // anónimo (eso registraría la solicitud del aliado identificado como "interés de visitante" y perdería su identidad) — se devuelve un error
@@ -5852,7 +5856,8 @@ export async function registrarInteresCotizacionPrograma(token: string, mensaje?
     registrarErrorTecnico("cotizar_programa", generarFlujoId(), "interes", "error_registrar_interes", error);
     return { ok: false, error: "No fue posible registrar tu interés. Intenta de nuevo." };
   }
-  const estado = (data as { estado?: string } | null)?.estado;
+  const datosInteres = data as { estado?: string; notificados?: number } | null;
+  const estado = datosInteres?.estado;
   // CRM: el visitante entra a `crm_contactos` como cliente final (misma regla, mismo origen B2C y mismo manejo de colisiones/logs que el checkout del tarifario) con una nota que lo liga a esta cotización. Efecto AUXILIAR: nunca bloquea ni cambia el interés ya registrado.
   if (estado !== "ya_registrado") {
     try {
@@ -5865,5 +5870,5 @@ export async function registrarInteresCotizacionPrograma(token: string, mensaje?
       }
     } catch { console.error(logContactoTarifario("excepcion")); }
   }
-  return { ok: true, estado: estado === "ya_registrado" ? "ya_registrado" : "registrado", origen: "visitante" };
+  return { ok: true, estado: estado === "ya_registrado" ? "ya_registrado" : "registrado", origen: "visitante", notificados: typeof datosInteres?.notificados === "number" ? datosInteres.notificados : 0 };
 }
