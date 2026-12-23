@@ -50,7 +50,8 @@ export function TerminosB2BAsistido({ plan, previa = false, etiquetaPct }: { pla
         <Fila etiqueta={plan.etiqueta_impuesto ?? "Impuesto no comisionable"} valor={m(plan.impuesto)} testid="b2b-impuesto" />
         <Fila etiqueta="Base comisionable" valor={m(plan.base)} testid="b2b-base" />
         <Fila etiqueta={etiquetaPct ?? ETIQUETA_ORIGEN_PCT[plan.pct_origen]} valor={pctTexto} testid="b2b-pct" />
-        {agrupadoServicios && <Fila etiqueta="Ganancia de los servicios adicionales (venta − costo)" valor={m(servicios.ganancia)} testid="b2b-ganancia-servicios" />}
+        {/* #461 (corrección Codex, dic-2026, item 4): la ganancia real descuenta el fee bancario — `ganancia: r2(pvp - costo - feeBancario)` en `lib/programas/serviciosAdicionales461.ts` — la etiqueta decía "venta − costo" y omitía el fee. */}
+        {agrupadoServicios && <Fila etiqueta="Ganancia de los servicios adicionales (venta − costo − fee bancario)" valor={m(servicios.ganancia)} testid="b2b-ganancia-servicios" />}
       </div>
     </details>
   );

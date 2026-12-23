@@ -167,6 +167,7 @@ import { resolverAliadoAsistencia, type AliadoResuelto } from "@/lib/cotizacion/
 import { blackoutQueAplica, mensajeBlackout, type BlackoutPrograma } from "@/lib/programas/blackouts409";
 import { rangoViajeConTraslados, trasladosDeItinerario, errorFechasSalida } from "@/lib/programas/trasladosFechas";
 import type { TerminosVisibles } from "@/components/cotizacion/TerminosB2BAsistido";
+import { terminosAliadoDirectoDe, type TerminosAliadoB2B } from "@/lib/cotizacion/terminosAliadoB2B";
 
 const oNull = (s: string | null | undefined) => (s && s.trim() !== "" ? s.trim() : null);
 
@@ -4079,6 +4080,13 @@ type CotizacionProgramaCalculada = {
   plan: { modoCompra: string; base: number; comision: number; pct: number; comisionEstado: string; totalExigible: number } | null;
   /** #461 (ronda 16): lo que el servidor liquidó para repartir el NETO por clase en el documento (centavos). Solo con «Precio de venta del proveedor» y plan B2B; se guarda en `payload` (nunca llega al navegador). */
   evidenciaNeto?: { baseCentavos: number; comisionCentavos: number; comisionServiciosCentavos: number; comisionServiciosInfanteCentavos?: number; pctEfectivo: number; regla: { modo: string; valor: number }; clases?: { tipo: "adulto" | "nino"; tarifaCentavos: number; personas: number; baseCentavos: number }[]; nochesBase?: { adulto: number; nino: number } | null };
+  /**
+   * #461 (corrección Codex, dic-2026, item 3): desglose COMPLETO PRECIO/TU COMISIÓN/LIQUIDACIÓN (`TerminosB2BAsistido`), presente SOLO cuando la cotización
+   * es de un aliado B2B (directo o asistido por personal interno) — mismo objeto que ya usaba la venta asistida interna (`terminosB2BPrograma`), ahora
+   * también disponible aquí para que la vista previa del aliado (`calcularCotizacionPrograma`) y su cotización guardada usen el MISMO cálculo, nunca uno
+   * paralelo. `undefined` en ventas B2C internas (sin aliado) — nunca un objeto a medias.
+   */
+  terminos?: TerminosVisibles;
 };
 
 /** #57 — `ReservaResult` + el rechazo por cambio de precio (sin escrituras). */
@@ -4779,6 +4787,31 @@ async function reservarProgramaInterno(
           } }
         : {}),
     };
+    // #461 (corrección Codex, dic-2026, item 3): esta rama (COTIZACIÓN, `modoCotizacion`) retornaba ANTES de llegar al bloque de abajo que arma `vistaPrevia.terminos` —
+    // así que `calcularCotizacionProgramaInterno` (la cotización/vista previa de un ALIADO o PERSONAL interno asistiendo a uno) nunca recibía el desglose PRECIO/TU
+    // COMISIÓN/LIQUIDACIÓN (`TerminosVisibles`) que SÍ arma `terminosB2BPrograma` (gateada a personal interno). Dos motores para el mismo número. Se arma aquí el MISMO
+    // objeto, con los MISMOS `planB2B`/`comisionPrograma`/`aliadoPrograma` ya calculados arriba — nunca un segundo cálculo — así que la vista previa del aliado, su
+    // cotización guardada y la venta asistida interna muestran EXACTAMENTE la misma aritmética para la misma selección. Sin aliado/plan B2B (venta interna B2C) se omite
+    // (el aliado no existe en ese caso; `terminos` queda `undefined`, nunca un objeto a medias).
+    if (aliadoPrograma && planB2B) {
+      const montoNoComisionableCotizacionVista = prog.modo_precio_matriz === "pvp_proveedor" ? montoNoComisionablePrograma(liq) : null;
+      vistaPrevia.terminos = {
+        aliado_nombre: aliadoPrograma.nombre,
+        tipo_asesor: aliadoPrograma.tipo,
+        modo_compra: planB2B.modoCompra as ModoCompra,
+        moneda: prog.moneda,
+        pvp: precioVenta,
+        impuesto: montoNoComisionableCotizacionVista ?? impuestoVenta ?? 0,
+        ...(montoNoComisionableCotizacionVista != null ? { etiqueta_impuesto: "Monto no comisionable (todos los pasajeros)" } : {}),
+        ...(lineasServicios.length ? { servicios: { venta: totalPvpServicios, ganancia: gananciaServicios, participacion: participacionServicios, pct: PCT_PARTICIPACION_SERVICIOS_B2B, comision_programa: comisionPrograma?.importePrograma ?? planB2B.comision ?? 0 } } : {}),
+        base: planB2B.base,
+        pct: planB2B.pct,
+        pct_origen: aliadoPrograma.pctOrigen,
+        comision: planB2B.comision ?? 0,
+        total_exigible: planB2B.precioFinal,
+      };
+      if (comisionPrograma) vistaPrevia.comisionPrograma = comisionPrograma;
+    }
     return _rechazarValidacionPrograma({ ok: false, error: "Cotización calculada (no se generó ningún contrato)." });
   }
   if (vistaPrevia) {
@@ -5518,6 +5551,14 @@ export type VistaClienteCotizacion = {
   moneda: string; total: number; totalPax: number; items: { descripcion: string; valor: number }[];
   /** Solo aliado: SU comisión y el total exigible según su modalidad (nunca costos ni márgenes). */
   aliado?: { modoCompra: string; comision: number; totalExigible: number; comisionEstado: string };
+  /**
+   * #461 (corrección Codex, dic-2026 — ronda 2, item 1): desglose PRECIO/TU COMISIÓN/LIQUIDACIÓN para el propio ALIADO — SOLO el subconjunto
+   * ALLOWLIST (`terminosAliadoDirectoDe`): montos de venta autorizados, SUS componentes de comisión, liquidación y origen validado. NUNCA la
+   * `TerminosVisibles` completa (esa trae `base` —la tarifa del proveedor— y, con servicios, la bolsa de ganancia total antes de repartir: datos
+   * internos que no se le deben mandar a un aliado aunque reutilizara el mismo componente). Solo para el actor "aliado" (nunca "anonimo"/visitante,
+   * nunca expuesto a un documento de comprador). La cotización guardada del aliado y su vista previa leen EL MISMO objeto.
+   */
+  terminos?: TerminosAliadoB2B;
 };
 
 export type CotizacionProgramaResultado =
@@ -5612,7 +5653,9 @@ async function calcularCotizacionProgramaInterno(i: CotizacionProgramaInput, act
     registrarErrorTecnico("cotizar_programa", flujoId, "calculo", "excepcion_calculo_cotizacion", e);
     return { ok: false, error: MENSAJE_COTIZACION_NO_DISPONIBLE };
   }
-  if (captura.cotizacion) return { ok: true, cot: captura.cotizacion };
+  // #461 (corrección Codex, dic-2026, item 3): `terminos` llega en una propiedad aparte de `captura` (ver el bloque `modoCotizacion` dentro de
+  // `reservarProgramaInterno`) — se adjunta aquí al mismo objeto de cotización para que ambos viajen juntos hacia `vistaClienteDe`.
+  if (captura.cotizacion) return { ok: true, cot: { ...captura.cotizacion, ...(captura.terminos ? { terminos: captura.terminos } : {}) } };
   const msg = res.ok ? MENSAJE_COTIZACION_NO_DISPONIBLE : res.error;
   if (actor.tipo !== "interno" && MENSAJE_INTERNO.test(msg)) {
     registrarErrorTecnico("cotizar_programa", flujoId, "calculo", "rechazo_configuracion_cotizacion", null);
@@ -5624,14 +5667,24 @@ async function calcularCotizacionProgramaInterno(i: CotizacionProgramaInput, act
 function vistaClienteDe(cot: CotizacionProgramaCalculada, actor: ActorCotizacionPrograma): VistaClienteCotizacion {
   const v: VistaClienteCotizacion = { moneda: cot.moneda, total: cot.precioVenta, totalPax: cot.totalPax, items: cot.items.map((it) => ({ descripcion: it.descripcion, valor: it.modo_precio === "total" ? Number(it.valor_total ?? 0) : Math.round((it.adultos * it.tarifa_adulto + it.ninos * it.tarifa_nino) * 100) / 100 })) };
   if (actor.tipo === "aliado" && cot.plan) v.aliado = { modoCompra: cot.plan.modoCompra, comision: cot.plan.comision, totalExigible: cot.plan.totalExigible, comisionEstado: cot.plan.comisionEstado };
+  // #461 (corrección Codex, dic-2026 — ronda 2, item 1): el desglose sale SOLO hacia un actor "aliado" (nunca "anonimo"/documento del comprador),
+  // reducido al allowlist (ver `terminosAliadoDirectoDe` en `lib/cotizacion/terminosAliadoB2B.ts` para el detalle de qué queda afuera).
+  if (actor.tipo === "aliado" && cot.terminos) v.terminos = terminosAliadoDirectoDe(cot.terminos);
   return v;
 }
+
+// #461 (corrección Codex, dic-2026, item 3): nombre interno que NUNCA se guarda ni se muestra — llena el campo obligatorio de cliente que
+// `reservarProgramaInterno` exige para CUALQUIER cálculo (reserva real incluida; ese candado no se toca aquí) cuando esta vista previa se pide
+// ANTES de capturar al cliente real. Solo se usa aquí (NUNCA en `guardarCotizacionPrograma`, que sigue exigiendo el nombre real del cliente).
+const CLIENTE_PLACEHOLDER_PREVIA = "Vista previa";
 
 /** Vista previa de la cotización (sin guardar nada): total, líneas y —solo para el aliado— SU comisión. */
 // identidad:n/a — cotización: no crea ni toca un contrato (no hay número ni identidad de contrato)
 export async function calcularCotizacionPrograma(input: CotizacionProgramaInput): Promise<{ ok: true; vista: VistaClienteCotizacion } | { ok: false; error: string }> {
   const a = await resolverActorCotizacionPrograma();
   if (!a.ok) return a;
+  const sinNombre = !`${input.cliente?.nombres ?? ""}${input.cliente?.apellidos ?? ""}`.trim();
+  if (sinNombre) input = { ...input, cliente: { ...input.cliente, nombres: CLIENTE_PLACEHOLDER_PREVIA, apellidos: "" } };
   const e = validarEntradaCotizacionPrograma(input, a.actor, false);
   if (e) return { ok: false, error: e };
   const r = await calcularCotizacionProgramaInterno(input, a.actor);
@@ -5709,13 +5762,88 @@ export async function guardarCotizacionPrograma(input: CotizacionProgramaInput):
   return { ok: true, id: row.id, codigo: row.codigo, url: `/cot/${row.share_token}`, vista: vistaClienteDe(cot, actor) };
 }
 
+/**
+ * #461 (corrección Codex, dic-2026 — ronda 2, item 3): ¿la sesión ACTUAL es de verdad el aliado DUEÑO de esta cotización B2B-directa (no un
+ * tercero con el enlace, ni otro aliado al que se lo reenviaron)? Compara `payload.b2bAsistido` (ya guardado en el servidor al cotizar) contra la
+ * sesión vigente (`resolverContextoPortal`, cookies del request) — NUNCA un dato que el navegador pueda fijar. Compartida por
+ * `registrarInteresCotizacionPrograma` (decide a qué RPC delega al pulsar) y `resolverOrigenInteresCotizacionPrograma` (decide el copy ANTES de
+ * pulsar, sin registrar nada) — un solo criterio, nunca dos implementaciones que puedan divergir.
+ */
+// identidad:n/a — solo compara una sesión contra un plan ya guardado; no escribe ninguna tabla
+async function esDuenoB2BDirectoDeCotizacionPrograma(admin: ReturnType<typeof createAdminClient>, cot: { payload: unknown }): Promise<{ aliadoId: number; actorId: string } | null> {
+  const plan = (cot.payload as { b2bAsistido?: { origen?: string; aliado_id?: number } } | null)?.b2bAsistido ?? null;
+  if (plan?.origen !== "aliado_directo" || plan.aliado_id == null) return null;
+  const ctx = await resolverContextoPortal();
+  if (ctx.estado !== "ok" || ctx.aliadoId == null || ctx.aliadoId !== plan.aliado_id) return null;
+  return { aliadoId: ctx.aliadoId, actorId: ctx.userId };
+}
+
+/**
+ * #461 (corrección Codex, dic-2026 — ronda 2, item 3): SOLO LECTURA — para que `InteresCotizacionPrograma` (en `/cot/[token]`, de acceso público)
+ * sepa, ANTES de que el visitante pulse nada, si debe mostrar el copy "pide confirmación" (dueño B2B-directo identificado) o "pide asesoría"
+ * (cualquier otro). Nunca registra nada ni llama ningún RPC de escritura — eso solo pasa al pulsar, en `registrarInteresCotizacionPrograma`.
+ */
+// identidad:n/a — solo lectura, no toca ninguna tabla
+export async function resolverOrigenInteresCotizacionPrograma(token: string): Promise<"b2b_directo" | "visitante" | "error"> {
+  if (!ES_UUID.test(String(token ?? ""))) return "visitante";
+  const admin = createAdminClient(); // identidad:n/a — solo lectura, no toca ninguna tabla
+  let cot: { payload: unknown; tipo: string } | null;
+  try {
+    const r = await admin.from("cotizaciones").select("payload, tipo").eq("share_token", token).maybeSingle();
+    // #461 (corrección Codex, dic-2026 — ronda 3, item 2): un fallo TÉCNICO de la lectura (red, permisos…) NUNCA se clasifica como "visitante" —
+    // eso le mentiría al aliado dueño mostrándole el copy equivocado. `error` distingue "no es el dueño" (genuino) de "no se pudo saber".
+    if (r.error) { registrarErrorTecnico("cotizar_programa", generarFlujoId(), "interes", "error_leer_origen_interes", r.error); return "error"; }
+    cot = r.data;
+  } catch (e) {
+    registrarErrorTecnico("cotizar_programa", generarFlujoId(), "interes", "excepcion_leer_origen_interes", e);
+    return "error";
+  }
+  if (!cot || cot.tipo !== "programa") return "visitante";
+  try {
+    const dueno = await esDuenoB2BDirectoDeCotizacionPrograma(admin, cot);
+    return dueno ? "b2b_directo" : "visitante";
+  } catch (e) {
+    registrarErrorTecnico("cotizar_programa", generarFlujoId(), "interes", "excepcion_resolver_dueno_interes", e);
+    return "error";
+  }
+}
+
 /** Visitante (o cualquiera con el enlace): «me interesa / necesito asesoría». Atómico y sin duplicados; avisa a los usuarios internos activos con permiso de gestionar cotizaciones. No crea contrato, abono ni obligación. */
 // identidad:n/a — interés del visitante sobre una cotización: no escribe tablas del contrato
-export async function registrarInteresCotizacionPrograma(token: string, mensaje?: string): Promise<{ ok: true; estado: "registrado" | "ya_registrado" } | { ok: false; error: string }> {
+export async function registrarInteresCotizacionPrograma(token: string, mensaje?: string): Promise<{ ok: true; estado: "registrado" | "ya_registrado"; origen: "b2b_directo" | "visitante" } | { ok: false; error: string }> {
   if (!ES_UUID.test(String(token ?? ""))) return { ok: false, error: "Enlace inválido." };
   const admin = createAdminClient(); // identidad:n/a — la cotización no es un contrato
   const { data: cot } = await admin.from("cotizaciones").select("id, tipo, tenant, codigo, payload").eq("share_token", token).maybeSingle();
   if (!cot || cot.tipo !== "programa") return { ok: false, error: "No encontramos esta cotización." };
+
+  // #461 (corrección Codex, dic-2026, item 5): distinguir interés B2C anónimo de una SOLICITUD DE CONFIRMACIÓN B2B-directa. `/cot/[token]` es de
+  // acceso público por enlace — la misma persona que armó la cotización (un aliado identificado) puede abrirla con su sesión activa y pulsar "Me
+  // interesa" como su ÚNICA forma de pedir confirmación aquí (el botón "Solicitar contrato" solo vive en el portal `/portal/b2b/cotizaciones`, no
+  // en este documento compartido). Si quien pulsa es de verdad el aliado DUEÑO de esta cotización, se delega al mecanismo AUTORITATIVO ya
+  // existente para esto (`solicitar_contrato_cotizacion`, el mismo RPC de `solicitarContratoCotizacion` en
+  // `app/portal/b2b/cotizaciones/actions.ts`) — mismo aviso `solicitud_contrato`, YA rotulado "Solicitud de contrato de un aliado" (nunca
+  // "visitante"), misma protección de duplicados/vigencia/rol que ese RPC ya hace. Un tercero con el enlace (visitante anónimo, u OTRO aliado al
+  // que alguien reenvió el link) NUNCA se atribuye como el dueño — cae al camino de interés genérico de abajo, tenga sesión o no.
+  const dueno = await esDuenoB2BDirectoDeCotizacionPrograma(admin, cot);
+  if (dueno) {
+    // #461 (corrección Codex, dic-2026 — ronda 3, item 1): overload de 3 argumentos (migración 376) — persiste el mensaje que el aliado escribió
+    // en el MISMO textarea que el visitante anónimo; antes se perdía porque solo se llamaba la versión de 2 argumentos (323).
+    const rSolicitud = await admin.rpc("solicitar_contrato_cotizacion" as never, { p_cotizacion_id: cot.id, p_actor: dueno.actorId, p_mensaje: typeof mensaje === "string" ? mensaje.slice(0, 500) : null } as never);
+    if (rSolicitud.error) {
+      registrarErrorTecnico("cotizar_programa", generarFlujoId(), "interes", "error_solicitar_contrato_b2b_directo", rSolicitud.error);
+      return { ok: false, error: "No fue posible registrar tu solicitud. Intenta de nuevo." };
+    }
+    const estadoSolicitud = (rSolicitud.data as { estado?: string } | null)?.estado;
+    if (estadoSolicitud === "solicitada" || estadoSolicitud === "reemplazada" || estadoSolicitud === "ya_solicitada") {
+      return { ok: true, estado: estadoSolicitud === "ya_solicitada" ? "ya_registrado" : "registrado", origen: "b2b_directo" };
+    }
+    // #461 (corrección Codex, dic-2026 — ronda 2, item 3): una respuesta inesperada del RPC B2B-directo NUNCA cae al camino genérico de interés
+    // anónimo (eso registraría la solicitud del aliado identificado como "interés de visitante" y perdería su identidad) — se devuelve un error
+    // honesto, igual que cualquier otro fallo técnico de este flujo.
+    registrarErrorTecnico("cotizar_programa", generarFlujoId(), "interes", "respuesta_inesperada_solicitar_contrato_b2b_directo", rSolicitud.data);
+    return { ok: false, error: "No fue posible registrar tu solicitud. Intenta de nuevo." };
+  }
+
   const { data, error } = await admin.rpc("cotizacion_programa_registrar_interes" as never, { p_cotizacion_id: cot.id, p_mensaje: typeof mensaje === "string" ? mensaje.slice(0, 500) : null } as never);
   if (error) {
     const code = (error as { code?: string }).code;
@@ -5737,5 +5865,5 @@ export async function registrarInteresCotizacionPrograma(token: string, mensaje?
       }
     } catch { console.error(logContactoTarifario("excepcion")); }
   }
-  return { ok: true, estado: estado === "ya_registrado" ? "ya_registrado" : "registrado" };
+  return { ok: true, estado: estado === "ya_registrado" ? "ya_registrado" : "registrado", origen: "visitante" };
 }

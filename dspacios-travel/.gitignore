@@ -46,3 +46,9 @@ supabase/.branches/
 
 # Disposable browser profiles are runtime state, not review evidence.
 **/perfil-edge/
+
+# #461 (ronda 4, item 3): la evidencia de las corridas E2E ahora vive en un directorio ÚNICO y EXTERNO al repo
+# (ver playwright.config.e2e461.ts, E2E461_EVIDENCIA_DIR) para que una corrida nunca sobreescriba la anterior.
+# Estas rutas quedan por defensa en profundidad, por si algo vuelve a escribir en el working tree por error.
+test-results/
+pruebas-e2e461/.resultados/

@@ -16,6 +16,7 @@ import { BuscarTitular } from "@/components/personas/BuscarTitular";
 import { BuscarPasajeroDocumento } from "@/components/pasajeros/BuscarPasajeroDocumento";
 import { reservarPrograma, terminosB2BPrograma, cotizarServiciosPrograma, calcularCotizacionPrograma, guardarCotizacionPrograma, type CotizacionServiciosPrograma, type VistaClienteCotizacion } from "../../actions";
 import { TerminosB2BAsistido, type TerminosVisibles } from "@/components/cotizacion/TerminosB2BAsistido";
+import { TerminosB2BDirecto } from "@/components/cotizacion/TerminosB2BDirecto";
 import type { ComisionProgramaB2B, ComisionProgramaConfirmada, CambioComisionPrograma } from "@/lib/programas/comisionB2BPrograma";
 import { BannerCambioComisionPrograma } from "@/components/programas/BannerCambioComisionPrograma";
 import { blackoutQueAplica, mensajeBlackout, type BlackoutPrograma } from "@/lib/programas/blackouts409";
@@ -25,6 +26,7 @@ import type { ModoCompra } from "@/lib/reservar/comisionReserva";
 import { validarTrmCosto } from "@/lib/finanzas/costoTrmCarrito";
 import { MENSAJE_TARIFA_NO_DISPONIBLE } from "@/lib/programas/tarifaPublica461";
 import { totalDesdePrecios, cotizarEstanciaDesdePvp, resolverBaseHotel, type CambioPrecioPrograma, type TablaHotelPvp } from "@/lib/programas/precioReserva57";
+import { queryStringDeSeleccion } from "@/lib/programas/seleccionPreviaUrl";
 import {
   CLAVES_TARIFA,
   ETIQUETA_MODALIDAD,
@@ -88,6 +90,8 @@ export function ProgramaReservaForm({
   modo = "reserva",
   contextoCotizacion = "publico",
   precarga,
+  seleccionInicial,
+  soloPreview = false,
 }: {
   /** #461: conversión de una cotización guardada — la selección y el cliente vienen precargados; `cambio` = el precio de hoy difiere del cotizado y exige reconfirmación EXPRESA. */
   precarga?: {
@@ -98,6 +102,22 @@ export function ProgramaReservaForm({
     precioCotizado: number; cambio: { anterior: number; actual: number } | null;
     pasajeros?: { nombres: string; apellidos: string; tipoDoc: string; numeroDoc: string; fechaNacimiento: string; nacionalidad: string }[];
   };
+  /**
+   * #461 (corrección Codex, dic-2026 — ronda 2, item 2): solo SELECCIÓN (nunca cliente ni pasajeros) para seguir cotizando con lo mismo que ya se
+   * eligió en la vista previa de comisión (`soloPreview`) — viaja por la URL del enlace "Cotizar este programa para un cliente" y solo siembra el
+   * estado inicial del formulario; el servidor vuelve a validar/recalcular todo al cotizar, igual que con cualquier otra selección manual.
+   */
+  seleccionInicial?: {
+    categoriaId?: number; habs?: Record<string, number>; ninos?: number; infantes?: number; fechaIda?: string; serviciosSel?: number[];
+    estancia?: { hotelId: number; modalidad: ModalidadServicios; nochesAdicionales: number }; modoCompra?: ModoCompra;
+  };
+  /**
+   * #461 (corrección Codex, dic-2026 — ronda 2, item 2): vista previa de comisión DE UN ALIADO (siempre `modo="cotizacion"` + `contextoCotizacion=
+   * "aliado"`) — reutiliza el MISMO formulario/cálculo completo (categoría, salida, hotel+vigencia, habitaciones, niños/infantes, servicios) en vez
+   * de un motor aparte, pero sin pedir los datos del cliente ni permitir guardar nada: oculta el bloque "Datos de tu cliente" y el botón final, y
+   * en su lugar ofrece seguir a la cotización real (`/portal/b2b/programas/[id]/cotizar`) con la MISMA selección ya elegida.
+   */
+  soloPreview?: boolean;
   /** #461: «cotizacion» = cotización personalizada (visitante o aliado B2B): sin pasajeros, sin TRM de costos, sin selector de aliado; guarda la cotización y lleva a su documento. */
   modo?: "reserva" | "cotizacion";
   contextoCotizacion?: "publico" | "aliado";
@@ -135,25 +155,25 @@ export function ProgramaReservaForm({
   const esCot = modo === "cotizacion";
   const esAliadoCot = esCot && contextoCotizacion === "aliado";
   const modoHotel = hoteles !== undefined;
-  const [categoriaId, setCategoriaId] = useState<number>(precarga?.categoriaId ?? categorias[0]?.id ?? 0);
+  const [categoriaId, setCategoriaId] = useState<number>(precarga?.categoriaId ?? seleccionInicial?.categoriaId ?? categorias[0]?.id ?? 0);
 
-  const [habs, setHabs] = useState<Record<string, number>>(precarga?.paxPorAcom ?? {}); // habitaciones por acomodación
-  const [ninos, setNinos] = useState(precarga?.ninos ?? 0);
-  const [infantes, setInfantes] = useState(precarga?.infantes ?? 0);
+  const [habs, setHabs] = useState<Record<string, number>>(precarga?.paxPorAcom ?? seleccionInicial?.habs ?? {}); // habitaciones por acomodación
+  const [ninos, setNinos] = useState(precarga?.ninos ?? seleccionInicial?.ninos ?? 0);
+  const [infantes, setInfantes] = useState(precarga?.infantes ?? seleccionInicial?.infantes ?? 0);
   // En modo salida, la fecha va atada a la salida elegida (no es un calendario
   // libre): arranca con la de la primera salida.
-  const [fechaIda, setFechaIda] = useState(() => precarga?.fechaIda ?? (modoSalida ? (categorias[0]?.fechaSugerida ?? "") : ""));
+  const [fechaIda, setFechaIda] = useState(() => precarga?.fechaIda ?? seleccionInicial?.fechaIda ?? (modoSalida ? (categorias[0]?.fechaSugerida ?? "") : ""));
 
   // #88 — hotel, modalidad de servicios y noches adicionales. La base sale de la vigencia de la
   // fecha de ENTRADA; cada noche adicional, de la vigencia de su propia fecha. Todo con las
   // MISMAS funciones puras que usa el servidor (precioReserva57 / estanciaHotel88).
-  const [hotelId, setHotelId] = useState<number>(precarga?.estancia?.hotelId ?? hoteles?.[0]?.hotel.id ?? 0);
-  const [modalidad, setModalidad] = useState<ModalidadServicios>(precarga?.estancia?.modalidad ?? "privado");
-  const [adicionales, setAdicionales] = useState(precarga?.estancia?.nochesAdicionales ?? 0);
+  const [hotelId, setHotelId] = useState<number>(precarga?.estancia?.hotelId ?? seleccionInicial?.estancia?.hotelId ?? hoteles?.[0]?.hotel.id ?? 0);
+  const [modalidad, setModalidad] = useState<ModalidadServicios>(precarga?.estancia?.modalidad ?? seleccionInicial?.estancia?.modalidad ?? "privado");
+  const [adicionales, setAdicionales] = useState(precarga?.estancia?.nochesAdicionales ?? seleccionInicial?.estancia?.nochesAdicionales ?? 0);
   const [reconfirmado, setReconfirmado] = useState(false);
   // TRM de costos (pesos por dólar): solo programas por hotel en USD. La ingresa quien reserva; el servidor la exige y la congela en cada CxP.
   // #461 — servicios adicionales: elegidos por el comprador (opcionales) y su venta calculada por el servidor. Los obligatorios se agregan solos; los «incluidos en el precio base» solo se informan.
-  const [serviciosSel, setServiciosSel] = useState<number[]>(precarga?.serviciosAdicionales ?? []);
+  const [serviciosSel, setServiciosSel] = useState<number[]>(precarga?.serviciosAdicionales ?? seleccionInicial?.serviciosSel ?? []);
   const [cotServ, setCotServ] = useState<{ clave: string; r: CotizacionServiciosPrograma } | null>(null);
   const hayServicios = asistenciaDiariaPvp || serviciosPrograma.some((s) => s.origen !== "incluido_en_precio_base");
   const pideTrmCosto = !esCot && moneda.toUpperCase() === "USD" && (modoHotel || (hayServicios && (asistenciaDiariaPvp || serviciosSel.length > 0 || serviciosPrograma.some((s) => s.origen === "obligatorio"))));
@@ -187,7 +207,7 @@ export function ProgramaReservaForm({
   const [agenciaAsesor, setAgenciaAsesor] = useState("");
   // PR #409 — B2B: aliado del catálogo y elección EXPRESA (sin valor por defecto) de PVP o NETO antes de generar el contrato.
   const [aliadoId, setAliadoId] = useState<number | null>(precarga?.b2b?.aliadoId ?? null);
-  const [modoCompra, setModoCompra] = useState<ModoCompra | "">(precarga?.b2b?.modoCompra ?? "");
+  const [modoCompra, setModoCompra] = useState<ModoCompra | "">(precarga?.b2b?.modoCompra ?? seleccionInicial?.modoCompra ?? "");
   const [terminos, setTerminos] = useState<TerminosVisibles | null>(null);
   const [terminosError, setTerminosError] = useState<string | null>(null);
   const [calculandoTerminos, setCalculandoTerminos] = useState(false);
@@ -323,6 +343,17 @@ export function ProgramaReservaForm({
       ...(esAliadoCot && modoCompra ? { modoCompra } : {}), claveEnvio,
     };
   };
+  /**
+   * #461 (corrección Codex, dic-2026 — ronda 2, item 2): "preserve selection when continuing to quotation" — codifica la selección ACTUAL de
+   * `soloPreview` en la URL de la cotización real, nunca ningún importe (el servidor siempre revalida/recalcula todo con esta misma selección al
+   * cargar y al cotizar). Solo lee estado de SELECCIÓN (nunca cliente ni pasajeros, que `soloPreview` ni siquiera pide).
+   */
+  const hrefCotizarConSeleccion = () => {
+    // #461 (corrección Codex, dic-2026 — ronda 3, item 3): la codificación vive en `lib/programas/seleccionPreviaUrl.ts` (pura, sin React) —
+    // probada con un round-trip exacto contra `seleccionDesdeSearchParams` en `pruebas/seleccionPreviaUrl461.test.ts`.
+    const query = queryStringDeSeleccion({ modoSalida, modoHotel, categoriaId, hotelId, modalidad, adicionales, fechaIda, ninos, infantes, habs, serviciosSel, modoCompra });
+    return `/portal/b2b/programas/${programaId}/cotizar${query ? `?${query}` : ""}`;
+  };
   function guardarCot() {
     setError(null);
     if (errorItinerario) return setError(errorItinerario);
@@ -353,6 +384,9 @@ export function ProgramaReservaForm({
 
   function submit(e: React.FormEvent) {
     e.preventDefault();
+    // #461 (corrección Codex, dic-2026 — ronda 2, item 2): `soloPreview` nunca guarda ni reserva nada (no hay botón de envío) — un Enter accidental
+    // en algún campo numérico no debe disparar `guardarCotizacionPrograma` igual.
+    if (soloPreview) return;
     if (esCot) return guardarCot();
     // Con un cambio de precio o de comisión B2B pendiente NO se reenvía el valor
     // viejo: se acepta el nuevo con su botón, o se cambia la selección.
@@ -739,8 +773,37 @@ export function ProgramaReservaForm({
         <span className="text-lg font-semibold" style={{ color: "var(--brand-primary)" }}>{formatMoneda(total, moneda)}</span>
       </div>
 
+      {/*
+       * #461 (corrección Codex, dic-2026 — ronda 2, item 2): PVP/NETO + el desglose de comisión del aliado viven FUERA del fieldset de cliente —
+       * `soloPreview` (vista previa de comisión, sin pedir datos del cliente) los sigue mostrando aunque oculte ese fieldset más abajo.
+       */}
+      {esAliadoCot && (
+        <div className="rounded-xl border border-gray-200 p-4 text-sm" data-testid="cotizacion-modalidad">
+          <div className="mb-1 text-xs font-medium text-gray-600">¿Cómo cotizas? (obligatorio)</div>
+          <label className="mr-4 inline-flex items-center gap-1"><input type="radio" name="modoCotizacion" checked={modoCompra === "comisionable"} onChange={() => setModoCompra("comisionable")} /> PVP (el cliente paga el total; tu comisión queda pendiente)</label>
+          <label className="inline-flex items-center gap-1"><input type="radio" name="modoCotizacion" checked={modoCompra === "neta"} onChange={() => setModoCompra("neta")} /> NETO (se descuenta tu comisión)</label>
+          {/*
+           * #461 (corrección Codex, dic-2026 — ronda 2, item 1): antes esta sección solo mostraba el total de la comisión y el total exigible.
+           * `vistaAliado.terminos` ahora trae el desglose PRECIO/TU COMISIÓN/LIQUIDACIÓN — pero SOLO el allowlist del aliado (`TerminosAliadoB2B`,
+           * ver `lib/cotizacion/terminosAliadoB2B.ts`), nunca la `TerminosVisibles` interna completa (esa es la que usa `TerminosB2BAsistido` más
+           * abajo, para la venta ASISTIDA por personal). `TerminosB2BDirecto` es el componente correspondiente a ese allowlist — mismo cálculo,
+           * misma selección, SIN base comisionable del proveedor ni la bolsa de ganancia de servicios. El resumen corto queda como respaldo
+           * defensivo si `terminos` no llegara por alguna razón.
+           */}
+          {vistaAliado?.terminos ? (
+            <div className="mt-3" data-testid="cotizacion-comision-aliado">
+              <TerminosB2BDirecto plan={vistaAliado.terminos} previa />
+            </div>
+          ) : vistaAliado?.aliado && (
+            <p className="mt-2 rounded-lg bg-gray-50 p-2 text-xs text-gray-700" data-testid="cotizacion-comision-aliado">
+              Tu comisión: <b data-testid="cotizacion-comision-valor">{formatMonedaDocumento(vistaAliado.aliado.comision, moneda)}</b> ({vistaAliado.aliado.comisionEstado === "descontada" ? "descontada del precio" : "pendiente, se liquida aparte"}) · Total que paga el cliente: <b data-testid="cotizacion-total-exigible">{formatMonedaDocumento(vistaAliado.aliado.totalExigible, moneda)}</b>
+            </p>
+          )}
+        </div>
+      )}
+
       {/* Cliente */}
-      {esCot && (
+      {esCot && !soloPreview && (
         <fieldset className="rounded-xl border border-gray-200 p-4" data-testid="datos-cliente-cotizacion">
           <legend className="px-1 text-sm font-semibold text-gray-700">{esAliadoCot ? "Datos de tu cliente" : "Tus datos de contacto"}</legend>
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
@@ -749,18 +812,6 @@ export function ProgramaReservaForm({
             <div><label className={lbl}>Teléfono{esAliadoCot ? "" : " *"}</label><Input aria-label="Teléfono del cliente" value={cliente.telefono} onChange={(e) => setCliente({ ...cliente, telefono: e.target.value })} /></div>
             <div><label className={lbl}>Correo{esAliadoCot ? "" : " *"}</label><Input aria-label="Correo del cliente" value={cliente.email} onChange={(e) => setCliente({ ...cliente, email: e.target.value })} /></div>
           </div>
-          {esAliadoCot && (
-            <div className="mt-3 text-sm" data-testid="cotizacion-modalidad">
-              <div className="mb-1 text-xs font-medium text-gray-600">¿Cómo cotizas? (obligatorio)</div>
-              <label className="mr-4 inline-flex items-center gap-1"><input type="radio" name="modoCotizacion" checked={modoCompra === "comisionable"} onChange={() => setModoCompra("comisionable")} /> PVP (el cliente paga el total; tu comisión queda pendiente)</label>
-              <label className="inline-flex items-center gap-1"><input type="radio" name="modoCotizacion" checked={modoCompra === "neta"} onChange={() => setModoCompra("neta")} /> NETO (se descuenta tu comisión)</label>
-              {vistaAliado?.aliado && (
-                <p className="mt-2 rounded-lg bg-gray-50 p-2 text-xs text-gray-700" data-testid="cotizacion-comision-aliado">
-                  Tu comisión: <b data-testid="cotizacion-comision-valor">{formatMonedaDocumento(vistaAliado.aliado.comision, moneda)}</b> ({vistaAliado.aliado.comisionEstado === "descontada" ? "descontada del precio" : "pendiente, se liquida aparte"}) · Total que paga el cliente: <b data-testid="cotizacion-total-exigible">{formatMonedaDocumento(vistaAliado.aliado.totalExigible, moneda)}</b>
-                </p>
-              )}
-            </div>
-          )}
         </fieldset>
       )}
       <fieldset hidden={esCot} className="rounded-xl border border-gray-200 p-4">
@@ -983,9 +1034,23 @@ export function ProgramaReservaForm({
           )}
         </div>
       )}
-      <Button type="submit" disabled={pending || !!cambioVigente || !!cambioComisionVigente || !!contratoIncompleto || (!!precarga?.cambio && !reconfirmado)} style={{ backgroundColor: "var(--brand-primary)" }}>
-        {pending ? (esCot ? "Guardando…" : "Generando…") : esCot ? "Guardar cotización" : "Generar reserva"}
-      </Button>
+      {/*
+       * #461 (corrección Codex, dic-2026 — ronda 2, item 2): en `soloPreview` nunca se guarda ni se reserva nada — el botón final se reemplaza por
+       * un enlace que lleva la MISMA selección (categoría/salida/hotel/habitaciones/niños/infantes/servicios/modalidad) a la cotización real por la
+       * URL (`hrefCotizarConSeleccion`), que solo siembra el estado inicial del formulario — el servidor revalida/recalcula todo igual que siempre.
+       * Color en el MISMO `style` inline que el fondo (nunca la utilidad `text-white`): un estilo en línea siempre gana sobre cualquier regla de
+       * hoja de estilos (incluida `.raiz :where(a)` del portal), así este enlace es legible sin importar si este formulario se renderiza dentro
+       * del tema "vidrio" del portal o en el dashboard interno plano.
+       */}
+      {soloPreview ? (
+        <a href={hrefCotizarConSeleccion()} className="inline-flex items-center justify-center rounded-lg px-4 py-2.5 text-sm font-semibold" style={{ backgroundColor: "var(--brand-primary)", color: "#FFFFFF" }} data-testid="continuar-cotizar-con-seleccion">
+          Cotizar este programa para un cliente →
+        </a>
+      ) : (
+        <Button type="submit" disabled={pending || !!cambioVigente || !!cambioComisionVigente || !!contratoIncompleto || (!!precarga?.cambio && !reconfirmado)} style={{ backgroundColor: "var(--brand-primary)" }}>
+          {pending ? (esCot ? "Guardando…" : "Generando…") : esCot ? "Guardar cotización" : "Generar reserva"}
+        </Button>
+      )}
     </form>
   );
 }

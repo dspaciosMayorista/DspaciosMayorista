@@ -21,7 +21,7 @@ const MINIMOS: Record<string, string> = {
   // `InteresCotizacionPrograma` (renderizado por la ruta compartida cuando estado==='abierta') importa estáticamente el archivo GIGANTE de Server
   // Actions de reservar — fuera de alcance de esta prueba (no se ejercita el botón «Me interesa» en sí, ya cubierto en otra parte): se stubea solo
   // el export que necesita, para no arrastrar sus dependencias pesadas al harness.
-  "@/app/(dashboard)/dashboard/reservar/actions": "export async function registrarInteresCotizacionPrograma() { return { ok: true, estado: 'registrado' }; }",
+  "@/app/(dashboard)/dashboard/reservar/actions": "export async function registrarInteresCotizacionPrograma() { return { ok: true, estado: 'registrado', origen: 'visitante' }; } export async function resolverOrigenInteresCotizacionPrograma() { return 'visitante'; }",
 };
 registerHooks({
   resolve(specifier, context, nextResolve) {

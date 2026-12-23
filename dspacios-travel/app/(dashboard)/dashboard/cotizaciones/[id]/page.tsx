@@ -4,7 +4,7 @@ import { notFound } from "next/navigation";
 import Link from "next/link";
 import { Button } from "@/components/ui/button";
 import { ResponsiveTableShell } from "@/components/ui/ResponsiveTableShell";
-import { formatMoneda, formatFechaLarga } from "@/lib/utils";
+import { formatMoneda, formatMonedaDocumento, formatFechaLarga } from "@/lib/utils";
 import CondicionesPanel from "@/components/cotizacion/CondicionesPanel";
 import { condicionesParaUI, type FilaCondicionRowUI } from "@/lib/cotizacion/condicionesParaUI";
 import { CotizacionAcciones } from "./CotizacionAcciones";
@@ -172,6 +172,25 @@ export default async function CotizacionDetallePage({
   const { data: interesPrograma } = (esPrograma && process.env.SUPABASE_SERVICE_ROLE_KEY
     ? await (createAdminClient() as unknown as { from: (t: string) => { select: (c: string) => { eq: (a: string, b: number) => { maybeSingle: () => Promise<{ data: { creado_en: string; mensaje: string | null } | null }> } } } })
         .from("cotizacion_programa_intereses").select("creado_en, mensaje").eq("cotizacion_id", c.id).maybeSingle()
+    : { data: null });
+  // #461 (corrección Codex, dic-2026, item 5): el plan B2B de un programa (`payload.b2bAsistido` — `aliado_id`/`modo_compra`/`comision`/`total_exigible`/
+  // `origen`/`asistido_por.rol`) tiene una forma MÁS CHICA que `PlanB2BCotizacion` (sin `pvp`/`impuesto`/`base`/`pct`/`aliado_nombre`): `leerPlanB2BDePayload`
+  // (gateada a `esCarrito` más abajo) no lo cubre, así que el detalle interno NUNCA mostraba quién era el aliado ni su modalidad para una cotización de
+  // programa — el único indicio visible era el aviso genérico de "interés" (ver más abajo). Se resuelve aparte, con la identidad REAL del catálogo
+  // `aliados` (nunca un nombre de texto libre guardado por el navegador) — `origen: "aliado_directo"` es el ÚNICO valor que escribe hoy el flujo de
+  // cotización personalizada de programas (`guardarCotizacionPrograma`/`reservarProgramaInterno`): no existe todavía un camino "asistida" para
+  // programas, así que no se inventa esa rama aquí.
+  const planB2BPrograma = esPrograma ? ((c.payload as { b2bAsistido?: { aliado_id?: number; modo_compra?: string; comision?: number; total_exigible?: number; origen?: string; asistido_por?: { rol?: string } } } | null)?.b2bAsistido ?? null) : null;
+  const { data: aliadoProgramaDirecto } = (planB2BPrograma?.origen === "aliado_directo" && planB2BPrograma.aliado_id != null && process.env.SUPABASE_SERVICE_ROLE_KEY
+    ? await createAdminClient().from("aliados").select("nombre, tipo").eq("id", planB2BPrograma.aliado_id).maybeSingle()
+    : { data: null as { nombre: string; tipo: string } | null });
+  // Solicitud de confirmación EXPLÍCITA (RPC `solicitar_contrato_cotizacion`, vigente = no reemplazada/cancelada): distinta de "cotizó con su plan B2B
+  // congelado" — un aliado puede guardar una cotización y nunca pedir que se le confirme. La tabla es nueva (323), sin tipo en `types/database.ts`.
+  // `mensaje` (376): lo que el aliado escribió al pedir — antes se perdía porque solo se llamaba el overload de 2 argumentos (323); `null` en
+  // solicitudes de antes de la 376 o sin mensaje escrito.
+  const { data: solicitudProgramaDirecto } = (esPrograma && process.env.SUPABASE_SERVICE_ROLE_KEY
+    ? await (createAdminClient() as unknown as { from: (t: string) => { select: (c: string) => { eq: (a: string, b: number) => { eq: (a: string, b: string) => { maybeSingle: () => Promise<{ data: { creado_en: string; notificados: number; mensaje: string | null } | null }> } } } } })
+        .from("cotizacion_solicitudes_contrato").select("creado_en, notificados, mensaje").eq("cotizacion_id", c.id).eq("estado", "solicitada").maybeSingle()
     : { data: null });
   // Abierta con la salida ya pasada (día de negocio de Bogotá): no se continúa ni se convierte; se muestra como tal en vez de «abierta».
   const salidaPasada = abiertaConSalidaPasada(c, hoyBogota());
@@ -550,7 +569,41 @@ export default async function CotizacionDetallePage({
         />
       )}
 
-      {interesPrograma && (
+      {/*
+       * #461 (corrección Codex, dic-2026, item 5): dos avisos DISTINTOS para dos cosas distintas, nunca el mismo bloque para ambas.
+       * `solicitudProgramaDirecto` = un ALIADO IDENTIFICADO (sesión propia, dueño verificado de esta cotización) pidió confirmar — la
+       * MISMA solicitud que dispara el aviso "Solicitud de contrato de un aliado" (nunca "visitante"; ver `registrarInteresCotizacionPrograma`
+       * en `reservar/actions.ts`, que ahora distingue esto de un clic anónimo en "Me interesa" ANTES de decidir a qué mecanismo delegar).
+       * `interesPrograma` = interés genuinamente anónimo (sin sesión, o con sesión de alguien que NO es el dueño de esta cotización) — se
+       * sigue mostrando igual que siempre, SOLO cuando no hay una solicitud identificada que ya lo explique mejor.
+       */}
+      {solicitudProgramaDirecto && (
+        <div className="mt-8 rounded-xl border border-sky-200 bg-sky-50 p-4" data-testid="solicitud-b2b-directa">
+          <p className="text-sm font-semibold text-sky-800">
+            {aliadoProgramaDirecto ? `${aliadoProgramaDirecto.nombre} (${aliadoProgramaDirecto.tipo === "agencia" ? "Agencia" : "Freelance"})` : "Un aliado"} pidió confirmar esta cotización
+          </p>
+          <p className="mt-1 text-xs text-sky-700">
+            {new Date(solicitudProgramaDirecto.creado_en).toLocaleString("es-CO", { timeZone: "America/Bogota", dateStyle: "long", timeStyle: "short" })}
+          </p>
+          {planB2BPrograma && (
+            <p className="mt-2 text-sm text-gray-800">
+              Modalidad: <strong>{planB2BPrograma.modo_compra === "neta" ? "NETO (comisión descontada)" : "PVP (comisión pendiente)"}</strong>
+              {/* #461 (corrección Codex, dic-2026 — ronda 2, item 3): USD con centavos (ej. participación de 7,50) se muestra EXACTA — `formatMoneda`
+                  redondea el USD al dólar entero (mismo criterio que `TerminosB2BAsistido`/`TerminosB2BDirecto`). */}
+              {typeof planB2BPrograma.comision === "number" && (
+                <> · Comisión del aliado: <strong>{String(c.moneda).toUpperCase() === "USD" && !Number.isInteger(planB2BPrograma.comision) ? formatMonedaDocumento(planB2BPrograma.comision, c.moneda ?? "COP") : formatMoneda(planB2BPrograma.comision, c.moneda ?? "COP")}</strong></>
+              )}
+            </p>
+          )}
+          {/* #461 (corrección Codex, dic-2026 — ronda 3, item 1): el mensaje que el aliado escribió al pedir confirmar (migración 376) — antes se perdía. */}
+          {solicitudProgramaDirecto.mensaje && (
+            <p className="mt-2 whitespace-pre-line text-sm text-gray-800" data-testid="solicitud-b2b-directa-mensaje">
+              {solicitudProgramaDirecto.mensaje}
+            </p>
+          )}
+        </div>
+      )}
+      {!solicitudProgramaDirecto && interesPrograma && (
         <div className="mt-8 rounded-xl border border-emerald-200 bg-emerald-50 p-4" data-testid="interes-cotizacion">
           <p className="text-sm font-semibold text-emerald-800">El visitante expresó interés en esta cotización</p>
           <p className="mt-1 text-xs text-emerald-700">

@@ -46,9 +46,13 @@ export default async function ProgramaVitrinaPage({ params }: { params: Promise<
     rol = perfil?.rol ?? null;
   }
   const esInterno = !!rol && ["superadmin", "operaciones", "gerencia", "administracion", "venta"].includes(rol);
-  const puedeReservar = !!rol && ["superadmin", "operaciones", "gerencia", "administracion", "venta", "agencia", "freelance"].includes(rol);
   // #355 — enlace a la vista de comisión B2B (solo agencia/freelance autenticados: ver `/portal/b2b/programas/[id]`).
   const esAliadoPrograma = rol === "agencia" || rol === "freelance";
+  // #461 (corrección Codex, dic-2026, item 2): "Reservar este programa" solo para personal interno. Antes también se mostraba a
+  // agencia/freelance (`puedeReservar` los incluía) y esa ruta (`/tarifario/programa/[id]/reservar`) redirige a los aliados al MISMO
+  // destino que "Cotizar este programa" (`/portal/b2b/programas/[id]/cotizar`) — dos botones para la misma acción, confundiendo a un
+  // aliado sobre si "reserva" directamente un contrato (no lo hace: solo el personal interno reserva).
+  const puedeReservar = esInterno;
 
   const det = await getProgramaDetalle(sb, id);
   if (!det) notFound();

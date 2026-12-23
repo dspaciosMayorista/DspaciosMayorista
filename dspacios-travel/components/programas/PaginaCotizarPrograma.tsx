@@ -10,8 +10,20 @@ import { esModoHotel, estadoItinerario, nochesIncluidasPrograma } from "@/lib/pr
 import { programaVisibleEnPublico } from "@/lib/programas/destinoFijo";
 import { formatFecha } from "@/lib/utils";
 import { ProgramaReservaForm, type CategoriaReserva } from "@/app/(dashboard)/dashboard/reservar/programa/[id]/ProgramaReservaForm";
+import { seleccionDesdeSearchParams } from "@/lib/programas/seleccionPreviaUrl";
 
-export async function PaginaCotizarPrograma({ id, contexto }: { id: number; contexto: "publico" | "aliado" }) {
+export async function PaginaCotizarPrograma({
+  id,
+  contexto,
+  soloPreview = false,
+  searchParams,
+}: {
+  id: number;
+  contexto: "publico" | "aliado";
+  /** #461 (corrección Codex, dic-2026 — ronda 2, item 2): vista previa de comisión de un aliado — mismo formulario completo, sin cliente ni guardar. */
+  soloPreview?: boolean;
+  searchParams?: Record<string, string | string[] | undefined>;
+}) {
   if (!Number.isInteger(id) || id <= 0) notFound();
   const sb = await createClient();
   const det = await getProgramaDetalle(sb, id);
@@ -46,7 +58,7 @@ export async function PaginaCotizarPrograma({ id, contexto }: { id: number; cont
       {/* #461 (corrección): la ficha real del programa es la pública (`/tarifario/programa/[id]`), igual para el aliado — ahí ya está el botón "Cotizar" que trae aquí. Antes el aliado
           volvía a la vista previa de comisión (`/portal/b2b/programas/[id]`, cubre solo 2 de 3 estructuras de precio y confunde "sin configurar" con "no soportada"), no a la ficha. */}
       <Link href={`/tarifario/programa/${id}`} className="text-sm text-gray-400 hover:text-gray-700">← Ver programa</Link>
-      <h1 className="mt-2 text-2xl font-semibold text-gray-900">Cotizar · {det.programa.nombre}</h1>
+      <h1 className="mt-2 text-2xl font-semibold text-gray-900">{soloPreview ? "Comisión de" : "Cotizar ·"} {det.programa.nombre}</h1>
       <p className="mb-6 text-sm text-gray-500">
         {det.programa.subtitulo ?? ""}{det.programa.dias ? ` · ${det.programa.dias} días / ${det.programa.noches ?? ""} noches` : ""} · {det.programa.moneda}
       </p>
@@ -82,6 +94,8 @@ export async function PaginaCotizarPrograma({ id, contexto }: { id: number; cont
           aliados={[]}
           blackouts={det.blackouts}
           errorItinerarioPrograma={estadoItinerario(det.dias, det.programa.dias ?? null).mensaje}
+          soloPreview={soloPreview}
+          seleccionInicial={seleccionDesdeSearchParams(searchParams)}
         />
       )}
     </div>

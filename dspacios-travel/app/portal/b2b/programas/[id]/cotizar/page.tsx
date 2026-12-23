@@ -5,9 +5,12 @@ import { PaginaCotizarPrograma } from "@/components/programas/PaginaCotizarProgr
 
 export const dynamic = "force-dynamic";
 
-export default async function CotizarProgramaAliado({ params }: { params: Promise<{ id: string }> }) {
+export default async function CotizarProgramaAliado({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<Record<string, string | string[] | undefined>> }) {
   const { id: idStr } = await params;
   const ctx = await resolverContextoPortal();
   if (ctx.estado !== "ok") return <PortalGate ctx={ctx} />;
-  return <PaginaCotizarPrograma id={Number(idStr)} contexto="aliado" />;
+  // #461 (corrección Codex, dic-2026 — ronda 2, item 2): la selección elegida en la vista previa de comisión (`/portal/b2b/programas/[id]`) llega
+  // aquí por la URL y solo siembra el estado inicial del formulario; se vuelve a validar/recalcular todo en el servidor igual que siempre.
+  const sp = await searchParams;
+  return <PaginaCotizarPrograma id={Number(idStr)} contexto="aliado" searchParams={sp} />;
 }
