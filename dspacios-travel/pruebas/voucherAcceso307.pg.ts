@@ -13,6 +13,7 @@
 // Lo único simulado: next/headers (el tarro de cookies de la "petición"),
 // next/cache, next/navigation y server-only (arnés de fecha de negocio). La
 // sesión, la RLS, los RPC y los triggers son los reales.
+import { exigirUrlLocalDesechable } from "./support/exigirPostgrestLocalDesechable.mjs";
 import { montar, escribir, clic, enviar, dom, botonConTexto } from "./support/fechaNegocioArnes.ts";
 import * as nodeModule from "node:module";
 import { test, after } from "node:test";
@@ -29,6 +30,7 @@ const SECRETO = process.env.PG206_JWT_SECRET ?? "";
 if (!DB || DB === "postgres" || !PGRST || !SECRETO) {
   throw new Error("Faltan PG206_BASE (desechable), PG206_POSTGREST y PG206_JWT_SECRET: usa supabase/scripts/test_206_app_rpc.sh.");
 }
+await exigirUrlLocalDesechable(PGRST, { prefijoVar: "PGRST", secreto: SECRETO });
 
 // ── Fronteras de Next que no existen fuera del servidor ───────────────────
 type Jar = Map<string, string>;

@@ -5,6 +5,7 @@
 //   MSYS_NO_PATHCONV=1 sh supabase/scripts/test_pg_local.sh pg127 plantilla127 PG127 pruebas/cierreGeneralSolicitud127.pg.ts
 // Hand arithmetic (NETA total 1.200.000 for 2 adults, markup 20 %): hotel 1.200.000 / 0,8 = 1.500.000 = 750.000 p.p.; included assistance 20.000 / 0,8 = 25.000 p.p.;
 //   bloqueo flight 400.000 / 0,8 = 500.000 p.p.  → bloqueo total (750.000 + 25.000 + 500.000) × 2 = 2.550.000 · porción total (750.000 + 25.000) × 2 = 1.550.000.
+import { exigirUrlLocalDesechable } from "./support/exigirPostgrestLocalDesechable.mjs";
 import { test, describe, mock, before } from "node:test";
 import assert from "node:assert/strict";
 import { createHmac } from "node:crypto";
@@ -17,6 +18,7 @@ const DB = process.env.PG127_BASE ?? "";
 const PGRST = process.env.PG127_POSTGREST ?? "";
 const SECRETO = process.env.PG127_JWT_SECRET ?? "";
 if (!CT || !DB || DB === "postgres" || !PGRST || !SECRETO) throw new Error("Faltan PG127_*: usa supabase/scripts/test_pg_local.sh.");
+await exigirUrlLocalDesechable(PGRST, { prefijoVar: "PGRST", secreto: SECRETO });
 
 type ResolveHook = (specifier: string, context: unknown, nextResolve: (specifier: string, context: unknown) => unknown) => unknown;
 const { registerHooks } = nodeModule as unknown as { registerHooks: (hooks: { resolve: ResolveHook }) => void };

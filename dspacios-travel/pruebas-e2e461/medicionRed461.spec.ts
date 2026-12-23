@@ -1,7 +1,8 @@
 // #461 (corrección Codex, dic-2026 — ronda 3, item 4) — Medición acotada de peticiones de red: prueba que la vista previa
 // B2B-directa NO hace polling (peticiones repetidas sin interacción) y que un cambio de selección dispara un número
 // acotado de llamadas (no una tormenta de requests por cada tecla).
-import { test, expect, type Page } from "@playwright/test";
+import { test, expect } from "./fixturesE2E461";
+import type { Page } from "@playwright/test";
 import { CRED } from "./credenciales461";
 
 const PROGRAMA_SALIDA = 3;

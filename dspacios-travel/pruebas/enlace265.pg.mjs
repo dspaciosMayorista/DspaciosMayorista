@@ -1,10 +1,12 @@
 // 265 — enlace CxP <-> línea de servicio por CLAVE ESTABLE: triggers, RPC financiera, correccion autorizada, FKs, permisos (SQL + PostgREST/HTTP reales).
 // Lo lanza supabase/scripts/test_265_enlace_cxp.sh (base local desechable).
+import { exigirUrlLocalDesechable } from "./support/exigirPostgrestLocalDesechable.mjs";
 import { createHmac, randomUUID } from "node:crypto";
 import { execFileSync } from "node:child_process";
 
 const { PG262_CONTENEDOR: CT, PG262_BASE: DB, PG262_POSTGREST: URL, PG262_JWT_SECRET: SECRETO } = process.env;
 if (!CT || !DB || !URL || !SECRETO) throw new Error("Faltan variables: usa supabase/scripts/test_265_enlace_cxp.sh");
+await exigirUrlLocalDesechable(URL, { prefijoVar: "PG262_POSTGREST", secreto: SECRETO });
 const b64 = (s) => Buffer.from(s).toString("base64url");
 const jwt = (p) => { const h = b64(JSON.stringify({ alg: "HS256", typ: "JWT" })), c = b64(JSON.stringify({ ...p, exp: Math.floor(Date.now() / 1000) + 3600 })); return `${h}.${c}.${createHmac("sha256", SECRETO).update(`${h}.${c}`).digest("base64url")}`; };
 const psql = (q, tolerar = false) => { try { return { ok: true, out: execFileSync("docker", ["exec", "-i", "-e", "PGPASSWORD=postgres", CT, "psql", "-h", "127.0.0.1", "-U", "supabase_admin", "-d", DB, "-X", "-q", "-t", "-A", "-v", "ON_ERROR_STOP=1"], { input: q, encoding: "utf8", stdio: ["pipe", "pipe", "pipe"] }).trim() }; } catch (e) { if (!tolerar) throw e; return { ok: false, out: String(e.stderr || e.message) }; } };

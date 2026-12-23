@@ -3,17 +3,14 @@
 // identidad exacta (share_token → id) y, si no existe, la prueba FALLA (nunca una rama "si existe... si no, aviso").
 import type { Locator } from "@playwright/test";
 import { expect } from "@playwright/test";
-
-function leer(nombre: string): string {
-  const v = process.env[nombre];
-  if (!v) throw new Error(`Falta ${nombre} — revisa que playwright.config.e2e461.ts cargue .env.local`);
-  return v;
-}
-const URL_BASE = leer("NEXT_PUBLIC_SUPABASE_URL");
-const SERVICE_KEY = leer("SUPABASE_SERVICE_ROLE_KEY");
+// R23-1 (auditoría de seguridad de pruebas): la URL/clave YA NO se leen de `.env.local` ni de `process.env`
+// directo — vienen EXCLUSIVAMENTE de `obtenerDestinoE2E461()`, que valida la lista de permitidos exacta y la
+// identidad en vivo del entorno desechable antes de que este archivo pueda construir ninguna petición.
+import { obtenerDestinoE2E461 } from "../pruebas/support/destinoE2E461.mjs";
 
 export async function restGet<T>(path: string): Promise<T> {
-  const r = await fetch(`${URL_BASE}${path}`, { headers: { apikey: SERVICE_KEY, Authorization: `Bearer ${SERVICE_KEY}` } });
+  const { url, serviceKey } = await obtenerDestinoE2E461();
+  const r = await fetch(`${url}${path}`, { headers: { apikey: serviceKey, Authorization: `Bearer ${serviceKey}` } });
   if (!r.ok) throw new Error(`PostgREST ${r.status} en ${path}: ${await r.text()}`);
   return (await r.json()) as T;
 }

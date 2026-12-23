@@ -7,12 +7,14 @@ import { createHmac } from "node:crypto";
 import { execFileSync } from "node:child_process";
 import { createClient } from "@supabase/supabase-js";
 import { guardarPerfilServidor as guardarReal, cargarContextoEdicion } from "../lib/portal/perfilEdicionServidor.ts";
+import { exigirUrlLocalDesechable } from "./support/exigirPostgrestLocalDesechable.mjs";
 
 const CT = process.env.PG283_CONTENEDOR ?? "";
 const DB = process.env.PG283_BASE ?? "";
 const URL_REST = process.env.PG283_POSTGREST ?? "";
 const SECRETO = process.env.PG283_JWT_SECRET ?? "";
 if (!CT.startsWith("pg283_") || !DB.startsWith("t283_") || !URL_REST || !SECRETO) throw new Error("Usa supabase/scripts/test_283_perfil_atomico.sh (base desechable).");
+await exigirUrlLocalDesechable(URL_REST, { prefijoVar: "PG283_POSTGREST", secreto: SECRETO });
 
 const b64u = (s: string) => Buffer.from(s).toString("base64url");
 const jwt = (role: string) => {

@@ -4,6 +4,7 @@
 //   · Adults Only with a minor is already covered by edadesHotelUnidadU1.pg.ts («Adults Only rechaza menores por su propia regla», same function, same migration set).
 // Only the session plumbing is simulated; tariffs are created/published with the real tariff actions. SOLO base LOCAL desechable; launch:
 //   MSYS_NO_PATHCONV=1 sh supabase/scripts/test_pg_local.sh pg304 plantilla304 PG263 pruebas/unidadTablaRechazosUsd2611.pg.ts supabase/migrations/20260601000303_*.sql … 311_*.sql
+import { exigirUrlLocalDesechable } from "./support/exigirPostgrestLocalDesechable.mjs";
 import { test, describe, mock, before } from "node:test";
 import assert from "node:assert/strict";
 import { createHmac } from "node:crypto";
@@ -16,6 +17,7 @@ const DB = process.env.PG263_BASE ?? "";
 const PGRST = process.env.PG263_POSTGREST ?? "";
 const SECRETO = process.env.PG263_JWT_SECRET ?? "";
 if (!DB || DB === "postgres" || !PGRST || !SECRETO) throw new Error("Faltan PG263_BASE (desechable), PG263_POSTGREST y PG263_JWT_SECRET: usa supabase/scripts/test_pg_local.sh (prefijo PG263).");
+await exigirUrlLocalDesechable(PGRST, { prefijoVar: "PGRST", secreto: SECRETO });
 
 type ResolveHook = (specifier: string, context: unknown, nextResolve: (specifier: string, context: unknown) => unknown) => unknown;
 const { registerHooks } = nodeModule as unknown as { registerHooks: (hooks: { resolve: ResolveHook }) => void };

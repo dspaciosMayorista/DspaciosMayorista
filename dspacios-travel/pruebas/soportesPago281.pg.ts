@@ -3,6 +3,7 @@
 // aliados de DISTINTAS agencias y de personal interno; la base (migraciones 001-281), la RLS y las funciones soporte_* son las reales.
 // Lo ÚNICO simulado: la sesión (auth.getUser) y Storage (en memoria, solo para observar qué bytes llegan, qué se borra y para inyectar fallos).
 // El comportamiento de un Storage real (límites, tipos, acceso) lo mide test_281_storage.sh con storage-api. SOLO base LOCAL desechable: la lanza test_281_acciones.sh.
+import { exigirUrlLocalDesechable } from "./support/exigirPostgrestLocalDesechable.mjs";
 import { test, describe, mock, before } from "node:test";
 import assert from "node:assert/strict";
 import { createHmac, createHash } from "node:crypto";
@@ -15,6 +16,7 @@ const DB = process.env.PG281A_BASE ?? "";
 const PGRST = process.env.PG281A_POSTGREST ?? "";
 const SECRETO = process.env.PG281A_JWT_SECRET ?? "";
 if (!DB || DB === "postgres" || !PGRST || !SECRETO) throw new Error("Faltan PG281A_BASE (desechable), PG281A_POSTGREST y PG281A_JWT_SECRET: usa supabase/scripts/test_281_acciones.sh.");
+await exigirUrlLocalDesechable(PGRST, { prefijoVar: "PGRST", secreto: SECRETO });
 
 type ResolveHook = (specifier: string, context: unknown, nextResolve: (specifier: string, context: unknown) => unknown) => unknown;
 const { registerHooks } = nodeModule as unknown as { registerHooks: (hooks: { resolve: ResolveHook }) => void };

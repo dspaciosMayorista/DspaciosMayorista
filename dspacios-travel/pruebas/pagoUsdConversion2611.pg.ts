@@ -4,6 +4,7 @@
 // Only the PRICING engine and the cookie/session plumbing are simulated (same harness as cotizacionAsistidaB2B102.pg.ts); the money rules, RLS, RPCs and triggers are the real ones.
 // SOLO base LOCAL desechable: launch with
 //   MSYS_NO_PATHCONV=1 sh supabase/scripts/test_pg_local.sh pg304 plantilla304 PG261 pruebas/pagoUsdConversion2611.pg.ts supabase/migrations/20260601000303_*.sql … 311_*.sql
+import { exigirUrlLocalDesechable } from "./support/exigirPostgrestLocalDesechable.mjs";
 import { test, describe, mock, before } from "node:test";
 import assert from "node:assert/strict";
 import { createHmac, randomUUID } from "node:crypto";
@@ -16,6 +17,7 @@ const DB = process.env.PG261_BASE ?? "";
 const PGRST = process.env.PG261_POSTGREST ?? "";
 const SECRETO = process.env.PG261_JWT_SECRET ?? "";
 if (!DB || DB === "postgres" || !PGRST || !SECRETO) throw new Error("Faltan PG261_BASE (desechable), PG261_POSTGREST y PG261_JWT_SECRET: usa supabase/scripts/test_pg_local.sh.");
+await exigirUrlLocalDesechable(PGRST, { prefijoVar: "PGRST", secreto: SECRETO });
 
 type ResolveHook = (specifier: string, context: unknown, nextResolve: (specifier: string, context: unknown) => unknown) => unknown;
 const { registerHooks } = nodeModule as unknown as { registerHooks: (hooks: { resolve: ResolveHook }) => void };

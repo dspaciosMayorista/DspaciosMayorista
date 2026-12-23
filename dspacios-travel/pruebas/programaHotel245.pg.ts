@@ -7,6 +7,7 @@
 // PostgREST real con un JWT `authenticated` de un usuario real de la base (RLS incluida).
 //
 // SOLO base LOCAL desechable. No corre en `npm run test:*`: la lanza supabase/scripts/test_245_app_programa_hotel.sh.
+import { exigirUrlLocalDesechable } from "./support/exigirPostgrestLocalDesechable.mjs";
 import { test, describe, mock, before, beforeEach } from "node:test";
 import assert from "node:assert/strict";
 import { createHmac } from "node:crypto";
@@ -21,6 +22,7 @@ const SECRETO = process.env.PG245_JWT_SECRET ?? "";
 if (!DB || DB === "postgres" || !PGRST || !SECRETO) {
   throw new Error("Faltan PG245_BASE (desechable), PG245_POSTGREST y PG245_JWT_SECRET: usa supabase/scripts/test_245_app_programa_hotel.sh.");
 }
+await exigirUrlLocalDesechable(PGRST, { prefijoVar: "PGRST", secreto: SECRETO });
 
 type ResolveHook = (specifier: string, context: unknown, nextResolve: (specifier: string, context: unknown) => unknown) => unknown;
 const { registerHooks } = nodeModule as unknown as { registerHooks: (hooks: { resolve: ResolveHook }) => void };

@@ -4,6 +4,7 @@
 // The suite exposes the exact persisted rows so the lead can RENDER the real documents (FIX-DOCS' structure) from them: set G4_OUT=<file.json> to dump them.
 // SOLO base LOCAL desechable: launch with
 //   MSYS_NO_PATHCONV=1 sh supabase/scripts/test_pg_local.sh pg304 plantilla304 PG262 pruebas/netoNinoGratisReal2611.pg.ts supabase/migrations/20260601000303_*.sql … 311_*.sql supabase/scripts/localreview/semilla_revision_125.sql
+import { exigirUrlLocalDesechable } from "./support/exigirPostgrestLocalDesechable.mjs";
 import { test, describe, mock, before } from "node:test";
 import assert from "node:assert/strict";
 import { createHmac } from "node:crypto";
@@ -17,6 +18,7 @@ const DB = process.env.PG262_BASE ?? "";
 const PGRST = process.env.PG262_POSTGREST ?? "";
 const SECRETO = process.env.PG262_JWT_SECRET ?? "";
 if (!DB || DB === "postgres" || !PGRST || !SECRETO) throw new Error("Faltan PG262_BASE (desechable), PG262_POSTGREST y PG262_JWT_SECRET: usa supabase/scripts/test_pg_local.sh.");
+await exigirUrlLocalDesechable(PGRST, { prefijoVar: "PGRST", secreto: SECRETO });
 
 type ResolveHook = (specifier: string, context: unknown, nextResolve: (specifier: string, context: unknown) => unknown) => unknown;
 const { registerHooks } = nodeModule as unknown as { registerHooks: (hooks: { resolve: ResolveHook }) => void };

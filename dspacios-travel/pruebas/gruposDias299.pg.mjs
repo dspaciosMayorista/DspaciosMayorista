@@ -2,10 +2,12 @@
 // Usa EL MISMO cálculo del panel (planPropuesta → payloadFilas, planActivacion → payloadHabilitaciones, planVolver →
 // payloadVolver), reabre desde Postgres, prueba los permisos por rol y la comprobación diferida de empates al
 // confirmar una escritura directa por la API, y cuenta solicitudes.
+import { exigirUrlLocalDesechable } from "./support/exigirPostgrestLocalDesechable.mjs";
 import { createHmac } from "node:crypto";
 import { execSync } from "node:child_process";
 
 const URL = process.env.T299_URL, SECRETO = process.env.T299_SECRETO, SQL = process.env.T299_SQL;
+await exigirUrlLocalDesechable(URL, { prefijoVar: "T299_URL", secreto: SECRETO });
 const b64 = (s) => Buffer.from(s).toString("base64url");
 const jwt = (p) => {
   const h = b64(JSON.stringify({ alg: "HS256", typ: "JWT" }));

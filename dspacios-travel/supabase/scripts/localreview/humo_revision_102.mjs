@@ -4,10 +4,13 @@
 import { readFileSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { chromium } from "@playwright/test";
+// R23-1 (auditoría de seguridad de pruebas): el argumento posicional de URL aceptaba CUALQUIER
+// http(s) sin validar.
+import { exigirAppLocal } from "./exigirLocalreviewLocal.mjs";
 
 const cfg = JSON.parse(readFileSync(`${process.env.LOCALAPPDATA}/dspacios-local-revision/config.json`, "utf8"));
 const OUT = process.argv[2]; mkdirSync(OUT, { recursive: true });
-const APP = process.argv[3]?.startsWith("http") ? process.argv[3] : "http://127.0.0.1:3070";
+const APP = exigirAppLocal(process.argv[3]?.startsWith("http") ? process.argv[3] : "http://127.0.0.1:3070").toString().replace(/\/$/, "");
 const SUPA = "http://127.0.0.1:54370";
 const REF = new URL(SUPA).hostname.split(".")[0];
 let fallos = 0;

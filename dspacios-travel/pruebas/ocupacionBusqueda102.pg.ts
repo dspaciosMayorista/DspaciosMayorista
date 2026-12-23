@@ -3,6 +3,7 @@
 //   computarReserva (motor de la tarjeta interna y de la reserva) para comprobar que los tres dan el MISMO valor.
 // Lo ÚNICO simulado: la sesión (auth.getUser; el cliente "de sesión" es un cliente PostgREST real con JWT `authenticated`) y efectos laterales ajenos.
 // SOLO base LOCAL desechable. No corre en `npm run test:*`: la lanza supabase/scripts/test_102_ocupacion.sh (variables PG102_*).
+import { exigirUrlLocalDesechable } from "./support/exigirPostgrestLocalDesechable.mjs";
 import { test, describe, mock, before, after } from "node:test";
 import assert from "node:assert/strict";
 import { createHmac } from "node:crypto";
@@ -17,6 +18,7 @@ const SECRETO = process.env.PG102_JWT_SECRET ?? "";
 if (!DB || DB === "postgres" || !PGRST || !SECRETO) {
   throw new Error("Faltan PG102_BASE (desechable), PG102_POSTGREST y PG102_JWT_SECRET: usa supabase/scripts/test_102_ocupacion.sh.");
 }
+await exigirUrlLocalDesechable(PGRST, { prefijoVar: "PGRST", secreto: SECRETO });
 
 type ResolveHook = (specifier: string, context: unknown, nextResolve: (specifier: string, context: unknown) => unknown) => unknown;
 const { registerHooks } = nodeModule as unknown as { registerHooks: (hooks: { resolve: ResolveHook }) => void };

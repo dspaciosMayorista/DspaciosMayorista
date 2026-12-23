@@ -2,6 +2,7 @@
 //   generarTarifario → buscarReceptivos → crearSolicitudReserva (cotización) → convertirCotizacionCarrito → ventas / contrato_items / cuentas_por_pagar.
 // Lo ÚNICO simulado: la sesión (auth.getUser; el cliente de sesión es PostgREST real con JWT `authenticated`), la numeración (RPC real) y dos efectos laterales ajenos.
 // SOLO base LOCAL desechable. Lo lanza supabase/scripts/test_262_venta_alcance.sh.
+import { exigirUrlLocalDesechable } from "./support/exigirPostgrestLocalDesechable.mjs";
 import { test, describe, mock, before } from "node:test";
 import assert from "node:assert/strict";
 import { createHmac, createHash } from "node:crypto";
@@ -15,6 +16,7 @@ const DB = process.env.PG262_BASE ?? "";
 const PGRST = process.env.PG262_POSTGREST ?? "";
 const SECRETO = process.env.PG262_JWT_SECRET ?? "";
 if (!CT || !DB || DB === "postgres" || !PGRST || !SECRETO) throw new Error("Faltan PG262_*: usa supabase/scripts/test_262_venta_alcance.sh.");
+await exigirUrlLocalDesechable(PGRST, { prefijoVar: "PGRST", secreto: SECRETO });
 
 type ResolveHook = (specifier: string, context: unknown, nextResolve: (specifier: string, context: unknown) => unknown) => unknown;
 const { registerHooks } = nodeModule as unknown as { registerHooks: (hooks: { resolve: ResolveHook }) => void };

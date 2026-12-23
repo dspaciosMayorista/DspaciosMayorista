@@ -1,27 +1,22 @@
-// #461 (corrección Codex, dic-2026 — ronda 7) — Regla EXPLÍCITA del dueño: los destinatarios del aviso
-// `solicitud_contrato` se resuelven AUTOMÁTICAMENTE (migración 378), SIN depender de `config_solicitudes`:
-// todo usuario activo con rol 'venta' del MISMO tenant de la cotización + todo usuario activo con rol
-// 'superadmin' (global). Verificado contra PostgREST REAL (el entorno desechable dspacios461disposable), con
-// los fixtures reales venta1/venta2/superadmin/venta.inactivo/venta.minorista (ver .env.e2e461 — mismo patrón
-// que agencia/freelance/staff). Cubre AMBOS overloads de `solicitar_contrato_cotizacion`.
+// #461 (corrección Codex, dic-2026 — ronda 7, re-clasificado en R23-1) — Regla EXPLÍCITA del dueño: los
+// destinatarios del aviso `solicitud_contrato` se resuelven AUTOMÁTICAMENTE (migración 378), SIN depender
+// de `config_solicitudes`: todo usuario activo con rol 'venta' del MISMO tenant de la cotización + todo
+// usuario activo con rol 'superadmin' (global). Verificado contra PostgREST REAL (el entorno desechable
+// dspacios461disposable), con los fixtures reales venta1/venta2/superadmin/venta.inactivo/venta.minorista
+// (ver .env.e2e461 — mismo patrón que agencia/freelance/staff). Cubre AMBOS overloads de
+// `solicitar_contrato_cotizacion`.
+//
+// R23-1 (auditoría de seguridad de pruebas): renombrado de `.test.ts` a `.integracion461.ts` para que
+// `npm run test:unit` (glob `pruebas/**/*.test.ts`, SIN credenciales/entorno real) NUNCA lo descubra — este
+// archivo escribe filas reales contra PostgREST. Se corre EXCLUSIVAMENTE con `npm run test:integracion:461`
+// (ver package.json), y su destino YA NO viene de `.env.local` sino de `obtenerDestinoE2E461()` (lista de
+// permitidos exacta `http://127.0.0.1:54321` + verificación de identidad en vivo) — nunca owner TEST/producción.
 import { test, before } from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { obtenerDestinoE2E461 } from "./support/destinoE2E461.mjs";
 
-function leerEnvLocal(): Record<string, string> {
-  const texto = readFileSync(new URL("../.env.local", import.meta.url), "utf8");
-  const out: Record<string, string> = {};
-  for (const linea of texto.split(/\r?\n/)) {
-    const m = linea.match(/^([A-Z0-9_]+)=(.*)$/);
-    if (m) out[m[1]] = m[2];
-  }
-  return out;
-}
-
-const ENV = leerEnvLocal();
-const URL_BASE = ENV.NEXT_PUBLIC_SUPABASE_URL;
-const SERVICE_KEY = ENV.SUPABASE_SERVICE_ROLE_KEY;
-assert.ok(URL_BASE && SERVICE_KEY, "faltan credenciales en .env.local — no se puede probar contra PostgREST real");
+let URL_BASE: string;
+let SERVICE_KEY: string;
 
 async function rest<T>(path: string, init: RequestInit & { prefer?: string } = {}): Promise<{ status: number; body: T }> {
   const { prefer, ...resto } = init;
@@ -39,6 +34,10 @@ let actorId: string;
 const idDe: Record<string, string> = {};
 
 before(async () => {
+  const destino = await obtenerDestinoE2E461();
+  URL_BASE = destino.url;
+  SERVICE_KEY = destino.serviceKey;
+
   const { body: agencia } = await rest<Array<{ id: string; aliado_id: number }>>(`/rest/v1/usuarios?email=eq.${AGENCIA_EMAIL}&select=id,aliado_id`);
   assert.equal(agencia.length, 1);
   actorId = agencia[0].id;

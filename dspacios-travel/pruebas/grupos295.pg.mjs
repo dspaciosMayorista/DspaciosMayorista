@@ -1,9 +1,11 @@
 // #43/#60 incremento 3 — RPC grupos_dias_* por HTTP contra PostgREST local (la lanza
 // supabase/scripts/test_295_postgrest.sh). Por rol: una solicitud por operación, permisos, PT409 → 409.
+import { exigirUrlLocalDesechable } from "./support/exigirPostgrestLocalDesechable.mjs";
 import { createHmac } from "node:crypto";
 import { execSync } from "node:child_process";
 
 const URL = process.env.T293_URL, SECRETO = process.env.T293_SECRETO, SQL = process.env.T293_SQL;
+await exigirUrlLocalDesechable(URL, { prefijoVar: "T293_URL", secreto: SECRETO });
 const b64 = (s) => Buffer.from(s).toString("base64url");
 const jwt = (p) => {
   const h = b64(JSON.stringify({ alg: "HS256", typ: "JWT" }));

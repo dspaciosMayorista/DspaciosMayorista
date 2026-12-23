@@ -4,9 +4,13 @@
 // B2B-directa real → ve el texto HONESTO (reutiliza `textoResultado`, nunca "Avisamos" sin destinatarios reales)
 // → el destinatario real (venta1, migración 378) ve el aviso en su propia campana. No es parte de la suite
 // permanente — un archivo puntual para esta corrida de cierre.
-import { test, expect } from "@playwright/test";
+import { test, expect, restringirContexto } from "./fixturesE2E461";
 import { CRED } from "./credenciales461";
 import { solicitudesDeContrato, cotizacionPorToken } from "./apiAuxiliar461";
+// R23-1 (auditoría de seguridad de pruebas): este archivo hacía un `fetch` directo contra
+// `process.env.NEXT_PUBLIC_SUPABASE_URL`/`SUPABASE_SERVICE_ROLE_KEY` (config de la app real,
+// no validada) — ahora toma URL/clave EXCLUSIVAMENTE de `obtenerDestinoE2E461()`.
+import { obtenerDestinoE2E461 } from "../pruebas/support/destinoE2E461.mjs";
 
 const PROGRAMA_SALIDA = 3;
 
@@ -69,8 +73,9 @@ test("cierre: solicitud B2B-directa real → texto honesto reutilizado → el de
   const cot = await cotizacionPorToken(token!);
   // `cotizacionPorToken` no trae `codigo` (no lo necesitaba el resto de la suite) — se lee aquí directo, solo
   // para este archivo puntual, sin tocar el helper compartido.
-  const r = await fetch(`${process.env.NEXT_PUBLIC_SUPABASE_URL}/rest/v1/cotizaciones?id=eq.${cot.id}&select=codigo`, {
-    headers: { apikey: process.env.SUPABASE_SERVICE_ROLE_KEY!, Authorization: `Bearer ${process.env.SUPABASE_SERVICE_ROLE_KEY}` },
+  const { url: destinoUrl, serviceKey: destinoServiceKey } = await obtenerDestinoE2E461();
+  const r = await fetch(`${destinoUrl}/rest/v1/cotizaciones?id=eq.${cot.id}&select=codigo`, {
+    headers: { apikey: destinoServiceKey, Authorization: `Bearer ${destinoServiceKey}` },
   });
   const [{ codigo }] = (await r.json()) as Array<{ codigo: string }>;
   const solicitudes = await solicitudesDeContrato(cot.id);
@@ -79,6 +84,7 @@ test("cierre: solicitud B2B-directa real → texto honesto reutilizado → el de
 
   // El destinatario real (venta1, mismo tenant) ve el aviso en SU propia campana — sondearAvisos real, no un mock.
   const ctxVenta = await browser.newContext();
+  await restringirContexto(ctxVenta);
   const ventaPage = await ctxVenta.newPage();
   await ventaPage.goto("/login", { waitUntil: "load" });
   await ventaPage.waitForTimeout(500);

@@ -10,7 +10,7 @@
 // "Ya habías solicitado este contrato..." (ya_solicitada — la cotización de prueba puede ya tener una solicitud
 // abierta de una corrida anterior). La AUSENCIA de un texto de error genérico NO basta — se exige la presencia
 // POSITIVA de uno de estos tres textos exactos, con la clase verde de éxito (nunca la roja de error).
-import { test, expect } from "@playwright/test";
+import { test, expect } from "./fixturesE2E461";
 import { CRED } from "./credenciales461";
 
 const TEXTO_EXITO = /Solicitud de contrato registrada\.|Actualizamos tu solicitud con los cambios de la cotización\.|Ya habías solicitado este contrato y la cotización no ha cambiado desde entonces\./;

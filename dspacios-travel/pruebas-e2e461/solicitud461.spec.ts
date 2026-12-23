@@ -2,7 +2,8 @@
 // `dspacios461disposable` (migrado hasta la 376, con las cuentas sintéticas preservadas agencia.e2e461 / freelance.e2e461 / staff.e2e461).
 // Build final de producción (`npm run build && npm run start -p 3100`), BUILD_ID en el manifiesto de evidencia aparte.
 // Credenciales en `.env.e2e461` (gitignorado) vía `credenciales461.ts` — nunca quemadas en este archivo revisable.
-import { test, expect, type Page, type Locator } from "@playwright/test";
+import { test, expect, restringirContexto } from "./fixturesE2E461";
+import type { Page, Locator } from "@playwright/test";
 import { CRED } from "./credenciales461";
 import { cotizacionPorToken, usuarioPorEmail, solicitudesDeContrato, interesesAnonimos, leerDesglose } from "./apiAuxiliar461";
 
@@ -113,6 +114,7 @@ test.describe("item 1 (ronda 4) — paridad financiera vista previa vs venta asi
 
     // 2) El personal interno asiste la MISMA selección para la MISMA agencia.
     const ctxStaff = await browser.newContext();
+    await restringirContexto(ctxStaff);
     const staffPage = await ctxStaff.newPage();
     await login(staffPage, CRED.staff);
     await irYEsperarHidratacion(staffPage, `/dashboard/reservar/programa/${PROGRAMA_FEE}`);
@@ -185,6 +187,7 @@ test.describe("item 2 (ronda 4) — solicitud B2B-directa: mensaje persistido y 
 
     // Un visitante ANÓNIMO en el MISMO enlace ve el copy de interés genérico, no el de confirmación B2B.
     const ctxAnon = await browser.newContext();
+    await restringirContexto(ctxAnon);
     const anonPage = await ctxAnon.newPage();
     await anonPage.goto(urlCot, { waitUntil: "load" });
     await anonPage.waitForTimeout(600);
@@ -216,6 +219,7 @@ test.describe("item 2 (ronda 4) — solicitud B2B-directa: mensaje persistido y 
 
     // El personal interno abre la cotización por su IDENTIDAD exacta (id numérico ya resuelto), nunca buscándola en una lista.
     const ctxStaff = await browser.newContext();
+    await restringirContexto(ctxStaff);
     const staffPage = await ctxStaff.newPage();
     await login(staffPage, CRED.staff);
     await irYEsperarHidratacion(staffPage, `/dashboard/cotizaciones/${cot.id}`);

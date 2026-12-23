@@ -11,15 +11,18 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 
 process.loadEnvFile(path.join(__dirname, ".env.e2e461"));
-// `.env.local` ya existe (gitignorado) con NEXT_PUBLIC_SUPABASE_URL/SUPABASE_SERVICE_ROLE_KEY — reutilizado para la
-// verificación de identidad por PostgREST real en `pruebas-e2e461/apiAuxiliar461.ts` (ronda 4, items 1/2).
-process.loadEnvFile(path.join(__dirname, ".env.local"));
+// R23-1 (auditoría de seguridad de pruebas): esta suite YA NO carga `.env.local` (el config de la
+// app real, que en otro contexto puede apuntar legítimamente a owner TEST/staging/producción).
+// La URL/clave de PostgREST para `apiAuxiliar461.ts` y los specs vienen EXCLUSIVAMENTE de
+// `obtenerDestinoE2E461()` (lista de permitidos exacta + identidad en vivo), validado una sola
+// vez en `globalSetup` antes de que corra cualquier test.
 
 const marcaTiempo = () => new Date().toISOString().replace(/[:.]/g, "-");
 const dirEvidencia = process.env.E2E461_EVIDENCIA_DIR ?? path.join(tmpdir(), "e2e461-evidencia", marcaTiempo());
 
 export default defineConfig({
   testDir: "./pruebas-e2e461",
+  globalSetup: "./pruebas-e2e461/globalSetupE2E461.ts",
   timeout: 45_000,
   retries: 0,
   workers: 1,

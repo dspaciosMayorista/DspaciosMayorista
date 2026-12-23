@@ -2,6 +2,7 @@
 //   crearSolicitudHotel (sin importes) → no se convierte pendiente → asignarNetaSolicitud (markup del paquete + inclusiones + vuelo) → convertirCotizacion → ventas / items / CxP / sillas / vuelos.
 // Lo ÚNICO simulado (igual que alcance262.pg.ts): la sesión (el cliente de sesión es PostgREST real con JWT `authenticated`), la numeración (RPC real) y efectos laterales ajenos.
 // SOLO base LOCAL desechable. Lo lanza supabase/scripts/test_270_e2e.sh.
+import { exigirUrlLocalDesechable } from "./support/exigirPostgrestLocalDesechable.mjs";
 import { test, describe, mock, before } from "node:test";
 import assert from "node:assert/strict";
 import { createHmac } from "node:crypto";
@@ -14,6 +15,7 @@ const DB = process.env.PG270_BASE ?? "";
 const PGRST = process.env.PG270_POSTGREST ?? "";
 const SECRETO = process.env.PG270_JWT_SECRET ?? "";
 if (!CT || !DB || DB === "postgres" || !PGRST || !SECRETO) throw new Error("Faltan PG270_*: usa supabase/scripts/test_270_e2e.sh.");
+await exigirUrlLocalDesechable(PGRST, { prefijoVar: "PGRST", secreto: SECRETO });
 
 type ResolveHook = (specifier: string, context: unknown, nextResolve: (specifier: string, context: unknown) => unknown) => unknown;
 const { registerHooks } = nodeModule as unknown as { registerHooks: (hooks: { resolve: ResolveHook }) => void };

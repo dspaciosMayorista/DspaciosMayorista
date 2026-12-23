@@ -1,35 +1,26 @@
-// #461 (corrección Codex, dic-2026 — ronda 5) — Migraciones 376+377 verificadas contra PostgREST REAL (el entorno
-// desechable `dspacios461disposable`), NO contra un mock de Supabase. La 377 QUITA el default de `p_mensaje` del
-// overload de 3 argumentos (376) — sin tocar la 376 ya creada — para que PostgREST resuelva SIN AMBIGÜEDAD AMBAS
-// firmas: la llamada LEGACY de 2 argumentos (323, el caller real en `app/portal/b2b/cotizaciones/actions.ts`) y la
-// de 3 argumentos con mensaje (376). Cubre: ambas firmas exitosas, persistencia del mensaje, idempotencia cruzando
-// ambas firmas, y permisos (anon/authenticated bloqueados, service_role habilitado) para las dos. Crea/borra sus
-// propias cotizaciones de prueba (no toca las fixtures de programas 3/6 usadas por el resto de la suite E2E).
+// #461 (corrección Codex, dic-2026 — ronda 5, re-clasificado en R23-1) — Migraciones 376+377 verificadas
+// contra PostgREST REAL (el entorno desechable `dspacios461disposable`), NO contra un mock de Supabase. La
+// 377 QUITA el default de `p_mensaje` del overload de 3 argumentos (376) — sin tocar la 376 ya creada — para
+// que PostgREST resuelva SIN AMBIGÜEDAD AMBAS firmas: la llamada LEGACY de 2 argumentos (323, el caller real
+// en `app/portal/b2b/cotizaciones/actions.ts`) y la de 3 argumentos con mensaje (376). Cubre: ambas firmas
+// exitosas, persistencia del mensaje, idempotencia cruzando ambas firmas, y permisos (anon/authenticated
+// bloqueados, service_role habilitado) para las dos. Crea/borra sus propias cotizaciones de prueba (no toca
+// las fixtures de programas 3/6 usadas por el resto de la suite E2E).
 //
-// Requiere: entorno desechable arriba (ver docker ps dspacios461disposable) y `.env.local` con
-// NEXT_PUBLIC_SUPABASE_URL + SUPABASE_SERVICE_ROLE_KEY + NEXT_PUBLIC_SUPABASE_ANON_KEY. Si el entorno no está
-// arriba, cada test falla con un mensaje claro de conexión (nunca se salta en silencio).
+// R23-1 (auditoría de seguridad de pruebas): renombrado de `.test.ts` a `.integracion461.ts` para que
+// `npm run test:unit` (glob `pruebas/**/*.test.ts`, SIN credenciales/entorno real) NUNCA lo descubra — este
+// archivo escribe filas reales contra PostgREST. Se corre EXCLUSIVAMENTE con `npm run test:integracion:461`
+// (ver package.json), y su destino YA NO viene de `.env.local` sino de `obtenerDestinoE2E461()` (lista de
+// permitidos exacta `http://127.0.0.1:54321` + verificación de identidad en vivo) — nunca owner TEST/producción.
 import { test, before } from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { obtenerDestinoE2E461 } from "./support/destinoE2E461.mjs";
 
-function leerEnvLocal(): Record<string, string> {
-  const texto = readFileSync(new URL("../.env.local", import.meta.url), "utf8");
-  const out: Record<string, string> = {};
-  for (const linea of texto.split(/\r?\n/)) {
-    const m = linea.match(/^([A-Z0-9_]+)=(.*)$/);
-    if (m) out[m[1]] = m[2];
-  }
-  return out;
-}
+let URL_BASE: string;
+let SERVICE_KEY: string;
+let ANON_KEY: string;
 
-const ENV = leerEnvLocal();
-const URL_BASE = ENV.NEXT_PUBLIC_SUPABASE_URL;
-const SERVICE_KEY = ENV.SUPABASE_SERVICE_ROLE_KEY;
-const ANON_KEY = ENV.NEXT_PUBLIC_SUPABASE_ANON_KEY;
-assert.ok(URL_BASE && SERVICE_KEY && ANON_KEY, "faltan credenciales en .env.local — no se puede probar contra PostgREST real");
-
-async function rest<T>(path: string, init: RequestInit & { key: string; prefer?: string } = { key: SERVICE_KEY }): Promise<{ status: number; body: T }> {
+async function rest<T>(path: string, init: RequestInit & { key: string; prefer?: string }): Promise<{ status: number; body: T }> {
   const { key, prefer, ...resto } = init;
   const r = await fetch(`${URL_BASE}${path}`, {
     ...resto,
@@ -44,6 +35,11 @@ let aliadoId: number;
 let actorId: string;
 
 before(async () => {
+  const destino = await obtenerDestinoE2E461();
+  URL_BASE = destino.url;
+  SERVICE_KEY = destino.serviceKey;
+  ANON_KEY = destino.anonKey;
+
   const { status, body } = await rest<Array<{ id: string; aliado_id: number; rol: string; activo: boolean }>>(
     `/rest/v1/usuarios?email=eq.${AGENCIA_EMAIL}&select=id,aliado_id,rol,activo`,
     { key: SERVICE_KEY },

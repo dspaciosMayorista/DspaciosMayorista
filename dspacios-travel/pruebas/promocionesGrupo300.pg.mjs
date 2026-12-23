@@ -1,10 +1,12 @@
 // #43/#60 entrega 4 — migración 300 por HTTP contra PostgREST local (lo lanza test_300_postgrest.sh).
 // 1) Los SELECT EXACTOS de los cargadores (grupos + reglas incrustados) responden 200: la tabla de reglas, con FK a
 //    vigencias y a grupos, no vuelve ambigua la relación vigencias → grupos (PGRST201). 2) RPC por rol. 3) Solicitudes.
+import { exigirUrlLocalDesechable } from "./support/exigirPostgrestLocalDesechable.mjs";
 import { createHmac } from "node:crypto";
 import { execSync } from "node:child_process";
 
 const URL = process.env.T300_URL, SECRETO = process.env.T300_SECRETO, SQL = process.env.T300_SQL;
+await exigirUrlLocalDesechable(URL, { prefijoVar: "T300_URL", secreto: SECRETO });
 const b64 = (s) => Buffer.from(s).toString("base64url");
 const jwt = (p) => {
   const h = b64(JSON.stringify({ alg: "HS256", typ: "JWT" }));

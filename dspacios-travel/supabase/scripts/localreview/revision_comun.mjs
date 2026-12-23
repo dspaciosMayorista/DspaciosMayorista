@@ -2,10 +2,12 @@
 // arman la cookie como @supabase/ssr y registran qué solicitudes de red dispara cada acción. Solo local.
 import { readFileSync, mkdirSync } from "node:fs";
 import { chromium } from "@playwright/test";
+// R23-1 (auditoría de seguridad de pruebas): REV_APP aceptaba CUALQUIER http(s) sin validar.
+import { exigirAppLocal } from "./exigirLocalreviewLocal.mjs";
 
 export const CFG = JSON.parse(readFileSync(`${process.env.REV_CFG_DIR ?? `${process.env.LOCALAPPDATA}/dspacios-local-revision`}/config.json`, "utf8"));
 export const SUPA = "http://127.0.0.1:54370";
-export const APP = process.env.REV_APP ?? "http://127.0.0.1:3070";
+export const APP = exigirAppLocal(process.env.REV_APP ?? "http://127.0.0.1:3070").toString().replace(/\/$/, "");
 export const CLAVE = "Revision2026!";
 const REF = new URL(SUPA).hostname.split(".")[0];
 export const dinero = (n) => new Intl.NumberFormat("es-CO", { maximumFractionDigits: 0 }).format(n);

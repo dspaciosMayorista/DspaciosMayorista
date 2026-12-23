@@ -35,6 +35,14 @@ const RUTAS_CRON = new Set([
   "/api/cron/reconciliar-financiero",
 ]);
 
+// R23-1 follow-up (seguimiento, dic-2026) — `pruebas-e2e461/globalSetupE2E461.ts` pide este diagnóstico
+// SIN sesión (valida el backend del servidor Next ANTES de que cualquier test haga login). Mismo
+// criterio que RUTAS_CRON: lista exacta, y el handler mismo falla cerrado (404) salvo
+// `E2E461_DIAGNOSTICO_HABILITADO=1` — el proxy solo debe dejarlo llegar a su propio control.
+const RUTAS_SIN_SESION_CON_CONTROL_PROPIO = new Set([
+  "/api/e2e461-diagnostico",
+]);
+
 // Roles externos (aliados B2B / cliente final): su lugar es el Portal B2B,
 // NO el dashboard interno. Única excepción: /dashboard/reservar, desde donde
 // los aliados generan su contrato (el tarifario los enlaza ahí).
@@ -43,7 +51,7 @@ const EXTERNOS = ["agencia", "freelance", "cliente_final"];
 export async function proxy(request: NextRequest) {
   const pathname = request.nextUrl.pathname;
 
-  if (RUTAS_CRON.has(pathname)) {
+  if (RUTAS_CRON.has(pathname) || RUTAS_SIN_SESION_CON_CONTROL_PROPIO.has(pathname)) {
     return NextResponse.next({ request });
   }
 

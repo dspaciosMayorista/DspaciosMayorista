@@ -5,11 +5,13 @@
 //   C) código ANTERIOR después de la 297: lee y guarda igual que antes (y su escritura ahora sube la versión);
 //   D) código NUEVO: lectura con versión, escritura condicionada (pasa / 0 filas), RPC de grupo, borrado con bases.
 // Las peticiones del código anterior reproducen exactamente lo que enviaba supabase-js en esas acciones.
+import { exigirUrlLocalDesechable } from "./support/exigirPostgrestLocalDesechable.mjs";
 import { createHmac } from "node:crypto";
 import { execSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 
 const URL = process.env.T297_URL, SECRETO = process.env.T297_SECRETO, SQL = process.env.T297_SQL;
+await exigirUrlLocalDesechable(URL, { prefijoVar: "T297_URL", secreto: SECRETO });
 const b64 = (s) => Buffer.from(s).toString("base64url");
 const jwt = (p) => {
   const h = b64(JSON.stringify({ alg: "HS256", typ: "JWT" }));

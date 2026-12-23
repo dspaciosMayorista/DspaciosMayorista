@@ -2,6 +2,7 @@
 // Recorrido REAL: Server Actions de la app → PostgREST propio → PostgreSQL local (migraciones reales + 308). Lo único simulado es la sesión (JWT firmado, GoTrue falso),
 // la numeración y efectos laterales ajenos. SOLO base LOCAL desechable; lo lanza supabase/scripts/test_1_personas_cotizaciones.sh con test_pg_local.sh.
 // Afirma la conducta DESEADA: cada cotización con una persona identificable deja su puesto (titular/pasajero) consultable en el CRM, sin contrato y sin duplicar al reintentar.
+import { exigirUrlLocalDesechable } from "./support/exigirPostgrestLocalDesechable.mjs";
 import { test, describe, mock, before } from "node:test";
 import assert from "node:assert/strict";
 import { createHmac } from "node:crypto";
@@ -14,6 +15,7 @@ const DB = process.env.PG901_BASE ?? "";
 const PGRST = process.env.PG901_POSTGREST ?? "";
 const SECRETO = process.env.PG901_JWT_SECRET ?? "";
 if (!CT || !DB || DB === "postgres" || !PGRST || !SECRETO) throw new Error("Faltan PG901_*: usa supabase/scripts/test_1_personas_cotizaciones.sh.");
+await exigirUrlLocalDesechable(PGRST, { prefijoVar: "PGRST", secreto: SECRETO });
 
 type ResolveHook = (specifier: string, context: unknown, nextResolve: (specifier: string, context: unknown) => unknown) => unknown;
 const { registerHooks } = nodeModule as unknown as { registerHooks: (hooks: { resolve: ResolveHook }) => void };
