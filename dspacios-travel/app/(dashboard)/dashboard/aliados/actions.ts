@@ -7,6 +7,7 @@ import { createAdminClient } from "@/lib/supabase/admin";
 import { lineasHistorialAliado, type FilaAuditoria, type LineaHistorial } from "@/lib/aliados/historial";
 import { corregirFichaAliado, MSG_SIN_PERMISO_CORRECCION, type RespuestaCorreccion } from "@/lib/aliados/correccionServidor";
 import type { EntradaCorreccion } from "@/lib/aliados/correccion";
+import { aMayusculasNombre, contactoEnMayusculas } from "@/lib/texto/mayusculas";
 
 type Result = { ok: true } | { ok: false; error: string };
 const oNull = (s: string) => (s && s.trim() !== "" ? s.trim() : null);
@@ -35,12 +36,12 @@ export async function crearAliado(input: AliadoInput): Promise<Result> {
   if (!input.nombre.trim()) return { ok: false, error: "El nombre es obligatorio." };
   const sb = await createClient();
   const { error } = await sb.from("aliados").insert({
-    nombre: input.nombre.trim(),
+    nombre: aMayusculasNombre(input.nombre),
     tipo: input.tipo,
     nit: oNull(input.nit),
     tipo_documento: input.tipoDocumento || "NIT",
     direccion: oNull(input.direccion),
-    contacto: oNull(input.contacto),
+    contacto: contactoEnMayusculas(input.contacto),
     email: oNull(input.email),
     telefono: oNull(input.telefono),
     pct_comision: input.pctComision,

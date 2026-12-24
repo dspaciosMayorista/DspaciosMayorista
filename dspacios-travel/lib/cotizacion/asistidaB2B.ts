@@ -16,6 +16,7 @@ import { planComisionReserva, type ModoCompra, type PlanComisionReserva, type Re
 import { acuerdosPorContrato } from "@/lib/cotizacion/recobroCarrito";
 import { aCentavos } from "@/lib/cotizacion/netoHija";
 import type { TerminosLiquidacionNeto } from "@/lib/contrato/efectoAjusteRedondeoNeto";
+import { aMayusculasNombre } from "@/lib/texto/mayusculas";
 
 /**
  * Roles que pueden ASISTIR una venta B2B (lista explícita, decisión del dueño). No se deriva de ROLES_INTERNOS: `control_vuelo`
@@ -305,7 +306,7 @@ export function construirPlanB2B(args: {
     plan: {
       version: 1,
       aliado_id: args.aliado.id,
-      aliado_nombre: args.aliado.nombre,
+      aliado_nombre: aMayusculasNombre(args.aliado.nombre), // política universal: la copia congelada del nombre fiscal va en mayúsculas
       aliado_documento: args.identidad?.documento ?? null,
       aliado_tipo_documento: args.identidad?.tipoDocumento ?? null,
       tipo_asesor: args.aliado.tipo,
@@ -436,7 +437,8 @@ export function compararIdentidadAliadoConCongelada(
   if (plan.modo_compra !== "neta") return { ok: true };
   if (plan.aliado_documento === undefined || plan.aliado_tipo_documento === undefined || !plan.aliado_nombre.trim()) return { ok: false, error: MENSAJE_COTIZACION_B2B_INVALIDA };
   const norm = (v: string | null) => (v == null ? null : v.trim() || null);
-  if (plan.aliado_nombre.trim() !== vivo.nombre.trim() || norm(plan.aliado_documento) !== norm(vivo.documento) || norm(plan.aliado_tipo_documento) !== norm(vivo.tipoDocumento)) {
+  // La comparación ignora mayúsculas: el catálogo puede tener la ficha histórica en minúsculas y la copia congelada ya va en mayúsculas (mismo nombre, otra grafía).
+  if (aMayusculasNombre(plan.aliado_nombre) !== aMayusculasNombre(vivo.nombre) || norm(plan.aliado_documento) !== norm(vivo.documento) || norm(plan.aliado_tipo_documento) !== norm(vivo.tipoDocumento)) {
     return { ok: false, error: MENSAJE_IDENTIDAD_ALIADO_CAMBIO };
   }
   return { ok: true };

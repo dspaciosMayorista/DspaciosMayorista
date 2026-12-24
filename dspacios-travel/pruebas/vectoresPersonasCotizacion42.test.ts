@@ -170,7 +170,7 @@ describe("aviso persistente de la ficha (C7): calculado", () => {
 describe("editor del titular", () => {
   test("p_titular: tipo vacío = null (nunca 'CC'); solo espacios ASCII recortados", () => {
     const t = titularParaFachada({ nombres: " Ana ", apellidos: "", tipoDoc: "", numeroDoc: " 123 ", nacimiento: "", telefono: "", email: "" });
-    assert.deepEqual(t, { nombres: "Ana", apellidos: null, tipo_doc: null, numero_doc: "123", fecha_nacimiento: null, telefono: null, email: null });
+    assert.deepEqual(t, { nombres: "ANA", apellidos: null, tipo_doc: null, numero_doc: "123", fecha_nacimiento: null, telefono: null, email: null });
   });
   test("clave por envío: UUID; versión: entero >= 0", () => {
     assert.equal(validarClaveEnvio(REF1), REF1);

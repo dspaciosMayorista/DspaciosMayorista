@@ -55,6 +55,7 @@ import type { ResumenPrecios } from "@/lib/cotizacion/resumenPrecios";
 import { huellaIp } from "@/lib/cotizacion/comparativaServidor";
 import { TIPOS_DOC_PERSONA } from "@/lib/personas/identidad";
 import { tipoDocCheckout } from "@/lib/personas/cotizacion";
+import { aMayusculasNombre, personaEnMayusculas } from "@/lib/texto/mayusculas";
 import { errorDocumentoTitular } from "@/lib/personas/tiposDocumento";
 import { altaPersonasCotizacion, logPersonasCotizacion } from "@/lib/personas/consulta";
 import { altaPersonasDeCotizacionGuardada } from "@/lib/personas/altaGuardada";
@@ -655,6 +656,8 @@ async function crearCotizacionCarrito(input: {
   | ResultadoPrecioActualizadoBernalo
 > {
   const sb = await createClient(); // identidad:n/a — solicitud/cotización/lectura de catálogo; no escribe tablas de contrato
+  // Frontera de escritura de la cotización del carrito: el titular persona queda en mayúsculas en la fila, `payload.cliente` y el snapshot del documento (todo lo de abajo lee de este `input`).
+  input = { ...input, cliente: personaEnMayusculas(input.cliente) };
   const clienteNombre = `${input.cliente.nombres} ${input.cliente.apellidos}`.trim();
   if (!clienteNombre) return { ok: false, error: "El nombre del cliente es obligatorio." };
 
@@ -1593,7 +1596,7 @@ export async function crearSolicitudReserva(inputRaw: unknown): Promise<Solicitu
   // O-3: la misma gramática de documento que se aplicará al convertir (antes un CE con letras se aceptaba aquí y se rechazaba al generar el contrato).
   const errDocTitular = errorDocumentoTitular(tipoDoc.tipo ?? "", input.cliente.numeroDoc);
   if (errDocTitular) return { ok: false, error: errDocTitular };
-  const clienteCheckout: SolicitudCliente = tipoDoc.tipo ? { ...input.cliente, tipoDoc: tipoDoc.tipo } : input.cliente;
+  const clienteCheckout: SolicitudCliente = personaEnMayusculas(tipoDoc.tipo ? { ...input.cliente, tipoDoc: tipoDoc.tipo } : input.cliente);
 
   // El contexto B2B se resuelve ANTES de crear la cotización: si la
   // facturación de un aliado no se puede cargar (configuración), la solicitud
@@ -1676,7 +1679,7 @@ export async function crearSolicitudReserva(inputRaw: unknown): Promise<Solicitu
   const notaExcluidos = notasExcluidos.length ? notasExcluidos.join("\n") : null;
   const notaB2BAsistida = cot.b2bPlan ? lineasMensajeB2BAsistido(cot.b2bPlan) : null;
   const extra = [mensajeExtra?.trim() || null, notaExcluidos, notaB2BAsistida].filter(Boolean).join("\n\n") || null;
-  const mensaje = construirMensaje(input.cliente, { codigo: cot.codigo, url: cot.url }, cot.itemsOk, cot.toursOk, cot.moneda, extra, b2b, cot.itemsBernaloOk, cot.manualesOk);
+  const mensaje = construirMensaje(clienteCheckout, { codigo: cot.codigo, url: cot.url }, cot.itemsOk, cot.toursOk, cot.moneda, extra, b2b, cot.itemsBernaloOk, cot.manualesOk);
   const wa = (whatsapp ?? "").replace(/\D/g, "");
   const waUrl = wa ? `https://wa.me/${wa}?text=${encodeURIComponent(mensaje)}` : null;
   const correos = (emails ?? "").split(",").map((e) => e.trim()).filter(Boolean).join(",");
@@ -1992,7 +1995,7 @@ async function prepararComparativa(inputCrudo: unknown, vista: boolean): Promise
   if (!tipoDoc.ok) return { ok: false, error: tipoDoc.error };
   const errDocTitularCmp = errorDocumentoTitular(tipoDoc.tipo ?? "", input.cliente.numeroDoc);
   if (errDocTitularCmp) return { ok: false, error: errDocTitularCmp };
-  const cli: SolicitudCliente = tipoDoc.tipo ? { ...input.cliente, tipoDoc: tipoDoc.tipo } : input.cliente;
+  const cli: SolicitudCliente = personaEnMayusculas(tipoDoc.tipo ? { ...input.cliente, tipoDoc: tipoDoc.tipo } : input.cliente);
   if (!`${cli.nombres}${cli.apellidos}`.trim()) return { ok: false, error: "Ingresa nombres y apellidos." };
   if (!cli.telefono.trim()) return { ok: false, error: "El teléfono / WhatsApp es obligatorio." };
 
@@ -2270,7 +2273,7 @@ export async function elegirOpcionComparativa(inputRaw: unknown): Promise<Result
   if (actor.canal === "publico") {
     const val = validarClienteCheckoutPublico(d.cliente);
     if (!val.ok) return { ok: false, error: val.error };
-    datosCliente = { nombres: d.cliente!.nombres, apellidos: d.cliente!.apellidos, numeroDoc: d.cliente!.numeroDoc, telefono: d.cliente!.telefono, email: d.cliente!.email };
+    datosCliente = { nombres: aMayusculasNombre(d.cliente!.nombres), apellidos: aMayusculasNombre(d.cliente!.apellidos), numeroDoc: d.cliente!.numeroDoc, telefono: d.cliente!.telefono, email: d.cliente!.email };
   }
 
   // Reliquidación EN VIVO con el motor real (precio y disponibilidad vigentes).
@@ -2284,7 +2287,7 @@ export async function elegirOpcionComparativa(inputRaw: unknown): Promise<Result
     });
     if (!ver.ok) return { ok: false, error: ver.error };
     const clienteMotor: SolicitudCliente = d.cliente
-      ? { nombres: d.cliente.nombres, apellidos: d.cliente.apellidos, numeroDoc: d.cliente.numeroDoc, telefono: d.cliente.telefono, email: d.cliente.email }
+      ? { nombres: aMayusculasNombre(d.cliente.nombres), apellidos: aMayusculasNombre(d.cliente.apellidos), numeroDoc: d.cliente.numeroDoc, telefono: d.cliente.telefono, email: d.cliente.email }
       : { nombres: "Cliente", apellidos: "", numeroDoc: "", telefono: "", email: "" };
     const r = await reliquidarOpcionCarrito(opcion.plantilla_hija as { payload?: { items?: Array<Record<string, unknown>>; tours?: Array<Record<string, unknown>> } }, clienteMotor);
     if (!r.ok) return { ok: false, error: r.error };
@@ -2344,7 +2347,7 @@ export async function solicitarOpcionComparativa(inputRaw: unknown): Promise<Res
   const ip = ipOrigenConfiable((n) => h.get(n), { enVercel: process.env.VERCEL === "1" });
   const { data, error } = await admin.rpc("registrar_solicitud_comparativa", {
     p_madre_id: madre.id, p_opcion_ref: d.opcionRef, p_acomodacion_ref: d.acomodacionRef, p_version: d.version,
-    p_nombre: d.contacto.nombre, p_telefono: d.contacto.telefono || null, p_email: d.contacto.email || null,
+    p_nombre: aMayusculasNombre(d.contacto.nombre), p_telefono: d.contacto.telefono || null, p_email: d.contacto.email || null,
     p_nota: d.contacto.nota || null, p_clave: d.clave, p_ip_huella: huellaIp(ip, process.env.SUPABASE_SERVICE_ROLE_KEY),
   });
   if (error) return { ok: false, error: mensajeErrorComparativa(error.message) };

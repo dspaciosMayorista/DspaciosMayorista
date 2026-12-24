@@ -3,6 +3,7 @@
 import { createClient } from "@/lib/supabase/server";
 import { revalidatePath } from "next/cache";
 import { exigirEscrituraCatalogoGlobal } from "@/lib/auth/contextoAgencia";
+import { aMayusculasNombre, aMayusculasONulo, contactoEnMayusculas } from "@/lib/texto/mayusculas";
 
 type Result = { ok: true } | { ok: false; error: string };
 const oNull = (s: string) => (s && s.trim() !== "" ? s.trim() : null);
@@ -29,11 +30,11 @@ export type ProveedorInput = {
 function toRow(input: ProveedorInput) {
   return {
     tipo: input.tipo,
-    nombre: input.nombre.trim(),
-    razon_social: oNull(input.razonSocial),
+    nombre: aMayusculasNombre(input.nombre),
+    razon_social: aMayusculasONulo(input.razonSocial),
     nit: oNull(input.nit),
     ciudad: oNull(input.ciudad),
-    contacto: oNull(input.contacto),
+    contacto: contactoEnMayusculas(input.contacto),
     banco: oNull(input.banco),
     tipo_cuenta: oNull(input.tipoCuenta),
     numero_cuenta: oNull(input.numeroCuenta),
@@ -104,7 +105,7 @@ export async function cargarProveedoresMasivo(
   for (let i = 0; i < rows.length; i++) {
     const r = rows[i];
     const linea = i + 2;
-    const nombre = (r.nombre || "").trim();
+    const nombre = aMayusculasNombre(r.nombre);
     if (!nombre) { errores.push(`Fila ${linea}: falta nombre.`); continue; }
     const tipo = normTipo(r.tipo);
     if (!tipo) { errores.push(`Fila ${linea} (${nombre}): tipo "${r.tipo ?? ""}" inválido (hotelero/aereo/servicios/programa).`); continue; }
@@ -113,10 +114,10 @@ export async function cargarProveedoresMasivo(
     const { error } = await sb.rpc("guardar_proveedor", { p_proveedor: {
       tipo,
       nombre,
-      razon_social: oNull(r.razon_social || ""),
+      razon_social: aMayusculasONulo(r.razon_social),
       nit: oNull(r.nit || ""),
       ciudad: oNull(r.ciudad || ""),
-      contacto: oNull(r.contacto || ""),
+      contacto: contactoEnMayusculas(r.contacto),
       banco: oNull(r.banco || ""),
       tipo_cuenta: oNull(r.tipo_cuenta || ""),
       numero_cuenta: oNull(r.numero_cuenta || ""),

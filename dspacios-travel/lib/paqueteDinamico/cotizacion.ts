@@ -3,6 +3,7 @@
 // `crear_cotizacion_din` envuelve `crear_cotizacion_manual`.
 import { nombrePaqueteItem, type ItemDocumento } from "@/lib/cotizacion/liquidacionManual";
 import { sugerirIncluye } from "@/lib/cotizacion/incluye";
+import { aMayusculasONulo, entradaCotizacionEnMayusculas } from "@/lib/texto/mayusculas";
 import { agruparPorComponente, liquidarPaquete, vueloPasajeros, type Composicion, type LineaDin, type PaqueteDin, type ServicioResuelto } from "@/lib/paqueteDinamico/calculo";
 
 export type FilaComponente = {
@@ -37,7 +38,7 @@ export function itemsDocumento(total: number, destino: string, ida: string, regr
 
 export function filasComponente(lineas: LineaDin[], pctMk: number, esNeta: boolean): FilaComponente[] {
   return agruparPorComponente(lineas).map((l, i) => ({
-    orden: i, tipo_servicio: TIPO[l.componente], plataforma: null, nombre_servicio: l.descripcion, proveedor: l.proveedor.trim() || null,
+    orden: i, tipo_servicio: TIPO[l.componente], plataforma: null, nombre_servicio: l.descripcion, proveedor: aMayusculasONulo(l.proveedor),
     costo_neto: l.costoNeto, modo: "mk", pct_markup: esNeta ? pctMk : 0, ta: 0, valor: l.valor, componente: l.ref, exige_costo: l.exigeCosto,
   }));
 }
@@ -45,6 +46,8 @@ export function filasComponente(lineas: LineaDin[], pctMk: number, esNeta: boole
 export function construirCotizacionDin(e: EntradaCotizacionDin):
   { ok: true; cabecera: Record<string, unknown>; servicios: FilaComponente[] } | { ok: false; error: string } {
   if (!`${e.cliente.nombres}${e.cliente.apellidos}`.trim()) return { ok: false, error: "El nombre del cliente es obligatorio." };
+  // Frontera de escritura: fila, payload y documento salen del titular en mayúsculas.
+  e = entradaCotizacionEnMayusculas(e);
   let liq;
   try { liq = liquidarPaquete(e.calc, e.composicion, e.resueltos); } catch (x) { return { ok: false, error: (x as Error).message }; }
   if (!(liq.total > 0)) return { ok: false, error: "El total de la cotización debe ser mayor que 0." };

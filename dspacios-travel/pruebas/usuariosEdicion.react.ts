@@ -71,7 +71,7 @@ test("llamada directa con correo o contraseña → rechazada, nada escrito", asy
 test("edita nombre/estado: solo envía lo que cambió (nunca email ni acceso legacy)", async () => {
   const a = admin(INT); act("administracion", a);
   assert.deepEqual(await actualizarUsuario("u1", { nombre: "  Ana Paz ", activo: false, rol: "venta" }), { ok: true });
-  assert.deepEqual(a.updates[0].patch, { nombre: "Ana Paz", activo: false });
+  assert.deepEqual(a.updates[0].patch, { nombre: "ANA PAZ", activo: false });
   assert.equal(a.updates[0].id, "u1");
 });
 
@@ -213,5 +213,5 @@ test("freelance: cambiar tenant por llamada directa se rechaza (incluso con el m
 test("freelance: editar nombre/comisión conserva ficha y tenant técnico (el patch no los incluye)", async () => {
   const a = admin(FREE, { ficha: { id: 9, tipo: "freelance" } }); act("administracion", a);
   assert.equal((await actualizarUsuario("u1", { nombre: "Ana Nueva", pct_comision: 0.2 })).ok, true);
-  assert.deepEqual(a.updates[0].patch, { nombre: "Ana Nueva", pct_comision: 0.2 });
+  assert.deepEqual(a.updates[0].patch, { nombre: "ANA NUEVA", pct_comision: 0.2 });
 });

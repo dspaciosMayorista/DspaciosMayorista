@@ -6,6 +6,7 @@ import { revalidatePath } from "next/cache";
 import { formatFechaLarga, calcularEdad } from "@/lib/utils";
 import type { Json } from "@/types/database";
 import { fechaNegocio } from "@/lib/fechaNegocio";
+import { aMayusculasNombre } from "@/lib/texto/mayusculas";
 
 // "Adultos" o "Adultos y niños" según las edades de los pasajeros.
 function tipoPaxDe(pasajeros: { fecha_nacimiento: string | null }[], fechaRef: string | null): string {
@@ -167,10 +168,10 @@ export async function generarVouchersServicios(numero: string, identidad: Identi
   const hoy = fechaNegocio();
   // Vendedor: agencia → asesor de la agencia; freelance → nombre del freelance;
   // B2C/interno → asesor interno que gestionó la reserva.
-  const vendedor =
+  const vendedor = aMayusculasNombre(
     venta.tipo_asesor === "agencia" ? (venta.agencia_asesor ?? venta.agencia_nombre ?? "")
     : venta.tipo_asesor === "freelance" ? (venta.freelance_nombre ?? "")
-    : (venta.asesor_firma_nombre ?? venta.asesor ?? "");
+    : (venta.asesor_firma_nombre ?? venta.asesor ?? ""));
 
   // Regenera: borra los vouchers de servicios previos de este contrato (todo lo
   // que no sea el voucher de hotel — el tipo puede ser "servicios", "traslado"
@@ -185,7 +186,7 @@ export async function generarVouchersServicios(numero: string, identidad: Identi
       vendedor,
       elaboradoPor: "ÁREA DE RESERVAS",
       contactoEmpresa: "(+57) 321-2094015",
-      proveedor,
+      proveedor: aMayusculasNombre(proveedor),
       hotel: h0?.nombre ?? venta.hotel ?? "",
       destino: venta.destino ?? "",
       fechaIngreso: ingreso && salida ? `${formatFechaLarga(ingreso)} al ${formatFechaLarga(salida)}` : "",
@@ -194,7 +195,7 @@ export async function generarVouchersServicios(numero: string, identidad: Identi
       // Tipo de plan = régimen de alimentación elegido en la reserva; si no hay
       // (paquete de solo servicios), cae a los servicios.
       tipoPlan: venta.plan_nombre || g.servicios.join(" · "),
-      titular: venta.cliente ?? "",
+      titular: aMayusculasNombre(venta.cliente),
       adultos: String(venta.pax ?? ""),
       ninos: "0",
       checkIn: "",
@@ -208,7 +209,7 @@ export async function generarVouchersServicios(numero: string, identidad: Identi
       fechaSalidaViaje: venta.fecha_salida ?? undefined,
       fechaRegresoViaje: venta.fecha_regreso ?? undefined,
     };
-    filas.push({ numero_contrato: numero, tipo: tipoVoucherDeCategorias(g.categorias), proveedor, contenido: contenido as unknown as Json });
+    filas.push({ numero_contrato: numero, tipo: tipoVoucherDeCategorias(g.categorias), proveedor: aMayusculasNombre(proveedor), contenido: contenido as unknown as Json });
   }
 
   const { error } = await sb.from("vouchers").insert(filas);
@@ -231,10 +232,10 @@ export async function generarVoucherHotel(numero: string, identidad: IdentidadCo
   // #53 (307): igual que los vouchers de servicios — preparar es interno; el aliado accede solo con el contrato 100 % pagado.
 
   const hoy = fechaNegocio();
-  const vendedor =
+  const vendedor = aMayusculasNombre(
     venta.tipo_asesor === "agencia" ? (venta.agencia_asesor ?? venta.agencia_nombre ?? "")
     : venta.tipo_asesor === "freelance" ? (venta.freelance_nombre ?? "")
-    : (venta.asesor_firma_nombre ?? venta.asesor ?? "");
+    : (venta.asesor_firma_nombre ?? venta.asesor ?? ""));
 
   const h0 = (hoteles ?? [])[0];
 
@@ -263,7 +264,7 @@ export async function generarVoucherHotel(numero: string, identidad: IdentidadCo
     const contenido: VoucherContenido = {
       emision: hoy, nReserva: numero, vendedor, elaboradoPor: "ÁREA DE RESERVAS",
       contactoEmpresa: "(+57) 321-2094015",
-      proveedor: svc.proveedor ?? svc.nombre_servicio ?? "",
+      proveedor: aMayusculasNombre(svc.proveedor ?? svc.nombre_servicio),
       hotel: svc.nombre_servicio ?? venta.hotel ?? "",
       destino: venta.destino ?? "",
       fechaIngreso: ingreso && salida ? `${formatFechaLarga(ingreso)} al ${formatFechaLarga(salida)}` : "",
@@ -271,7 +272,7 @@ export async function generarVoucherHotel(numero: string, identidad: IdentidadCo
       noches: String(noches(ingreso, salida) || ""),
       categoriaHabitacion: "",   // completar manualmente
       tipoPlan: "",              // régimen — completar manualmente
-      titular: venta.cliente ?? "", adultos: String(venta.pax ?? ""), ninos: "0",
+      titular: aMayusculasNombre(venta.cliente), adultos: String(venta.pax ?? ""), ninos: "0",
       checkIn: "", checkOut: "",
       incluye: [],               // completar manualmente
       infoImportante: "Presentar documento de identidad. Todo menor de edad debe viajar con los permisos diligenciados exigidos por las autoridades.",
@@ -304,12 +305,12 @@ export async function generarVoucherHotel(numero: string, identidad: IdentidadCo
   const contenido: VoucherContenido = {
     emision: hoy, nReserva: numero, vendedor, elaboradoPor: "ÁREA DE RESERVAS",
     contactoEmpresa: "(+57) 321-2094015",
-    proveedor: h0.proveedor ?? h0.nombre ?? "",
+    proveedor: aMayusculasNombre(h0.proveedor ?? h0.nombre),
     hotel: h0.nombre ?? venta.hotel ?? "", destino: venta.destino ?? "",
     fechaIngreso: ingreso && salida ? `${formatFechaLarga(ingreso)} al ${formatFechaLarga(salida)}` : "",
     tipoPax: tipoPaxDe(pasajeros ?? [], venta.fecha_salida), noches: String(noches(ingreso, salida) || ""),
     tipoPlan: regimenTexto || venta.plan_nombre || "",
-    titular: venta.cliente ?? "", adultos: String(venta.pax ?? ""), ninos: "0",
+    titular: aMayusculasNombre(venta.cliente), adultos: String(venta.pax ?? ""), ninos: "0",
     checkIn: "", checkOut: "", incluye,
     infoImportante: "Presentar documento de identidad. Todo menor de edad debe viajar con los permisos diligenciados exigidos por las autoridades.",
     noIncluye: "Gastos no especificados en este documento.",

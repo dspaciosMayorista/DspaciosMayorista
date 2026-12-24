@@ -5,6 +5,7 @@ import { createClient } from "@/lib/supabase/server";
 import { revalidatePath } from "next/cache";
 import type { RolUsuario } from "@/types/database";
 import { ROLES_INTERNOS } from "@/lib/constants";
+import { aMayusculasNombre, contactoEnMayusculas, nombreSiCambia } from "@/lib/texto/mayusculas";
 import { MSG_NOMBRE_LEGACY, validarCambios, diferencias, esRolB2B, type CambiosUsuario, type UsuarioEditable } from "@/lib/usuarios/edicion";
 
 type Result = { ok: true } | { ok: false; error: string };
@@ -56,14 +57,14 @@ export async function crearUsuario(input: {
     email: input.email.trim(),
     password: input.password,
     email_confirm: true,
-    user_metadata: { nombre: input.nombre.trim() },
+    user_metadata: { nombre: aMayusculasNombre(input.nombre) },
   });
   if (error || !data.user) return { ok: false, error: error?.message ?? "No se pudo crear la cuenta." };
 
   const { data: perfil, error: pe } = await admin.from("usuarios").upsert({
     id: data.user.id,
     email: input.email.trim(),
-    nombre: input.nombre.trim(),
+    nombre: aMayusculasNombre(input.nombre),
     rol: input.rol,
     activo: true,
   }).select("id");
@@ -113,7 +114,7 @@ export async function crearAliadoB2B(input: {
     return { ok: false, error: "El aliado debe ser agencia o freelance." };
   if (!process.env.SUPABASE_SERVICE_ROLE_KEY)
     return { ok: false, error: "Falta configurar SUPABASE_SERVICE_ROLE_KEY en el servidor (Vercel)." };
-  const nombre = input.nombre.trim();
+  const nombre = aMayusculasNombre(input.nombre);
   const email = input.email.trim().toLowerCase();
   const documento = input.documento.trim();
   const tipoDocumento = input.tipoDocumento.trim() || (input.tipo === "agencia" ? "NIT" : "CC");
@@ -182,7 +183,7 @@ export async function crearAliadoB2B(input: {
   if (input.enlace.modo === "nueva") {
     const { data: n, error: ne } = await admin.from("aliados").insert({
       nombre, nit: documento, tipo_documento: tipoDocumento, tipo: input.tipo,
-      email, telefono: input.telefono.trim() || null, contacto: input.contacto.trim() || null,
+      email, telefono: input.telefono.trim() || null, contacto: contactoEnMayusculas(input.contacto),
     }).select("id");
     if (ne || n?.length !== 1) {
       return fallar("No se pudo crear la ficha del aliado.", null);
@@ -223,7 +224,7 @@ export async function actualizarUsuario(id: string, cambios: CambiosUsuario): Pr
   const err = validarCambios(actual, c, { rol: gate.rol, id: gate.id }, id);
   if (err) return { ok: false, error: err };
 
-  const final = { ...actual, ...c, nombre: (c.nombre ?? actual.nombre).trim() };
+  const final = { ...actual, ...c, nombre: nombreSiCambia(actual.nombre, c.nombre) };
   const patch = diferencias(actual, final);
   if (Object.keys(patch).length === 0) return { ok: true };
   // Con acceso heredado por nombre, el nombre ES el vínculo: no se cambia hasta conciliar

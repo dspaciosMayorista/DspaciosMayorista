@@ -11,6 +11,7 @@
 //     sobrescribe ni se actualiza nada y no es un fallo. Cualquier otro error se registra SOLO con su
 //     código: el mensaje de Postgres puede repetir el documento, el email o el teléfono.
 import { TIPOS_DOC_PERSONA } from "@/lib/personas/identidad";
+import { aMayusculasNombre } from "@/lib/texto/mayusculas";
 
 export type ClienteContactoTarifario = {
   nombres: string;
@@ -41,7 +42,7 @@ function codigoSeguro(codigo: unknown): string {
  * hay documento al que pertenezca.
  */
 export function datosContactoTarifario(cliente: ClienteContactoTarifario, tipoDoc: string | null): DatosContactoTarifario | null {
-  const nombre = `${cliente.nombres} ${cliente.apellidos}`.trim();
+  const nombre = aMayusculasNombre(`${cliente.nombres} ${cliente.apellidos}`);
   if (!nombre) return null;
   const documento = cliente.numeroDoc.trim() || null;
   const tipoValido = typeof tipoDoc === "string" && (TIPOS_DOC_PERSONA as readonly string[]).includes(tipoDoc) ? tipoDoc : null;

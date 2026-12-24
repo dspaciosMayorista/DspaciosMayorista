@@ -11,6 +11,7 @@
 //     nunca el índice, el orden ni el documento.
 // Lo que SQL vuelve a validar (gramática 214, tenant, estado, propiedad) no se decide aquí.
 import { recortarAscii } from "@/lib/personas/identidad";
+import { aMayusculasNombre } from "@/lib/texto/mayusculas";
 import type { RolParticipante } from "@/lib/personas/fuentes";
 
 export type ObservacionParticipante = { campo: string; valor: string };
@@ -211,9 +212,11 @@ export type TitularEditorEntrada = {
 export function titularParaFachada(t: TitularEditorEntrada): Record<string, string | null> {
   const txt = (v: unknown) => (typeof v === "string" ? recortarAscii(v) : "");
   const o = (v: unknown) => { const r = txt(v); return r === "" ? null : r; };
+  // Frontera de escritura: el titular persona se guarda en mayúsculas (la fila, el payload y el documento los deriva la base de este valor).
+  const m = (v: unknown) => { const r = o(v); return r === null ? null : aMayusculasNombre(r); };
   return {
-    nombres: o(t.nombres),
-    apellidos: o(t.apellidos),
+    nombres: m(t.nombres),
+    apellidos: m(t.apellidos),
     tipo_doc: o(t.tipoDoc),
     numero_doc: o(t.numeroDoc),
     fecha_nacimiento: o(t.nacimiento),

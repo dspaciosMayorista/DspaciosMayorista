@@ -12,6 +12,7 @@
 // ─────────────────────────────────────────────────────────────────────────
 import { marcar } from "@/lib/calc/paquetes";
 import { sugerirIncluye } from "@/lib/cotizacion/incluye";
+import { aMayusculasONulo, entradaCotizacionEnMayusculas } from "@/lib/texto/mayusculas";
 
 export type ServicioManual = {
   tipo: string;          // aereo / hotel / traslado / asistencia / otro
@@ -126,9 +127,9 @@ export function liquidarServicios(servicios: ServicioManual[]): FilaServicioManu
     return {
       orden: i,
       tipo_servicio: s.tipo || "otro",
-      plataforma: (s.plataforma || "").trim() || null,
+      plataforma: aMayusculasONulo(s.plataforma), // plataforma y proveedor son nombres de empresa: política universal
       nombre_servicio: (s.nombre || "").trim() || null,
-      proveedor: (s.proveedor || "").trim() || null,
+      proveedor: aMayusculasONulo(s.proveedor),
       costo_neto: Number(s.costoNeto) || 0,
       modo,
       pct_markup: modo === "mk" ? (Number(s.pctMarkup) || 0) / 100 : 0,
@@ -220,13 +221,16 @@ export function construirCotizacionManual(
   const servicios = serviciosConContenido(input.servicios);
   if (!servicios.length) return { ok: false, error: "Agrega al menos un servicio con su costo." };
 
+  // Frontera de escritura (política universal de nombres): titular, asesor y agencia/freelance en mayúsculas en la fila, el payload y el documento (todo sale de este `input`).
+  input = entradaCotizacionEnMayusculas(input);
   const moneda = (input.moneda || "COP").toUpperCase();
   const asesor =
     input.tipoAsesor === "interno" ? input.asesorInterno
       : input.tipoAsesor === "agencia" ? input.agenciaNombre
         : input.freelanceNombre;
   const canal = input.tipoAsesor === "interno" ? "B2C" : "B2B";
-  const clienteNombre = `${input.cliente.nombres ?? ""} ${input.cliente.apellidos ?? ""}`.trim();
+  const cliente = input.cliente;
+  const clienteNombre = `${cliente.nombres ?? ""} ${cliente.apellidos ?? ""}`.trim();
 
   const filas = liquidarServicios(servicios);
   const totalServicios = filas.reduce((acc, f) => acc + f.valor, 0);
@@ -272,7 +276,7 @@ export function construirCotizacionManual(
       payload: JSON.parse(JSON.stringify({ ...input, aliadoId: undefined, bnc: undefined })),   // #97: el acuerdo (aliado por id + BNC) vive en su tabla, no en el payload
       detalle: JSON.parse(JSON.stringify(detalle)),
       cliente: clienteNombre,
-      cliente_documento: input.cliente.numeroDoc || null,
+      cliente_documento: cliente.numeroDoc || null,
       destino: input.destino || null,
       hotel,
       plan_nombre: "Cotización dinámica",

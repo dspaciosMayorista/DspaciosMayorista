@@ -14,6 +14,7 @@ import { resolverDatosVuelo } from "@/lib/reservar/empaquetadoOrigen";
 import { serviciosParaSolicitud, vueloParaSolicitud, type VueloSolicitud } from "@/lib/reservar/solicitudResumen";
 import { catalogoDelHotel, evaluarOcupacionHotel, modalidadDelVinculo } from "@/lib/reservar/solicitudHotelServidor";
 import type { Json } from "@/types/database";
+import { personaEnMayusculas } from "@/lib/texto/mayusculas";
 import { getContextoB2B } from "./checkout/actions";
 
 // #120 · El cliente (B2C anónimo o aliado B2B) pide cotización de un hotel SIN tarifa publicada. Crea una cotización SEPARADA `pendiente_tarifa`: sin precio, sin total
@@ -64,6 +65,8 @@ export async function crearSolicitudHotel(raw: unknown): Promise<SolicitudHotelR
   const v = validarEntradaSolicitudHotel(raw, hoy);
   if (!v.ok) return { ok: false, error: v.error };
   const input: SolicitudHotelEntrada = v.input;
+  // Frontera de escritura: el titular persona queda en mayúsculas en la fila, `payload.cliente`, el texto de la solicitud y el contacto de campañas.
+  input.cliente = personaEnMayusculas(input.cliente);
   if (!process.env.SUPABASE_SERVICE_ROLE_KEY) return { ok: false, error: ERROR_CONFIG };
   const admin = createAdminClient(); // identidad:n/a — solicitud/cotización/lectura de catálogo; no escribe tablas de contrato
 

@@ -103,6 +103,7 @@ import {
 } from "@/lib/reservar/financieroContrato";
 import { esInfantePorEdad, pasajeroConsumeSilla } from "@/lib/reservar/pasajeros";
 import { payloadGuardarPasajeros } from "@/lib/reservar/pasajerosEdicion";
+import { aMayusculasNombre, aMayusculasONulo, entradaCotizacionEnMayusculas, personaEnMayusculas } from "@/lib/texto/mayusculas";
 import { normalizarResponsablesPorGrupo } from "@/lib/reservar/pasajerosFilas";
 import { posicionesSinAsignar, posicionesUnicasDeGrupo, reindexarGrupoLocal, consolidarReservasSillasPorBloqueo, demandaSillasPorBloqueo, faltanteDeCupos, prevalidarResponsablesDeGrupo, mensajePrevalidacionGrupo, type ReservaSillasPorBloqueo } from "@/lib/reservar/carritoAsignaciones";
 import { iataDeDestino } from "@/lib/reservar/destinoIata";
@@ -522,7 +523,7 @@ async function reservarDesdeTarifarioInterno(input: ReservaInput, tenant: Tenant
   const canal = input.tipoAsesor === "interno" ? "B2C" : "B2B";
   // Todo contrato lleva ASESOR INTERNO (quien firma/vende internamente y a quien
   // aplica la escala). La agencia/freelance se guarda aparte (canal B2B).
-  const asesorNombre = input.asesorInterno;
+  const asesorNombre = aMayusculasNombre(input.asesorInterno); // política universal de nombres
 
   // 4-bis) Modo de compra B2B (neta vs comisionable).
   //   base comisionable = PVP − impuesto (BNC) · comisión = base × % del aliado.
@@ -587,7 +588,7 @@ async function reservarDesdeTarifarioInterno(input: ReservaInput, tenant: Tenant
     // Conserva EXACTAMENTE el tenant de la cotización de origen — ya validado
     // por el único caller (`convertirCotizacion`) antes de llegar aquí.
     tenant,
-    cliente: `${input.cliente.nombres ?? ""} ${input.cliente.apellidos ?? ""}`.trim(),
+    cliente: aMayusculasNombre(`${input.cliente.nombres ?? ""} ${input.cliente.apellidos ?? ""}`),
     cliente_documento: oNull(input.cliente.numeroDoc),
     cliente_tipo_documento: tipoDocumentoParaVenta(input.cliente.tipoDoc, input.cliente.numeroDoc),
     cliente_telefono: oNull(input.cliente.telefono),
@@ -617,9 +618,9 @@ async function reservarDesdeTarifarioInterno(input: ReservaInput, tenant: Tenant
     comision_b2b: comisionB2B,
     comision_estado: comisionEstado,
     b2b_usuario_id: b2bUsuarioId,
-    agencia_nombre: oNull(input.agenciaNombre),
-    agencia_asesor: oNull(input.agenciaAsesor),
-    freelance_nombre: oNull(input.freelanceNombre),
+    agencia_nombre: aMayusculasONulo(input.agenciaNombre),
+    agencia_asesor: aMayusculasONulo(input.agenciaAsesor),
+    freelance_nombre: aMayusculasONulo(input.freelanceNombre),
     // Vínculo FUERTE con el catálogo de aliados (migración 143): el portal B2B
     // resuelve la pertenencia por este id, no por el nombre en texto libre.
     // (`reservarPrograma` no lo lleva: su formulario no elige del catálogo,
@@ -634,7 +635,7 @@ async function reservarDesdeTarifarioInterno(input: ReservaInput, tenant: Tenant
     bloqueo_ref_id: origen.tipo === "bloqueo" ? origen.id : null,
     empaquetado_ref_id: origen.tipo === "empaquetado" ? origen.id : null,
     asesor_firma_nombre: oNull(asesorNombre),
-    asesor: oNull(input.asesorInterno),
+    asesor: aMayusculasONulo(input.asesorInterno),
     plan_nombre: cab.plan_nombre,
     aceptacion_63_id: aceptacion63?.aceptacion_id ?? null,
     // 235: moneda de cobro CONGELADA con el intento (NULL = aceptación anterior a la 235 o fuera del modo #63: se cobra en la moneda de la oferta).
@@ -737,8 +738,8 @@ async function reservarDesdeTarifarioInterno(input: ReservaInput, tenant: Tenant
         plazo: oNull(input.plazo),
       },
       p_datos_pasajeros: input.pasajeros.map((p) => ({
-        pasajero_nombres: oNull(p.nombres),
-        pasajero_apellidos: oNull(p.apellidos),
+        pasajero_nombres: aMayusculasONulo(p.nombres),
+        pasajero_apellidos: aMayusculasONulo(p.apellidos),
         tipo_doc: oNull(p.tipoDoc),
         numero_doc: oNull(p.numeroDoc),
         nacimiento: oNull(p.fechaNacimiento),
@@ -763,8 +764,8 @@ async function reservarDesdeTarifarioInterno(input: ReservaInput, tenant: Tenant
       const p = input.pasajeros[i];
       const patch: { nacionalidad?: string; nombres?: string; apellidos?: string } = {};
       const nac = oNull(p?.nacionalidad);
-      const nom = oNull(p?.nombres);
-      const ape = oNull(p?.apellidos);
+      const nom = aMayusculasONulo(p?.nombres);
+      const ape = aMayusculasONulo(p?.apellidos);
       if (nac) patch.nacionalidad = nac;
       if (nom) patch.nombres = nom;
       if (ape) patch.apellidos = ape;
@@ -782,7 +783,7 @@ async function reservarDesdeTarifarioInterno(input: ReservaInput, tenant: Tenant
   if (aceptacion63) {
     // #63: el hotel (con su proveedor) sale de lo aceptado; no se vuelve a leer el catálogo.
     if (aceptacion63.snapshot.hotel) {
-      const { error: ehot } = await sb.from("contrato_hoteles").insert({ numero_contrato: numero, ...aceptacion63.snapshot.hotel });
+      const { error: ehot } = await sb.from("contrato_hoteles").insert({ numero_contrato: numero, ...aceptacion63.snapshot.hotel, proveedor: aMayusculasONulo(aceptacion63.snapshot.hotel.proveedor) });
       if (ehot) return fallarYRevertir(`No se pudo guardar el hotel del contrato: ${ehot.message}`);
     }
   } else if (!esServicios) {
@@ -807,7 +808,7 @@ async function reservarDesdeTarifarioInterno(input: ReservaInput, tenant: Tenant
       numero_contrato: numero,
       nombre: meta.hotel_nombre ?? "",
       categoria: input.categoria,
-      proveedor: proveedorHotel,
+      proveedor: aMayusculasONulo(proveedorHotel),
       ciudad: meta.destino_nombre,
       alimentacion: input.regimen,
       acomodacion: input.categoria,
@@ -1095,7 +1096,7 @@ async function calcularFinancieroReserva(p: {
   const pushCxP = (tipo: string, servicio: string, valor: number, pr: ProvFact, nombreFallback?: string | null, cxpOpts?: { permitirCero?: boolean; servicioId?: number | null }) => {
     if (!(valor > 0) && !cxpOpts?.permitirCero) return;
     cxp.push({
-      proveedor: pr?.nombre ?? nombreFallback ?? null,
+      proveedor: aMayusculasONulo(pr?.nombre ?? nombreFallback),
       tipo_proveedor: tipo,
       servicio,
       valor_total: Math.max(0, valor),
@@ -1412,8 +1413,8 @@ async function crearCotizacionInterna(input: ReservaInput, opts?: { vigenciaHast
   }
 
   const hoy = hoyBogota();
-  const asesorNombre = input.asesorInterno;
-  const clienteNombre = `${input.cliente.nombres ?? ""} ${input.cliente.apellidos ?? ""}`.trim();
+  const asesorNombre = aMayusculasNombre(input.asesorInterno); // política universal de nombres
+  const clienteNombre = aMayusculasNombre(`${input.cliente.nombres ?? ""} ${input.cliente.apellidos ?? ""}`);
   const planNombre = esServicios ? null : `${input.categoria} · ${input.regimen}`;
 
   // Snapshot para el documento/PDF (objetos planos tipo contrato_*, sin proveedor).
@@ -1442,7 +1443,8 @@ async function crearCotizacionInterna(input: ReservaInput, opts?: { vigenciaHast
   // #42: cada pasajero IDENTIFICADO recibe aquí, en servidor y ANTES del insert, el `ref`
   // estable de su puesto (nunca el índice ni el documento); el que mande el navegador se
   // descarta. Va en `payload.pasajeros` y en `detalle.pasajeros` de la misma escritura.
-  const pasajerosConRef = asignarRefsPasajeros(input.pasajeros, () => crypto.randomUUID());
+  // Frontera de escritura: pasajeros y titular en mayúsculas en el payload y en el snapshot del documento (la fila ya los lleva así).
+  const pasajerosConRef = asignarRefsPasajeros(input.pasajeros, () => crypto.randomUUID()).map(personaEnMayusculas);
   // #63: la cotización de una oferta en COP con TRM guarda la HUELLA de lo mostrado (no el costo N). Al convertirla se
   // recalcula; si el precio, el vuelo, la TRM o el tarifario publicado cambiaron, se exige reconfirmar con una nueva.
   const huella63 = huellaDeOferta63(input, comp.data);
@@ -1465,7 +1467,7 @@ async function crearCotizacionInterna(input: ReservaInput, opts?: { vigenciaHast
     };
   }
   const inputPersistido = {
-    ...input,
+    ...entradaCotizacionEnMayusculas(input), // titular, asesor y agencia/freelance en mayúsculas también en el payload
     pasajeros: pasajerosConRef,
     ...(huella63 ? { oferta63: { huella: huella63, modo: MODO_OFERTA_63, trm: comp.data.oferta63?.trm ?? null } } : {}),
     ...(terminosB2B ? { terminosB2B } : {}),
@@ -3289,7 +3291,7 @@ export async function convertirCotizacionCarrito(
     for (const { item: it, comp } of validadosPersona) {
       if (it.modulo === "bloqueo" && it.bloqueoId && !comunPorBloqueo.has(it.bloqueoId)) {
         comunPorBloqueo.set(it.bloqueoId, {
-          asesor: oNull(opts.asesorInterno ?? null), hotel: comp.meta.hotel_nombre ?? null, acomodacion: it.categoria, plazo: null,
+          asesor: aMayusculasONulo(opts.asesorInterno), hotel: comp.meta.hotel_nombre ?? null, acomodacion: it.categoria, plazo: null,
         });
       }
     }
@@ -3304,7 +3306,7 @@ export async function convertirCotizacionCarrito(
       // prevalidar. Inyectarla era lo que permitía elegirla.
       p_comun_por_bloqueo: [...comunPorBloqueo].map(([bloqueoId, comun]) => ({ bloqueoId, comun })),
       p_datos_pasajeros: pasajerosLocal.map((p) => ({
-        pasajero_nombres: oNull(p.nombres), pasajero_apellidos: oNull(p.apellidos),
+        pasajero_nombres: aMayusculasONulo(p.nombres), pasajero_apellidos: aMayusculasONulo(p.apellidos),
         tipo_doc: oNull(p.tipoDoc), numero_doc: oNull(p.numeroDoc), nacimiento: oNull(p.fechaNacimiento),
       })),
     });
@@ -3327,8 +3329,8 @@ export async function convertirCotizacionCarrito(
         const p = pasajerosLocal[i];
         const patch: { nacionalidad?: string; nombres?: string; apellidos?: string } = {};
         const nac = oNull(p?.nacionalidad);
-        const nom = oNull(p?.nombres);
-        const ape = oNull(p?.apellidos);
+        const nom = aMayusculasONulo(p?.nombres);
+        const ape = aMayusculasONulo(p?.apellidos);
         if (nac) patch.nacionalidad = nac;
         if (nom) patch.nombres = nom;
         if (ape) patch.apellidos = ape;
@@ -3360,7 +3362,7 @@ export async function convertirCotizacionCarrito(
       if (enUsd && trmCostoConversion == null) { estadoObligaciones.error ??= `${servicio}: falta la TRM de costos para su obligación en USD; no se crea el contrato.`; return; }
       const valorTotal = enUsd ? Math.round(Math.max(0, valor) * 100 + 1e-9) / 100 : Math.max(0, valor);
       cxp.push({
-        proveedor: pr?.nombre ?? nombreFallback ?? null, tipo_proveedor: tipo, servicio,
+        proveedor: aMayusculasONulo(pr?.nombre ?? nombreFallback), tipo_proveedor: tipo, servicio,
         valor_total: valorTotal, fecha_obligacion: hoyServidor,
         aplica_retencion: pr?.aplica_retencion ?? false, pct_retencion: Number(pr?.pct_retencion) || 0,
         // 265: la CxP de un traslado por alcance lleva la clave estable de su línea (sufijo verificable por el trigger de la base). Queda dentro del payload que reintenta el cron.
@@ -3410,7 +3412,7 @@ export async function convertirCotizacionCarrito(
 
       const { error: eHotelP } = await sb.from("contrato_hoteles").insert({
         numero_contrato: numero, nombre: meta.hotel_nombre ?? it.hotelNombre, categoria: it.categoria,
-        proveedor: proveedorHotel, ciudad: meta.destino_nombre ?? it.destino, alimentacion: it.regimen,
+        proveedor: aMayusculasONulo(proveedorHotel), ciudad: meta.destino_nombre ?? it.destino, alimentacion: it.regimen,
         acomodacion: it.categoria, detalle_acomodacion: partes.join(", "),
         fecha_ingreso: meta.fecha_ida, fecha_salida: meta.fecha_regreso, orden: hIdx,
         condiciones_tarifa: rCondiciones.condiciones as unknown as Json,
@@ -3539,7 +3541,7 @@ export async function convertirCotizacionCarrito(
       // habitación vive aparte, en `contrato_alojamiento_bernalo` (regla D).
       const { error: eHotelB } = await sb.from("contrato_hoteles").insert({
         numero_contrato: numero, nombre: resultado.hotelNombre, categoria: it.categoria,
-        proveedor: resultado.proveedorHotel?.nombre ?? null, ciudad: resultado.hotelDestino ?? it.destino,
+        proveedor: aMayusculasONulo(resultado.proveedorHotel?.nombre), ciudad: resultado.hotelDestino ?? it.destino,
         alimentacion: it.alimentacion, acomodacion: it.categoria,
         detalle_acomodacion: `${numHabitaciones} habitación(es) · ${resultado.paxTotal} viajero(s)`,
         fecha_ingreso: resultado.salida.fechaIda, fecha_salida: resultado.salida.fechaRegreso, orden: ordenBase,
@@ -3700,7 +3702,7 @@ export async function convertirCotizacionCarrito(
           if (alcanceTour) {
             if (alcanceTour !== t.alcance) return fallarYRevertirGrupo(`El alcance del traslado «${t.nombre}» no coincide con el que se cotizó. No se creó el contrato.`);
             const { error: eLinea } = await sb.from("contrato_servicios").insert({
-              numero_contrato: numero, tipo: "traslado", descripcion: servicioCxP, proveedor: srv?.proveedores?.nombre ?? null, costo: costoNeto,
+              numero_contrato: numero, tipo: "traslado", descripcion: servicioCxP, proveedor: aMayusculasONulo(srv?.proveedores?.nombre), costo: costoNeto,
               orden: 9000 + grupo.tours.indexOf(t), servicio_id: t.servicioId, alcance_traslado: alcanceTour, clave_enlace: claveEnlace,
             });
             if (eLinea) return fallarYRevertirGrupo(`No se pudo registrar el alcance del traslado «${t.nombre}» en el contrato: ${eLinea.message}`);
@@ -4796,7 +4798,7 @@ async function reservarProgramaInterno(
     if (aliadoPrograma && planB2B) {
       const montoNoComisionableCotizacionVista = prog.modo_precio_matriz === "pvp_proveedor" ? montoNoComisionablePrograma(liq) : null;
       vistaPrevia.terminos = {
-        aliado_nombre: aliadoPrograma.nombre,
+        aliado_nombre: aMayusculasNombre(aliadoPrograma.nombre),
         tipo_asesor: aliadoPrograma.tipo,
         modo_compra: planB2B.modoCompra as ModoCompra,
         moneda: prog.moneda,
@@ -4819,7 +4821,7 @@ async function reservarProgramaInterno(
     const noComisionablePantalla = prog.modo_precio_matriz === "pvp_proveedor" ? montoNoComisionablePrograma(liq) : null;
     if (!aliadoPrograma || !planB2B) return _rechazarValidacionPrograma({ ok: false, error: "Los términos B2B solo aplican a ventas de agencia o freelance." });
     vistaPrevia.terminos = {
-      aliado_nombre: aliadoPrograma.nombre,
+      aliado_nombre: aMayusculasNombre(aliadoPrograma.nombre),
       tipo_asesor: aliadoPrograma.tipo,
       modo_compra: planB2B.modoCompra as ModoCompra,
       moneda: prog.moneda,
@@ -4850,7 +4852,7 @@ async function reservarProgramaInterno(
   const canal = input.tipoAsesor === "interno" ? "B2C" : "B2B";
   // Todo contrato lleva ASESOR INTERNO (quien firma/vende internamente y a quien
   // aplica la escala). La agencia/freelance se guarda aparte (canal B2B).
-  const asesorNombre = input.asesorInterno;
+  const asesorNombre = aMayusculasNombre(input.asesorInterno); // política universal de nombres
   const fechaRegreso = regresoViaje;
 
   // #57 — impuesto fiscal verificable (solo B2B) y residual de la base comisionable (calculados arriba, antes de numerar).
@@ -4932,7 +4934,7 @@ async function reservarProgramaInterno(
       tipo_asesor: input.tipoAsesor,
       // B2B: el nombre sale del CATÁLOGO (no del navegador) y el aliado queda enlazado por id (migración 143) — el id mismo lo fija la función (p_aliado_id).
       ...camposVendedorAliado({ nombre: aliadoPrograma.nombre, tipo: aliadoPrograma.tipo }),
-      agencia_asesor: aliadoPrograma.tipo === "agencia" ? oNull(input.agenciaAsesor) : null,
+      agencia_asesor: aliadoPrograma.tipo === "agencia" ? aMayusculasONulo(input.agenciaAsesor) : null,
       plazo: oNull(input.plazo),
       asesor_firma_nombre: oNull(asesorNombre),
       plan_nombre: catNombre ?? prog.nombre,
@@ -5045,9 +5047,9 @@ async function reservarProgramaInterno(
       estado: "pendiente",
       canal,
       tipo_asesor: input.tipoAsesor,
-      agencia_nombre: oNull(input.agenciaNombre),
-      agencia_asesor: oNull(input.agenciaAsesor),
-      freelance_nombre: oNull(input.freelanceNombre),
+      agencia_nombre: aMayusculasONulo(input.agenciaNombre),
+      agencia_asesor: aMayusculasONulo(input.agenciaAsesor),
+      freelance_nombre: aMayusculasONulo(input.freelanceNombre),
       plazo: oNull(input.plazo),
       asesor_firma_nombre: oNull(asesorNombre),
       plan_nombre: catNombre ?? prog.nombre,
@@ -5217,8 +5219,8 @@ async function reservarProgramaInterno(
         const p = input.pasajeros[i];
         const patch: { nacionalidad?: string; nombres?: string; apellidos?: string } = {};
         const nac = oNull(p?.nacionalidad);
-        const nom = oNull(p?.nombres);
-        const ape = oNull(p?.apellidos);
+        const nom = aMayusculasONulo(p?.nombres);
+        const ape = aMayusculasONulo(p?.apellidos);
         if (nac) patch.nacionalidad = nac;
         if (nom) patch.nombres = nom;
         if (ape) patch.apellidos = ape;
@@ -5332,7 +5334,7 @@ async function reservarProgramaInterno(
         numero_contrato: numero,
         nombre: h.hotel ?? "",
         categoria: catNombre,
-        proveedor: proveedorHotel?.nombre ?? provNombre,
+        proveedor: aMayusculasONulo(proveedorHotel?.nombre ?? provNombre),
         ciudad: h.ciudad,
         detalle_acomodacion: `${totalPax} pax`,
         ...(estanciaEntrada ? { fecha_ingreso: input.fechaIda, fecha_salida: fechaRegresoEstancia(input.fechaIda, estanciaEntrada.nochesIncluidas, estanciaEntrada.nochesAdicionales) } : {}),
@@ -5368,7 +5370,7 @@ async function reservarProgramaInterno(
     });
     // Modelo de la 236: cada CxP en USD lleva su moneda, su nominal, la TRM de costos (UNA por contrato) y el equivalente en COP; una en COP no lleva equivalente.
     const filaCxP = (a: { tipo: string; proveedor: string | null; servicio: string; valor: number; aplicaRetencion: boolean; pctRetencion: number; obs: string }): CxPFinanciera => ({
-      proveedor: a.proveedor,
+      proveedor: aMayusculasONulo(a.proveedor),
       tipo_proveedor: a.tipo,
       servicio: a.servicio,
       valor_total: a.valor,
@@ -5382,7 +5384,7 @@ async function reservarProgramaInterno(
     });
     const cxpFin: CxPFinanciera[] = [];
     if (plan88.programa.valor > 0) {
-      cxpFin.push(filaCxP({ tipo: "programa", proveedor: pr?.nombre ?? null, servicio: prog.nombre, valor: plan88.programa.valor, aplicaRetencion: pr?.aplica_retencion ?? false, pctRetencion: Number(pr?.pct_retencion) || 0, obs: "" }));
+      cxpFin.push(filaCxP({ tipo: "programa", proveedor: aMayusculasONulo(pr?.nombre), servicio: prog.nombre, valor: plan88.programa.valor, aplicaRetencion: pr?.aplica_retencion ?? false, pctRetencion: Number(pr?.pct_retencion) || 0, obs: "" }));
     }
     if (plan88.noches) {
       cxpFin.push(filaCxP({
@@ -5429,7 +5431,7 @@ async function reservarProgramaInterno(
     const cxpFin: CxPFinanciera[] = [];
     if (costoNeto > 0) {
       cxpFin.push({
-        proveedor: pr?.nombre ?? null, tipo_proveedor: "programa", servicio: prog.nombre, valor_total: costoNeto, fecha_obligacion: fechaFin,
+        proveedor: aMayusculasONulo(pr?.nombre), tipo_proveedor: "programa", servicio: prog.nombre, valor_total: costoNeto, fecha_obligacion: fechaFin,
         aplica_retencion: pr?.aplica_retencion ?? false, pct_retencion: Number(pr?.pct_retencion) || 0, observaciones: "Generado automáticamente desde el tarifario (programa)",
         servicio_id: null, moneda: usd ? "USD" : "COP",
         ...(usd && trmCosto != null ? { valor_cop_costo: equivalenteCopCosto(costoNeto, trmCosto), trm_costo: trmCosto } : {}),
@@ -5475,7 +5477,7 @@ async function reservarProgramaInterno(
       const fechaProg = fechaNegocio();
       const filaCxpProg = {
         numero_contrato: numero,
-        proveedor: pr?.nombre ?? null,
+        proveedor: aMayusculasONulo(pr?.nombre),
         tipo_proveedor: "programa",
         servicio: prog.nombre,
         valor_total: costoNeto,
@@ -5498,7 +5500,7 @@ async function reservarProgramaInterno(
       }
       if (cProg) {
         const asiento = await postearAsientoCxP({
-          cuentaId: cProg.id, numeroContrato: numero, tipoProveedor: "programa", proveedor: pr?.nombre ?? null,
+          cuentaId: cProg.id, numeroContrato: numero, tipoProveedor: "programa", proveedor: aMayusculasONulo(pr?.nombre),
           servicio: prog.nombre, valorTotal: costoNeto, fecha: fechaProg,
         });
         if (!asiento.ok) {
@@ -5718,7 +5720,10 @@ export async function guardarCotizacionPrograma(input: CotizacionProgramaInput):
   const previa = await existente();
   if (previa) return previa;
 
-  const nombre = `${input.cliente.nombres} ${input.cliente.apellidos}`.trim();
+  // R462-2: representación ÚNICA y autoritativa del titular en mayúsculas, escrita en la fila, en el documento y en el payload
+  // (de ahí lo lee el alta de personas y la conversión). Las cotizaciones históricas no se reescriben.
+  const cliente = { ...input.cliente, nombres: aMayusculasNombre(input.cliente.nombres), apellidos: aMayusculasNombre(input.cliente.apellidos) };
+  const nombre = `${cliente.nombres} ${cliente.apellidos}`.trim();
   const exigible = actor.tipo === "aliado" && cot.plan?.modoCompra === "neta" ? cot.plan.totalExigible : cot.precioVenta;
   const venta: Record<string, unknown> = {
     numero_contrato: "", cliente: nombre, cliente_documento: "", cliente_telefono: input.cliente.telefono.trim() || null, destino: cot.programa.subtitulo ?? cot.programa.nombre,
@@ -5733,7 +5738,7 @@ export async function guardarCotizacionPrograma(input: CotizacionProgramaInput):
     ...(actor.tipo === "aliado" && cot.plan?.modoCompra === "neta" ? { b2bExterno: { netoTotalExigible: cot.plan.totalExigible } } : {}),
   };
   const payload = {
-    programaCotizacion: { ...input, cliente: undefined, claveEnvio: undefined }, cliente: input.cliente, precioCotizado: cot.precioVenta, moneda: cot.moneda,
+    programaCotizacion: { ...input, cliente: undefined, claveEnvio: undefined }, cliente, precioCotizado: cot.precioVenta, moneda: cot.moneda,
     // Huella de la OFERTA (la base la compara al convertir: misma selección, misma modalidad y el mismo aliado).
     huellaOferta: huellaOfertaCotizacionPrograma({
       programaId: input.programaId, categoriaId: Number(input.categoriaId) || 0, salidaId: input.salidaId ? Number(input.salidaId) : null, fechaIda: input.fechaIda, paxPorAcom: input.paxPorAcom, ninos: input.ninos, infantes: input.infantes ?? 0,

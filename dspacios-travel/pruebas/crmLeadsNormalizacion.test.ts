@@ -126,7 +126,7 @@ describe("CRM leads: validacion de la entrada de las Server Actions", () => {
     assert.ok(r.ok);
     if (r.ok) {
       assert.deepEqual(r.datos, {
-        nombre: "Ana", canal: "whatsapp", telefono: "", email: "", tipoDoc: "", documento: "",
+        nombre: "ANA", canal: "whatsapp", telefono: "", email: "", tipoDoc: "", documento: "",
         interes: "", origenDetalle: "", notas: "", responsableId: "", proximaAccionAt: "",
       });
     }
@@ -207,7 +207,7 @@ describe("CRM leads: la edicion exige el formulario completo tambien en la Serve
   test("el formulario completo se acepta tal cual", () => {
     const r = editar(completo);
     assert.ok(r.ok);
-    if (r.ok) assert.deepEqual(r.datos, completo);
+    if (r.ok) assert.deepEqual(r.datos, { ...completo, nombre: "ANA" }); // el nombre del lead se guarda en mayúsculas (356); todo lo demás, tal cual
   });
 
   test("un campo PRESENTE y vacio ('' o null) si limpia el dato", () => {

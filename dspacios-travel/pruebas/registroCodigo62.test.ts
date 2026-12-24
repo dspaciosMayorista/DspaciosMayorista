@@ -351,7 +351,7 @@ describe("paso 2: código y solicitud", () => {
     await iniciarRegistroB2B(form({ tipo: "freelance", tipoDocumento: "CC" }));
     usuarios[0].rol = "freelance";
     await confirmarCodigoYSolicitarB2B(datos({ tipo: "agencia", nombre: "Otro Nombre" }));
-    assert.deepEqual([solicitudes[0].tipo, solicitudes[0].nombre], ["freelance", "Viajes Prueba SAS"]);
+    assert.deepEqual([solicitudes[0].tipo, solicitudes[0].nombre], ["freelance", "VIAJES PRUEBA SAS"]);
   });
 
   test("cuenta anterior a la 324 (sin fila de estado): el contador viejo de app_metadata se respeta como semilla (3 fallos previos → 2 intentos más)", async () => {

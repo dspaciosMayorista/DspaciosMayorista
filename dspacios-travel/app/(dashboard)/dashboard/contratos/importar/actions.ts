@@ -6,6 +6,7 @@ import { createAdminClient } from "@/lib/supabase/admin";
 import { getTenant } from "@/lib/tenant.server";
 import { numeroConTenant } from "@/lib/tenant";
 import { parseUtilidades, parsePagos } from "@/lib/minorista/importMinorista";
+import { aMayusculasNombre, aMayusculasONulo } from "@/lib/texto/mayusculas";
 
 type Result =
   | { ok: true; resumen: string; notas: string[] }
@@ -91,8 +92,8 @@ export async function importarHistorico(textoRelacion: string, textoResumen: str
     return {
       numero_contrato: numeroConTenant(num, tenant),
       tenant,
-      cliente: p.cliente ?? PLACEHOLDER_CLIENTE,
-      asesor: p.asesor,
+      cliente: p.cliente ? aMayusculasNombre(p.cliente) : PLACEHOLDER_CLIENTE,
+      asesor: aMayusculasONulo(p.asesor),
       cliente_documento: p.cliente_documento,
       fecha_venta: r.fecha_venta ?? p.fecha_venta ?? undefined,
       moneda: r.moneda,
@@ -110,7 +111,7 @@ export async function importarHistorico(textoRelacion: string, textoResumen: str
       pax: 1,
       tipo_asesor: tieneVendedor ? "freelance" : null,
       canal: tieneVendedor ? "B2B" : null,
-      freelance_nombre: tieneVendedor ? p.asesor : null,
+      freelance_nombre: tieneVendedor ? aMayusculasNombre(p.asesor) : null,
     };
   });
   // #30: el upsert reescribe precio_venta y tipo_asesor del contrato que ya
@@ -151,12 +152,12 @@ export async function importarHistorico(textoRelacion: string, textoResumen: str
     return p.abonos.map((a) => ({
       numero_contrato,
       tenant,
-      cliente: p.cliente,
+      cliente: p.cliente ? aMayusculasNombre(p.cliente) : p.cliente,
       fecha_abono: a.fecha ?? p.fecha_venta ?? undefined,
       valor_abono: a.valor,
       monto_cop: a.valor, // histórico en COP
       forma_pago: null as string | null,
-      recibido_por: p.asesor,
+      recibido_por: aMayusculasONulo(p.asesor),
       observacion: [a.observacion, p.donde_ingreso].filter(Boolean).join(" · ") || null,
     }));
   });
@@ -219,7 +220,8 @@ export async function importarHistorico(textoRelacion: string, textoResumen: str
       return {
         numero_contrato: r.numero_contrato,
         tenant,
-        proveedor: r.proveedor,
+        // Lo que se GUARDA va en mayúsculas (el marcador «Sin especificar» no es un nombre y queda igual); la retención ya se buscó con el nombre tal cual.
+        proveedor: r.proveedor === SIN_ESPECIFICAR ? r.proveedor : aMayusculasNombre(r.proveedor),
         tipo_proveedor: r.tipo,
         servicio: r.servicio,
         valor_total: r.valor,

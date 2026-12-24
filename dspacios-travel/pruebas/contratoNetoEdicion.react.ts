@@ -114,7 +114,14 @@ test("NETO: editar la cabecera sin tocar precio ni tipo se guarda (y conserva el
   assert.deepEqual(r, { ok: true });
   const [e] = escriturasVentas();
   assert.equal((e.payload as Fila).precio_venta, 1_840_000);
-  assert.equal((e.payload as Fila).cliente, "Cliente Corregido");
+  assert.equal((e.payload as Fila).cliente, "CLIENTE CORREGIDO");
+});
+
+test("PVP y NETO: editar la cabecera deja el cliente en MAYÚSCULAS (política universal; en NETO es la identidad fiscal del aliado y también va en mayúsculas)", async () => {
+  assert.deepEqual(await actualizarVenta("DTM-0901", edicion(PVP, { cliente: "  ana-maría muñoz d'ávila " }), {}), { ok: true });
+  assert.equal((escriturasVentas().at(-1)!.payload as Fila).cliente, "ANA-MARÍA MUÑOZ D'ÁVILA");
+  assert.deepEqual(await actualizarVenta("DTM-0900", edicion(NETO, { cliente: " Viajes d'Ávila S.A.S. " }), {}), { ok: true });
+  assert.equal((escriturasVentas().at(-1)!.payload as Fila).cliente, "VIAJES D'ÁVILA S.A.S.");
 });
 
 test("NETO: subir el precio al PVP (o cualquier otro valor) se rechaza sin escribir", async () => {

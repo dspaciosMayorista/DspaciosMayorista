@@ -3,6 +3,7 @@
 import { createClient } from "@/lib/supabase/server";
 import { revalidatePath } from "next/cache";
 import type { Json } from "@/types/database";
+import { aMayusculasNombre } from "@/lib/texto/mayusculas";
 
 type Result = { ok: true } | { ok: false; error: string };
 type ResultId = { ok: true; id: number } | { ok: false; error: string };
@@ -436,7 +437,8 @@ export type WebTestimonioInput = {
 function testimonioToRow(input: WebTestimonioInput) {
   const rating = Math.min(5, Math.max(1, Number(input.rating) || 5));
   return {
-    nombre: input.nombre.trim(),
+    // #462: the testimonial author is a person's name → uppercase on create and on every explicit save (city, rating and comment stay as typed).
+    nombre: aMayusculasNombre(input.nombre),
     ubicacion: oNull(input.ubicacion),
     rating,
     comentario: input.comentario.trim(),
