@@ -3,8 +3,9 @@
 import { useEffect, useState, useTransition } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { CheckCircle2, Circle } from "lucide-react";
 import type { PaginaConSecciones } from "../tipos";
-import { actualizarPagina, type WebPaginaInput } from "../actions";
+import { actualizarPagina, activarFichaDestino, type WebPaginaInput } from "../actions";
 import { SubirArchivo } from "./SubirArchivo";
 
 const lbl = "mb-1 block text-xs font-medium text-gray-600";
@@ -33,12 +34,25 @@ export function PaginaEditor({
   const [msg, setMsg] = useState("");
   const [err, setErr] = useState("");
   const [pending, start] = useTransition();
+  const [pilotoPending, startPiloto] = useTransition();
+  const [pilotoErr, setPilotoErr] = useState("");
 
   useEffect(() => {
     setForm(toInput(pagina));
     setMsg("");
     setErr("");
+    setPilotoErr("");
   }, [pagina]);
+
+  function togglePiloto() {
+    setPilotoErr("");
+    const nueva = !pagina.ficha_destino_activa;
+    startPiloto(async () => {
+      const r = await activarFichaDestino(pagina.id, nueva);
+      if (r.ok) onChanged();
+      else setPilotoErr(r.error);
+    });
+  }
 
   function set<K extends keyof WebPaginaInput>(k: K, v: WebPaginaInput[K]) {
     setForm((f) => ({ ...f, [k]: v }));
@@ -123,6 +137,33 @@ export function PaginaEditor({
           {err && <span className="text-sm text-red-600">{err}</span>}
         </div>
       </div>
+
+      {/* ── Piloto: ficha común de destino ── */}
+      {pagina.tipo === "destino" && (
+        <div className="rounded-xl border border-gray-200 bg-white p-4">
+          <p className="mb-1 text-sm font-semibold text-gray-700">Ficha común (piloto)</p>
+          <p className="mb-3 text-xs text-gray-400">
+            Activa para que esta página use el formulario único de abajo y la
+            plantilla pública fija (Hero → El plan incluye/no incluye →
+            Actividades → Aviso opcional). Desactivada, sigue exactamente como
+            hoy: el lienzo libre de bloques.
+          </p>
+          <button
+            type="button"
+            onClick={togglePiloto}
+            disabled={pilotoPending}
+            className="inline-flex items-center gap-2 rounded-lg border border-gray-300 px-3 py-1.5 text-sm font-medium text-gray-700 hover:bg-gray-50 disabled:opacity-50"
+          >
+            {pagina.ficha_destino_activa ? (
+              <CheckCircle2 size={16} className="text-[var(--brand-success)]" />
+            ) : (
+              <Circle size={16} className="text-gray-400" />
+            )}
+            {pilotoPending ? "…" : pagina.ficha_destino_activa ? "Ficha común ACTIVA" : "Ficha común inactiva"}
+          </button>
+          {pilotoErr && <p className="mt-2 text-sm text-red-600">{pilotoErr}</p>}
+        </div>
+      )}
     </div>
   );
 }

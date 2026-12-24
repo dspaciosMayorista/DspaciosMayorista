@@ -280,6 +280,20 @@ export function SeccionForm({
         </>
       )}
 
+      {tipo === "aviso" && (
+        <>
+          <Field label="Texto del aviso">
+            <textarea
+              className={ta}
+              rows={4}
+              value={s("texto")}
+              onChange={(e) => set("texto", e.target.value)}
+              placeholder="Se muestra como una nota destacada solo si hay texto."
+            />
+          </Field>
+        </>
+      )}
+
       {tipo === "flyers" && (
         <>
           <Field label="Título (opcional)">
