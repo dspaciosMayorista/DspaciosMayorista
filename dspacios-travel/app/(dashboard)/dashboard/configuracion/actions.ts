@@ -3,6 +3,7 @@
 import { createClient } from "@/lib/supabase/server";
 import { getTenant } from "@/lib/tenant.server";
 import { revalidatePath } from "next/cache";
+import { aMayusculasNombre } from "@/lib/texto/mayusculas";
 import { exigirEscrituraCatalogoGlobal } from "@/lib/auth/contextoAgencia";
 
 type Result = { ok: true } | { ok: false; error: string };
@@ -88,7 +89,7 @@ export async function crearAsesor(input: {
   if (!catalogo.ok) return catalogo;
   const sb = await createClient();
   const { error } = await sb.from("asesores").insert({
-    nombre: input.nombre.trim(),
+    nombre: aMayusculasNombre(input.nombre),
     email: input.email.trim() || null,
     pct_comision_base: input.pctComisionBase,
     meta_mensual: input.metaMensual,

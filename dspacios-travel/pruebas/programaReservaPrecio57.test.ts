@@ -403,8 +403,8 @@ test("B2B a PVP: cobra el total, la comisión queda pendiente, cliente = la pers
   // infante/mascota sin tarifa cargada (no es un error, es "no aplica").
   assert.equal(venta.comision_b2b, 0, "el programa base no configuró regla_comisionable_pct_comision");
   assert.equal(venta.aliado_id, 5);
-  assert.equal(venta.agencia_nombre, "Viajes Sol");
-  assert.equal(venta.cliente, "Ana Ruiz");
+  assert.equal(venta.agencia_nombre, "VIAJES SOL");
+  assert.equal(venta.cliente, "ANA RUIZ");
   assert.equal(venta.cliente_documento, "1010");
   assert.equal(venta.titular_nombre, null);
   assert.equal(venta.b2b_usuario_id, undefined, "es venta asistida por personal interno: no se amplía el acceso de aliados");
@@ -419,10 +419,10 @@ test("B2B a NETO: se cobra PVP − comisión, la comisión queda descontada, cli
   assert.equal(venta.comision_estado, "descontada");
   assert.equal(venta.comision_b2b, comision);
   assert.equal(venta.precio_venta, esperado - comision, "el total del contrato es el exigible en NETO");
-  assert.equal(venta.cliente, "Viajes Sol");
+  assert.equal(venta.cliente, "VIAJES SOL");
   assert.equal(venta.cliente_documento, "900123456");
   assert.equal(venta.cliente_tipo_documento, "NIT");
-  assert.equal(venta.titular_nombre, "Ana Ruiz");
+  assert.equal(venta.titular_nombre, "ANA RUIZ");
   assert.equal(venta.titular_documento, "1010");
   assert.equal(venta.aliado_id, 5);
 });
@@ -458,7 +458,7 @@ test("B2B fuera del modo hotel: la venta nace en curso para que la base acepte l
 
 test("freelance: igual fórmula de programa que agencia (355 — ya no depende del % general del aliado/parámetro de tipo)", async () => {
   const { venta } = await reservarB2B(programa(), salida(), { tipoAsesor: "freelance", aliadoId: 6, agenciaNombre: "", modoCompra: "comisionable" });
-  assert.equal(venta.freelance_nombre, "Freelance Luna");
+  assert.equal(venta.freelance_nombre, "FREELANCE LUNA");
   assert.equal(venta.agencia_nombre, null);
   assert.equal(venta.comision_b2b, 0, "el programa base no configuró regla_comisionable_pct_comision — ni agencia ni freelance tendrían comisión aquí");
 });
@@ -501,7 +501,7 @@ test("terminosB2BPrograma: muestra base, impuesto, % y comisión de cada modalid
   const comisionPrograma = Math.round(baseTotal * 0.05 * 100) / 100; // USD: centavo
   assert.deepEqual(
     [pvp.terminos.pvp, pvp.terminos.impuesto, pvp.terminos.base, pvp.terminos.pct, pvp.terminos.pct_origen, pvp.terminos.comision, pvp.terminos.total_exigible, pvp.terminos.aliado_nombre],
-    [esperado, 240, baseTotal, 0.05, "aliado", comisionPrograma, esperado, "Viajes Sol"],
+    [esperado, 240, baseTotal, 0.05, "aliado", comisionPrograma, esperado, "VIAJES SOL"],
   );
   assert.equal(pvp.comisionPrograma?.importe, comisionPrograma, "la comisión del programa (vista separada, #57 de este lote) coincide con la de términos B2B");
   const neto = await terminosB2BPrograma(entrada({ tipoAsesor: "agencia", aliadoId: 5, modoCompra: "neta", precioConfirmado: 1 }));

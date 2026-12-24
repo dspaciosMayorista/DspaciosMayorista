@@ -3,6 +3,7 @@
 import { createClient } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { revalidatePath } from "next/cache";
+import { aMayusculasNombre } from "@/lib/texto/mayusculas";
 
 type Result = { ok: true } | { ok: false; error: string };
 
@@ -26,7 +27,7 @@ export async function crearAgente(input: { nombre: string; email: string; passwo
   const admin = createAdminClient();
   const { data: created, error: ce } = await admin.auth.admin.createUser({
     email, password: input.password, email_confirm: true,
-    user_metadata: { nombre: input.nombre.trim(), rol: "agencia" },
+    user_metadata: { nombre: aMayusculasNombre(input.nombre), rol: "agencia" },
   });
   if (ce || !created?.user) {
     const m = (ce?.message ?? "").toLowerCase();
@@ -38,7 +39,7 @@ export async function crearAgente(input: { nombre: string; email: string; passwo
   // confirmarlo: sin `agencia_id`, un perfil `agencia` es un TITULAR (puede
   // crear agentes). Si no se confirma la fila, se borra la cuenta recién creada.
   const { data: perfil, error: pe } = await admin.from("usuarios")
-    .update({ rol: "agencia", activo: true, nombre: input.nombre.trim(), agencia_id: titular.id })
+    .update({ rol: "agencia", activo: true, nombre: aMayusculasNombre(input.nombre), agencia_id: titular.id })
     .eq("id", created.user.id)
     .select("id");
   if (pe || perfil?.length !== 1) {

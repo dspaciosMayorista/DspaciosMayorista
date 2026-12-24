@@ -244,12 +244,12 @@ describe("#90 H — B2C creada SIN sesión y convertida por un usuario interno (
     assert.equal(r.ok, true, r.error);
     assert.equal(db.ventas.length, 1);
     const [v] = db.ventas;
-    assert.deepEqual([v.cliente, v.cliente_documento, v.cliente_email, v.cliente_telefono], ["Ana Pérez", "123", "ana@example.com", "3000000000"], "titular de la cotización");
+    assert.deepEqual([v.cliente, v.cliente_documento, v.cliente_email, v.cliente_telefono], ["ANA PÉREZ", "123", "ana@example.com", "3000000000"], "titular de la cotización (mayúsculas desde 356)");
     assert.deepEqual([v.tenant, v.moneda, v.precio_venta, v.pax, v.moneda_cobro, v.trm_cobro, v.total_cobro], ["mayorista", "COP", 600_000, 2, "COP", null, null], "misma moneda: sin TRM ni total");
-    assert.deepEqual(pasajerosRpc().map((p) => p.nombre), ["Ana Pérez", "Luis Gómez"], "los dos pasajeros llegan a la RPC de pasajeros");
+    assert.deepEqual(pasajerosRpc().map((p) => p.nombre), ["ANA PÉREZ", "LUIS GÓMEZ"], "los dos pasajeros llegan a la RPC de pasajeros");
     const cxp = cxpDe();
     assert.equal(cxp.length, 1);
-    assert.deepEqual([cxp[0].tipo_proveedor, cxp[0].proveedor, cxp[0].valor_total, cxp[0].moneda], ["hotel", "Proveedor Hotel", 420_000, "COP"], "neto 210.000 × 2 pax, proveedor del catálogo, moneda COP explícita");
+    assert.deepEqual([cxp[0].tipo_proveedor, cxp[0].proveedor, cxp[0].valor_total, cxp[0].moneda], ["hotel", "PROVEEDOR HOTEL", 420_000, "COP"], "neto 210.000 × 2 pax, proveedor del catálogo, moneda COP explícita");
     assert.deepEqual(financieros[0].costos, { costo_aereo: 0, costo_hotel: 420_000 });
     assert.equal(db.cotizaciones[0].estado, "convertida");
   });

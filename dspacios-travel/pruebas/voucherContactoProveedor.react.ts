@@ -95,8 +95,8 @@ test("sin voucher_contacto (null, vacío o solo espacios) el voucher no revela e
     const { insertados, porProveedor } = await generar([...sensibles]);
     assert.equal(insertados.length, 2, `${etiqueta}: un voucher por proveedor`);
     assert.doesNotMatch(JSON.stringify(insertados), /INTERNO 300 999 0000/, `${etiqueta}: el contacto interno no aparece en ningún voucher`);
-    assert.equal(porProveedor.get("Operador Uno")?.infoImportante, NEUTRO, `${etiqueta}: texto neutro`);
-    assert.equal(porProveedor.get("Operador Dos")?.infoImportante, NEUTRO, `${etiqueta}: texto neutro`);
+    assert.equal(porProveedor.get("OPERADOR UNO")?.infoImportante, NEUTRO, `${etiqueta}: texto neutro`);
+    assert.equal(porProveedor.get("OPERADOR DOS")?.infoImportante, NEUTRO, `${etiqueta}: texto neutro`);
   }
 });
 
@@ -105,8 +105,8 @@ test("con voucher_contacto, el voucher usa ese número (y solo ese)", async () =
     { proveedor_id: 1, voucher_contacto: " +57 320 111 2222 " },
     { proveedor_id: 2, voucher_contacto: null },
   ]);
-  assert.match(String(porProveedor.get("Operador Uno")?.infoImportante), /comunicarse al \+57 320 111 2222\.$/);
-  assert.equal(porProveedor.get("Operador Dos")?.infoImportante, NEUTRO, "el otro proveedor no hereda nada");
+  assert.match(String(porProveedor.get("OPERADOR UNO")?.infoImportante), /comunicarse al \+57 320 111 2222\.$/);
+  assert.equal(porProveedor.get("OPERADOR DOS")?.infoImportante, NEUTRO, "el otro proveedor no hereda nada");
   assert.doesNotMatch(JSON.stringify(insertados), /INTERNO 300 999 0000/);
 });
 

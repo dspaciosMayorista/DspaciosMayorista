@@ -183,7 +183,7 @@ describe("#76/#77 escritura (acción real): el aliado sale de la sesión", () =>
   test("crea en la libreta del aliado de la sesión; ignora un aliado_id/tenant que mande el navegador", async () => {
     const r = await guardarCliente({ ...nuevo(), aliado_id: B, tenant: "minorista" } as never);
     assert.equal(r.ok, true);
-    const fila = libreta().find((f) => f.nombre === "Laura Gil")!;
+    const fila = libreta().find((f) => f.nombre === "LAURA GIL")!;
     assert.deepEqual([fila.aliado_id, fila.tenant, fila.clave, fila.autorizacion_datos, fila.creado_por], [A, "mayorista", "laura gil", true, "uA"]);
   });
   test("duplicado por nombre del MISMO aliado se rechaza; el mismo nombre en OTRO aliado es otro cliente", async () => {

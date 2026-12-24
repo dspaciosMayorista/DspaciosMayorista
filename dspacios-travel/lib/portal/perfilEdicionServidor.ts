@@ -6,6 +6,7 @@
  * se confirman JUNTOS en la base: RPC `guardar_perfil_portal` (migración 283), una sola transacción con bloqueo de fila y
  * comparación de los valores que el usuario vio. No hay restauración manual: si algo falla, la base revierte todo.
  */
+import { aMayusculasNombre, contactoEnMayusculas } from "@/lib/texto/mayusculas";
 import { leerTodoConConteo, PAGINA_FILAS, type PaginaConConteo } from "@/lib/auth/fichaComisionManual";
 import {
   permisosPerfil, cambiosFicha, cambioNombreUsuario, normalizarNombre, MSG_LEGACY,
@@ -107,7 +108,8 @@ export async function guardarPerfilServidor(admin: AdminPerfil, sesion: SesionPe
     if (uso === "error") return { ok: false, error: ERROR_GENERAL };
     if (uso === "si") return { ok: false, error: MSG_DUPLICADO };
     // `esperado` = lo que la persona vio al abrir el formulario; la base lo compara dentro del bloqueo.
-    return guardarAtomico(admin, sesion, "usuario", { nombre: c.valor.nombre }, { nombre: c.valor.esperado });
+    // Política universal de nombres: el nombre que la persona escribe se guarda en mayúsculas.
+    return guardarAtomico(admin, sesion, "usuario", { nombre: aMayusculasNombre(c.valor.nombre) }, { nombre: c.valor.esperado });
   }
 
   if (!permisos.puedeFicha || !ficha) return { ok: false, error: permisos.motivoFicha ?? NO_AUTORIZADO };
@@ -122,5 +124,9 @@ export async function guardarPerfilServidor(admin: AdminPerfil, sesion: SesionPe
   }
   // La ficha sale de la sesión dentro de la base (`usuarios.aliado_id`). `esperado` son los ORIGINALES del formulario: solo se comparan,
   // nunca autorizan ni eligen la ficha.
-  return guardarAtomico(admin, sesion, "ficha", cambios as Record<string, unknown>, esperado as Record<string, unknown>);
+  // Política universal de nombres: nombre de la ficha y persona de contacto se guardan en mayúsculas (teléfono, correo y dirección tal cual).
+  const cambiosGuardados: Record<string, unknown> = { ...cambios };
+  if (typeof cambiosGuardados.nombre === "string") cambiosGuardados.nombre = aMayusculasNombre(cambiosGuardados.nombre);
+  if (typeof cambiosGuardados.contacto === "string") cambiosGuardados.contacto = contactoEnMayusculas(cambiosGuardados.contacto) ?? "";
+  return guardarAtomico(admin, sesion, "ficha", cambiosGuardados, esperado as Record<string, unknown>);
 }

@@ -3,6 +3,7 @@
 import { createClient } from "@/lib/supabase/server";
 import { revalidatePath } from "next/cache";
 import { getTenant } from "@/lib/tenant.server";
+import { aMayusculasNombre } from "@/lib/texto/mayusculas";
 
 type Result = { ok: true } | { ok: false; error: string };
 const BUCKET = "contratos"; // bucket privado existente; carpeta pe-empleados/
@@ -20,7 +21,7 @@ export async function guardarEmpleado(input: {
   const sb = await createClient();
   if (!input.nombre.trim()) return { ok: false, error: "El nombre es obligatorio." };
   const row = {
-    nombre: input.nombre.trim(),
+    nombre: aMayusculasNombre(input.nombre),
     tipo: input.tipo === "servicios" ? "servicios" : "empleado",
     salario: Math.max(0, Number(input.salario) || 0),
     auxilio: !!input.auxilio,

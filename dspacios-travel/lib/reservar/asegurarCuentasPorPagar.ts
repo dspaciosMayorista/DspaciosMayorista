@@ -6,6 +6,7 @@ import { revalidatePath } from "next/cache";
 import { postearAsientoCxP } from "@/lib/contabilidad/asientos";
 import { faltantesCxP, type CxpExistente } from "@/lib/reservar/cxpCobertura";
 import { fechaNegocio } from "@/lib/fechaNegocio";
+import { aMayusculasNombre } from "@/lib/texto/mayusculas";
 
 // NO es una Server Action (este archivo no lleva "use server"): antes vivía
 // exportada en app/(dashboard)/dashboard/reservar/actions.ts, y cualquier
@@ -89,7 +90,7 @@ export async function asegurarCuentasPorPagar(numeroContrato: string, identidad:
   const OBS = "Completado automáticamente (faltaba el proveedor)";
   const SIN_ESPECIFICAR = "Sin especificar";
   const add = (tipo: string, servicio: string, valor: number, proveedor: string | null) => {
-    const nombre = proveedor?.trim() || SIN_ESPECIFICAR;
+    const nombre = proveedor?.trim() ? aMayusculasNombre(proveedor) : SIN_ESPECIFICAR; // guardado en mayúsculas; la retención se busca con `proveedor` tal cual (abajo)
     const r = retDe(proveedor);
     rows.push({
       numero_contrato: numeroContrato, tenant, proveedor: nombre, tipo_proveedor: tipo, servicio,

@@ -71,7 +71,7 @@ describe("payloadGuardarPasajeros — responsableIndex (0-based) -> responsableO
       { id: 10, nombre: "Adulto", tipoId: "CC", identificacion: "1", fechaNacimiento: "1990-01-01", esInfante: false },
       { id: 11, nombre: "Infante", tipoId: "RC", identificacion: "2", fechaNacimiento: "2026-01-01", esInfante: true, responsableIndex: 0 },
     ]);
-    assert.deepEqual(payload[1], { id: 11, nombre: "Infante", tipoId: "RC", identificacion: "2", fechaNacimiento: "2026-01-01", responsableOrden: 1 });
+    assert.deepEqual(payload[1], { id: 11, nombre: "INFANTE", tipoId: "RC", identificacion: "2", fechaNacimiento: "2026-01-01", responsableOrden: 1 });
   });
 
   test("fila NUEVA (sin id) -> el payload no incluye la clave id en absoluto", () => {
@@ -88,12 +88,24 @@ describe("payloadGuardarPasajeros — responsableIndex (0-based) -> responsableO
     assert.equal("responsableOrden" in payload[0], false);
   });
 
-  test("recorta espacios en nombre/identificación", () => {
+  test("recorta espacios en identificación", () => {
     const payload = payloadGuardarPasajeros([
       { nombre: "  Juan Perez  ", tipoId: "CC", identificacion: " 123 ", fechaNacimiento: "1990-01-01", esInfante: false },
     ]);
-    assert.equal(payload[0].nombre, "Juan Perez");
     assert.equal(payload[0].identificacion, "123");
+  });
+
+  // 356 (mayúsculas de clientes/pasajeros): este es el único choke point de alta/edición
+  // de contrato_pasajeros — cubre los 4 sitios de inserción/edición reales.
+  test("normaliza el nombre a MAYÚSCULAS, recorta espacios y conserva tildes/Ñ/guiones/apóstrofes", () => {
+    const payload = payloadGuardarPasajeros([
+      { nombre: "  María-José Muñoz  ", tipoId: "CC", identificacion: "1", fechaNacimiento: "1990-01-01", esInfante: false },
+      { nombre: "O'Connor", tipoId: "PAS", identificacion: "2", fechaNacimiento: "1990-01-01", esInfante: false },
+    ]);
+    assert.equal(payload[0].nombre, "MARÍA-JOSÉ MUÑOZ");
+    assert.equal(payload[1].nombre, "O'CONNOR");
+    // la identificación nunca se toca (no es un nombre).
+    assert.equal(payload[0].identificacion, "1");
   });
 });
 

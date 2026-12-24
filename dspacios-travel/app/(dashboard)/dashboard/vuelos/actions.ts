@@ -18,6 +18,7 @@ import { validarInfanteVueloInput, type InfanteVueloInput } from "@/lib/vuelos/i
 import { mensajeErrorMonedaBloqueo, validarMonedaBloqueo, validarMonedaBloqueoEdicion } from "@/lib/vuelos/monedaBloqueo";
 import { esMonedaVuelo, type MonedaVuelo } from "@/lib/vuelos/monedaSospechosa";
 import { COLUMNAS_DATOS_SILLA, esSillaLibre, type SillaParaLibre } from "@/lib/vuelos/sillaLibre";
+import { aMayusculasNombre } from "@/lib/texto/mayusculas";
 import { fechaNegocio } from "@/lib/fechaNegocio";
 import {
   esEstadoManual,
@@ -665,12 +666,12 @@ export async function editarPasajeroSilla(
   const { error } = await sb.rpc("editar_pasajero_silla", {
     p_silla_id: sillaId,
     p_datos: {
-      pasajero_nombres: data?.pasajero_nombres ?? "",
-      pasajero_apellidos: data?.pasajero_apellidos ?? "",
+      pasajero_nombres: aMayusculasNombre(data?.pasajero_nombres),
+      pasajero_apellidos: aMayusculasNombre(data?.pasajero_apellidos),
       tipo_doc: data?.tipo_doc ?? "",
       numero_doc: data?.numero_doc ?? "",
       nacimiento: data?.nacimiento ?? "",
-      asesor: data?.asesor ?? "",
+      asesor: aMayusculasNombre(data?.asesor),
       hotel: data?.hotel ?? "",
       acomodacion: data?.acomodacion ?? "",
       plazo: data?.plazo ?? "",
@@ -914,8 +915,8 @@ export async function cargarPasajerosMasivo( // identidad:n/a — solo sillas li
       // El UPDATE vuelve a exigir que la silla siga libre: si otra operación la
       // tomó o le cargó datos entretanto, no la pisa y lo reporta.
       let escritura = sb.from("sillas").update({
-        pasajero_nombres: p.nombres || null,
-        pasajero_apellidos: p.apellidos || null,
+        pasajero_nombres: p.nombres ? aMayusculasNombre(p.nombres) : null,
+        pasajero_apellidos: p.apellidos ? aMayusculasNombre(p.apellidos) : null,
         tipo_doc: p.tipoDoc || null,
         numero_doc: p.doc || null,
         nacimiento: p.nacimiento,
@@ -963,7 +964,7 @@ export async function guardarInfanteVuelo(
     p_bloqueo_id: bloqueoId,
     p_silla_responsable_id: sillaResponsableId,
     p_infante_id: infanteId,
-    p_nombres: input.nombreCompleto.trim(),
+    p_nombres: aMayusculasNombre(input.nombreCompleto),
     p_apellidos: "",
     p_tipo_doc: input.tipoDoc.trim(),
     p_numero_doc: input.numeroDoc.trim(),

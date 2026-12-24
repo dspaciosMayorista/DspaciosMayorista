@@ -41,7 +41,7 @@ import type {
   Agencia,
 } from "@/types/database";
 import type { CondicionesContratoResueltas } from "@/lib/contrato/condicionesContrato";
-import { nombreQuienElabora } from "@/lib/cotizacion/identidadB2B";
+import { elegirQuienElabora } from "@/lib/cotizacion/identidadB2B";
 import { esLineaVueloManual, esTramoVueloManual, notaVueloManual } from "@/lib/cart/servicioManual";
 import { formatoExacto, repartoPorPersona } from "@/lib/contrato/repartoTarifa";
 import { resumenAplicable } from "@/lib/cotizacion/resumenPrecios";
@@ -444,7 +444,7 @@ export function ContratoDocumento({
   const agenciaNombreVenta = (venta as { agencia_nombre?: string | null }).agencia_nombre ?? null;
   const freelanceNombreVenta = (venta as { freelance_nombre?: string | null }).freelance_nombre ?? null;
   // Quien elaboró: el nombre de firma persistido o, si el contrato solo guarda el asesor (importados, cotizaciones viejas), ese asesor. Sin ninguno: «—».
-  const quienElabora = nombreQuienElabora(venta.asesor_firma_nombre, venta.asesor);
+  const quienElabora = elegirQuienElabora(venta.asesor_firma_nombre, venta.asesor);
   const vendedorNombre =
     tipoAsesorVenta === "agencia"
       ? agenciaNombreVenta

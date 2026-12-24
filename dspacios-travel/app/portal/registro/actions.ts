@@ -2,6 +2,7 @@
 
 import { createAdminClient } from "@/lib/supabase/admin";
 import { createClienteSinSesion } from "@/lib/supabase/sinSesion";
+import { aMayusculasNombre, contactoEnMayusculas } from "@/lib/texto/mayusculas";
 import {
   esRegistroPendienteSinVerificar, esRegistroVerificadoSinSolicitud, MAX_INTENTOS_CODIGO, MSG_CODIGO_AGOTADO, MSG_CODIGO_INVALIDO, MSG_CONTINUAR, MSG_CONTINUAR_INVALIDO,
   MSG_EN_CURSO, MSG_ERROR_TEMPORAL, MSG_ESPERA, MSG_VERIFICADO_PENDIENTE, normalizarCodigo, type RegistroPendiente,
@@ -48,7 +49,7 @@ async function llamar(admin: Admin, fn: string, args: Record<string, unknown>): 
 /** Datos del formulario que el servidor guarda con el registro (sin contraseña) para poder completar la solicitud sin volver a pedirlos. */
 function datosParaEstado(d: Partial<DatosSolicitudB2B>) {
   return {
-    nombre: (d.nombre ?? "").trim(), nit: (d.nit ?? "").trim(), tipo_documento: (d.tipoDocumento ?? "").trim(), contacto: (d.contacto ?? "").trim(),
+    nombre: aMayusculasNombre(d.nombre), nit: (d.nit ?? "").trim(), tipo_documento: (d.tipoDocumento ?? "").trim(), contacto: contactoEnMayusculas(d.contacto) ?? "",
     telefono: (d.telefono ?? "").trim(), ciudad: (d.ciudad ?? "").trim(), notas: (d.notas ?? "").trim(), acepta_notificaciones: d.aceptaNotificaciones === true,
   };
 }
@@ -129,7 +130,7 @@ export async function iniciarRegistroB2B(input: SolicitudB2BInput): Promise<Resu
     email,
     password: input.password,
     email_confirm: false,
-    user_metadata: { nombre: input.nombre.trim(), rol: tipo },
+    user_metadata: { nombre: aMayusculasNombre(input.nombre), rol: tipo },
     app_metadata: { registro_b2b_codigo: true, intentos_codigo: 0 },
   });
   if (ce || !created?.user) {
@@ -150,7 +151,7 @@ export async function iniciarRegistroB2B(input: SolicitudB2BInput): Promise<Resu
   // no, se descarta la cuenta recién creada (la fila de `usuarios` cae en
   // cascada) y no se deja nada a medias.
   const { data: inactivado, error: ue } = await admin.from("usuarios").update({
-    rol: tipo, activo: false, nombre: input.nombre.trim(),
+    rol: tipo, activo: false, nombre: aMayusculasNombre(input.nombre),
     pct_comision: tipo === "agencia" ? 0.12 : 0.11,
   }).eq("id", uid).select("id");
   if (ue || inactivado?.length !== 1) {

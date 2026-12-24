@@ -328,7 +328,7 @@ describe("formulario de reserva · programa por hotel y vigencia", () => {
     assert.match(pvp, /Comisión efectiva del programa \(0 % del proveedor × 50 % de participación B2B\)/);
     assert.doesNotMatch(pvp, /porcentaje propio del aliado/);
     assert.match(pvp, /Comisión \(pendiente de liquidar\)USD \$0/);
-    assert.match(pvp, /Viajes Sol/);
+    assert.match(pvp, /VIAJES SOL/);
     assert.match(pvp, /Total exigible \(PVP\)USD \$1[.,]496/, "PVP 748 × 2 pax");
     await clic(radio(raiz, "NETO"), "NETO");
     await esperarReal(() => /Total exigible \(NETO\)/.test(txt(raiz.querySelector('[data-testid="terminos-b2b-previa"]'))));

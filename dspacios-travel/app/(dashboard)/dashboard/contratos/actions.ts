@@ -26,6 +26,7 @@ import { mensajeExcedente, type DatosExcedente } from "@/lib/finanzas/excedenteA
 import { numeroVisible } from "@/lib/tenant";
 import { esInfantePorEdad, pasajeroConsumeSilla } from "@/lib/reservar/pasajeros";
 import { payloadGuardarPasajeros } from "@/lib/reservar/pasajerosEdicion";
+import { aMayusculasNombre, aMayusculasONulo } from "@/lib/texto/mayusculas";
 import {
   planNetoContratoManual, comisionCoincide, esAsesorPropio, aplicarNetoContratoManual, type PlanNetoManual,
 } from "@/lib/contrato/netoManual";
@@ -511,7 +512,7 @@ async function crearContratoInterno(
     const { data, error: aliadoQueryError } = await sb.from("aliados").select("nombre").eq("id", input.aliadoId).maybeSingle();
     if (aliadoQueryError) return _errorValidacion("error_consulta_aliados", aliadoQueryError);
     if (!data) return _rechazarValidacion({ ok: false, error: "La agencia/freelance seleccionada no existe." });
-    if (tipoVenta === "agencia") agenciaNombre = data.nombre; else freelanceNombre = data.nombre;
+    if (tipoVenta === "agencia") agenciaNombre = aMayusculasNombre(data.nombre); else freelanceNombre = aMayusculasNombre(data.nombre);
   }
 
   // #30 (entrega B): modalidad del comprador B2B. Se valida TODO antes de
@@ -631,7 +632,7 @@ async function crearContratoInterno(
     reserva_token: reservaToken,
     contrato_uid: contratoUid,
     tenant,
-    cliente: input.cliente.trim(),
+    cliente: aMayusculasNombre(input.cliente),
     destino: oNull(input.destino),
     fecha_salida: oNull(input.fechaSalida),
     fecha_regreso: oNull(input.fechaRegreso),
@@ -666,7 +667,7 @@ async function crearContratoInterno(
     // sillas de nuevo — `sillas.numero_contrato` queda null en todas y
     // `ajustar_sillas_por_pasajeros` no tiene de dónde leer el bloqueo_id.
     bloqueo_ref_id: input.tipoPaquete === "bloqueo" ? input.bloqueoId ?? null : null,
-    asesor: oNull(input.asesorNombre),
+    asesor: aMayusculasONulo(input.asesorNombre),
     canal,
     tipo_asesor: tipoVenta,
     agencia_nombre: agenciaNombre,
@@ -686,7 +687,7 @@ async function crearContratoInterno(
     asistencia_medica: input.asistenciaMedica,
     plan_nombre: oNull(input.planNombre),
     tours_traslados: oNull(input.toursTraslados),
-    asesor_firma_nombre: oNull(input.asesorNombre),
+    asesor_firma_nombre: aMayusculasONulo(input.asesorNombre),
     asesor_firma_cargo: oNull(input.asesorCargo) ?? "Asesor/a",
     asesor_firma_cc: oNull(input.asesorCc),
     asesor_firma_tel: oNull(input.asesorTel),
@@ -784,13 +785,13 @@ async function crearContratoInterno(
       p_holders_min: holdersMinPiso,
       p_usuario_id: actorPasajeros.id,
       p_comun: {
-        asesor: oNull(input.asesorNombre),
+        asesor: aMayusculasONulo(input.asesorNombre),
         hotel: input.hoteles[0]?.nombre ?? null,
         acomodacion: input.hoteles[0]?.acomodacion ?? null,
       },
       p_datos_pasajeros: input.pasajeros.map((p) => ({
-        pasajero_nombres: oNull(p.nombres),
-        pasajero_apellidos: oNull(p.apellidos),
+        pasajero_nombres: aMayusculasONulo(p.nombres),
+        pasajero_apellidos: aMayusculasONulo(p.apellidos),
         tipo_doc: oNull(p.tipoId),
         numero_doc: oNull(p.identificacion),
         nacimiento: oNull(p.fechaNacimiento),
@@ -811,8 +812,8 @@ async function crearContratoInterno(
       filasPasajerosCreados.map(async (f, i) => {
         const p = input.pasajeros[i];
         const patch: { nombres?: string; apellidos?: string } = {};
-        const nom = oNull(p?.nombres);
-        const ape = oNull(p?.apellidos);
+        const nom = aMayusculasONulo(p?.nombres);
+        const ape = aMayusculasONulo(p?.apellidos);
         if (nom) patch.nombres = nom;
         if (ape) patch.apellidos = ape;
         if (Object.keys(patch).length === 0) return;
@@ -831,7 +832,7 @@ async function crearContratoInterno(
         numero_contrato: numero,
         nombre: h.nombre.trim(),
         categoria: oNull(h.categoria),
-        proveedor: oNull(h.proveedor),
+        proveedor: aMayusculasONulo(h.proveedor),
         ciudad: oNull(h.ciudad),
         alimentacion: oNull(h.alimentacion),
         acomodacion: oNull(h.acomodacion),
@@ -872,7 +873,7 @@ async function crearContratoInterno(
         numero_contrato: numero,
         tipo: s.tipo,
         descripcion: s.descripcion.trim(),
-        proveedor: oNull(s.proveedor),
+        proveedor: aMayusculasONulo(s.proveedor),
         costo: Math.max(0, Number(s.costo) || 0),
         orden: i,
       }))
@@ -1010,7 +1011,7 @@ async function crearContratoInterno(
     const cxp: CxPFinanciera[] = cxpRows.map((r) => {
       const p = provMap.get(r.proveedor);
       return {
-        proveedor: r.proveedor,
+        proveedor: aMayusculasNombre(r.proveedor), // la retención se busca con el nombre tal cual (arriba); lo que se GUARDA va en mayúsculas
         tipo_proveedor: r.tipo,
         servicio: r.servicio,
         valor_total: r.valor,
@@ -1220,7 +1221,8 @@ export async function actualizarVenta(
   const { error } = await sb
     .from("ventas")
     .update({
-      cliente: input.cliente.trim(),
+      // Política universal de nombres: también en NETO (ahí `ventas.cliente` es la identidad fiscal del aliado) el nombre se guarda en mayúsculas.
+      cliente: aMayusculasNombre(input.cliente),
       cliente_documento: oNull(input.clienteDocumento),
       // Ausente = no se toca (un llamador viejo no borra el tipo guardado); presente pero vacío = se quita.
       ...(tipoAGuardar),
@@ -1232,10 +1234,10 @@ export async function actualizarVenta(
       fecha_regreso: oNull(input.fechaRegreso),
       plazo: oNull(input.plazo),
       tipo_asesor: oNull(input.tipoAsesor),
-      agencia_nombre: oNull(input.agenciaNombre),
-      agencia_asesor: oNull(input.agenciaAsesor),
-      freelance_nombre: oNull(input.freelanceNombre),
-      asesor_firma_nombre: oNull(input.asesorNombre),
+      agencia_nombre: aMayusculasONulo(input.agenciaNombre),
+      agencia_asesor: aMayusculasONulo(input.agenciaAsesor),
+      freelance_nombre: aMayusculasONulo(input.freelanceNombre),
+      asesor_firma_nombre: aMayusculasONulo(input.asesorNombre),
       plan_nombre: oNull(input.planNombre),
       observaciones: oNull(input.observaciones),
       precio_venta: precioVenta,

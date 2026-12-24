@@ -191,7 +191,7 @@ describe("crearSolicitudReserva (real) — origen del contacto CRM por ruta", ()
       const c = insertsContacto[0];
       assert.equal(c.categoria, "cliente_final");
       assert.equal(c.tenant, "mayorista");
-      assert.equal(c.nombre, "Ana Prueba");
+      assert.equal(c.nombre, "ANA PRUEBA");
       assert.equal(c.documento, "1000000001");
       assert.equal(c.tipo_doc, "CE");
       for (const k of ["acepta_publicidad", "no_contactar"]) assert.ok(!(k in c), `no debe enviar ${k}`);
