@@ -16,8 +16,10 @@ import type { CatalogoHoteles88 } from "@/lib/programas/estanciaHotelDatos88";
 import type { HotelVigenciaInput } from "../actions";
 
 export type Netos = Record<ClaveTarifa, string>;
-export type BaseState = { desde: string; hasta: string; modalidad: string; bajoSolicitud: boolean; neto: Netos };
-export type NocheState = { desde: string; hasta: string; unidad: string; neto: Netos };
+// #461 (365): `neto` y `pvp` (precio de venta del proveedor) conviven en el borrador; el editor muestra y guarda UNO según la modalidad del programa.
+// Así cambiar la modalidad nunca reinterpreta un número escrito con el otro significado.
+export type BaseState = { desde: string; hasta: string; modalidad: string; bajoSolicitud: boolean; neto: Netos; pvp: Netos };
+export type NocheState = { desde: string; hasta: string; unidad: string; neto: Netos; pvp: Netos };
 export type HotelState = {
   id: number | null;
   nombre: string;
@@ -50,8 +52,8 @@ export function desdeCatalogo(c: CatalogoHoteles88): HotelState[] {
     maxPax: texto(h.maxPaxHabitacion),
     maxMenores: texto(h.maxMenoresHabitacion),
     proveedorId: h.proveedorId,
-    base: c.base.filter((b) => b.hotelId === h.id).map((b) => ({ desde: b.desde, hasta: b.hasta, modalidad: b.modalidad, bajoSolicitud: b.bajoSolicitud, neto: aTexto(b.neto) })),
-    noches: c.noches.filter((t) => t.hotelId === h.id).map((t) => ({ desde: t.desde, hasta: t.hasta, unidad: t.unidad, neto: aTexto(t.neto) })),
+    base: c.base.filter((b) => b.hotelId === h.id).map((b) => ({ desde: b.desde, hasta: b.hasta, modalidad: b.modalidad, bajoSolicitud: b.bajoSolicitud, neto: aTexto(b.neto), pvp: aTexto(b.pvp ?? vacioPorAcom()) })),
+    noches: c.noches.filter((t) => t.hotelId === h.id).map((t) => ({ desde: t.desde, hasta: t.hasta, unidad: t.unidad, neto: aTexto(t.neto), pvp: aTexto(t.pvp ?? vacioPorAcom()) })),
   }));
 }
 
@@ -60,8 +62,8 @@ export const hotelNuevo = (): HotelState => ({ id: null, nombre: "", zona: "", t
 /** Copia profunda (el diálogo edita un borrador; el original no se toca hasta guardar). */
 export const copiarHotel = (h: HotelState): HotelState => ({
   ...h,
-  base: h.base.map((b) => ({ ...b, neto: { ...b.neto } })),
-  noches: h.noches.map((n) => ({ ...n, neto: { ...n.neto } })),
+  base: h.base.map((b) => ({ ...b, neto: { ...b.neto }, pvp: { ...b.pvp } })),
+  noches: h.noches.map((n) => ({ ...n, neto: { ...n.neto }, pvp: { ...n.pvp } })),
 });
 
 const norm = (s: string) => s.trim().toLowerCase();
@@ -86,24 +88,24 @@ const entero = (s: string): number | null => {
 };
 
 /** Lo mínimo que necesitan las reglas puras de `estanciaHotel88`. */
-export function paraValidar(h: HotelState) {
+export function paraValidar(h: HotelState, pvp = false) {
   return {
     nombre: h.nombre,
     maxPaxHabitacion: entero(h.maxPax),
     maxMenoresHabitacion: entero(h.maxMenores),
-    base: h.base.map((b) => ({ desde: b.desde, hasta: b.hasta, modalidad: b.modalidad, neto: aPorAcom(b.neto) })),
-    noches: h.noches.map((n) => ({ desde: n.desde, hasta: n.hasta, unidad: n.unidad, neto: aPorAcom(n.neto) })),
+    base: h.base.map((b) => ({ desde: b.desde, hasta: b.hasta, modalidad: b.modalidad, neto: aPorAcom(pvp ? b.pvp : b.neto) })),
+    noches: h.noches.map((n) => ({ desde: n.desde, hasta: n.hasta, unidad: n.unidad, neto: aPorAcom(pvp ? n.pvp : n.neto) })),
   };
 }
 
 /** Conflictos que impiden guardar (los mismos que exige el servidor): se muestran en el diálogo y deshabilitan «Guardar». */
-export const conflictosDe = (h: HotelState): string[] => conflictosHotel(paraValidar(h));
+export const conflictosDe = (h: HotelState, pvp = false): string[] => conflictosHotel(paraValidar(h, pvp));
 
 export type Incompatible = { donde: "base" | "noche"; indice: number; clave: ClaveTarifa };
 
 /** Tarifas cargadas que el hotel (con su ocupación actual) no admite. */
-export function incompatiblesDe(h: HotelState): Incompatible[] {
-  const v = paraValidar(h);
+export function incompatiblesDe(h: HotelState, pvp = false): Incompatible[] {
+  const v = paraValidar(h, pvp);
   const out: Incompatible[] = [];
   v.base.forEach((b, indice) => clavesIncompatibles(v, b.neto).forEach((clave) => out.push({ donde: "base", indice, clave })));
   v.noches.forEach((n, indice) =>
@@ -113,15 +115,15 @@ export function incompatiblesDe(h: HotelState): Incompatible[] {
 }
 
 /** Acción EXPLÍCITA del usuario: vacía las tarifas incompatibles (nunca ocurre sola). */
-export function quitarIncompatibles(h: HotelState): HotelState {
+export function quitarIncompatibles(h: HotelState, pvp = false): HotelState {
   const f = copiarHotel(h);
-  for (const i of incompatiblesDe(h)) (i.donde === "base" ? f.base[i.indice] : f.noches[i.indice]).neto[i.clave] = "";
+  for (const i of incompatiblesDe(h, pvp)) (i.donde === "base" ? f.base[i.indice] : f.noches[i.indice])[pvp ? "pvp" : "neto"][i.clave] = "";
   return f;
 }
 
 /** Resumen de una línea para la tarjeta compacta. */
-export function resumenVigencias(h: HotelState): { base: string; noches: string } {
-  const v = paraValidar(h);
+export function resumenVigencias(h: HotelState, pvp = false): { base: string; noches: string } {
+  const v = paraValidar(h, pvp);
   const { opciones } = opcionesVigenciaBase(v.base);
   const rangos = opciones.map((o) => `${fechaLegible(o.desde)}–${fechaLegible(o.hasta)}`);
   const corto = rangos.length > 2 ? `${rangos.slice(0, 2).join(" · ")} · +${rangos.length - 2}` : rangos.join(" · ");
@@ -142,6 +144,7 @@ export function ocupacionTexto(h: HotelState): string {
 export const aPayload = (h: HotelState): HotelVigenciaInput => ({
   id: h.id, nombre: h.nombre, zona: h.zona, tipoHabitacion: h.tipoHabitacion,
   maxPaxHabitacion: h.maxPax, maxMenoresHabitacion: h.maxMenores, proveedorId: h.proveedorId,
-  base: h.base.map((b) => ({ desde: b.desde, hasta: b.hasta, modalidad: b.modalidad, bajoSolicitud: b.bajoSolicitud, neto: b.neto })),
-  noches: h.noches.map((t) => ({ desde: t.desde, hasta: t.hasta, unidad: t.unidad, neto: t.neto })),
+  // Los DOS juegos de tarifas (neto y precio de venta) viajan siempre y se guardan independientes (366); la modalidad elegida decide cuál se usa.
+  base: h.base.map((b) => ({ desde: b.desde, hasta: b.hasta, modalidad: b.modalidad, bajoSolicitud: b.bajoSolicitud, neto: b.neto, pvp: b.pvp })),
+  noches: h.noches.map((t) => ({ desde: t.desde, hasta: t.hasta, unidad: t.unidad, neto: t.neto, pvp: t.pvp })),
 });

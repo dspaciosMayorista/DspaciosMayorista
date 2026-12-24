@@ -51,9 +51,17 @@ test("la confirmación del precio ocurre ANTES del número de contrato y de cual
 
 test("ventas.impuesto solo con el impuesto verificable; nada se infiere de montoNoComisionable", () => {
   const modulo = sinComentarios(leer(MODULO));
-  assert.doesNotMatch(modulo, /montoNoComisionable/, "montoNoComisionable no es sinónimo de impuesto en ningún modo");
-  assert.doesNotMatch(sinComentarios(cuerpoReservarProgramaInterno()), /montoNoComisionable/);
+  // `montoNoComisionable` (identificador EXACTO de la regla 161) nunca alimenta `ventas.impuesto`. #461 ronda 4 añadió `montoNoComisionablePrograma` (PVP − base,
+  // otra magnitud) SOLO para la fila de la vista previa de la matriz «Precio de venta del proveedor»: el \b mantiene la guarda sobre el identificador original.
+  assert.doesNotMatch(modulo, /\bmontoNoComisionable\b/, "montoNoComisionable no es sinónimo de impuesto en ningún modo");
+  assert.doesNotMatch(sinComentarios(cuerpoReservarProgramaInterno()), /\bmontoNoComisionable\b/);
   const fn = cuerpoReservarProgramaInterno();
+  // El valor de la vista previa (PVP − base) vive solo dentro del bloque `if (vistaPrevia)`: nunca llega al payload de la venta ni a `ventas.impuesto`.
+  const iniPrevia = fn.indexOf("if (vistaPrevia) {");
+  const finPrevia = fn.indexOf('error: "Vista previa de términos B2B', iniPrevia);
+  const usosPantalla = [...fn.matchAll(/noComisionablePantalla/g)].map((m) => m.index!);
+  assert.ok(iniPrevia > 0 && finPrevia > iniPrevia, "no se encontró el bloque de la vista previa");
+  assert.ok(usosPantalla.length >= 2 && usosPantalla.every((i) => i > iniPrevia && i < finPrevia), "noComisionablePantalla solo dentro de la vista previa");
   assert.match(fn, /impuestoParaVenta\(liq, input\.tipoAsesor\)/);
   assert.match(fn, /\.\.\.\(impuestoVenta != null \? \{ impuesto: impuestoVenta \} : \{\}\)/, "solo escribe la columna cuando hay fuente");
 });
@@ -62,7 +70,7 @@ test("el módulo de precio es puro y apto para el cliente: sin Supabase ni alias
   const modulo = sinComentarios(leer(MODULO));
   const imports = [...modulo.matchAll(/from\s+"([^"]+)"/g)].map((m) => m[1]);
   // #88: la estancia por hotel y vigencia vive en un módulo puro propio (mismo criterio: relativo, sin Supabase).
-  assert.deepEqual(imports.sort(), ["../acomodaciones.ts", "../calc/programaPrecio.ts", "./estanciaHotel88.ts"].sort());
+  assert.deepEqual(imports.sort(), ["../acomodaciones.ts", "../calc/programaPrecio.ts", "./asistenciaPublica461.ts", "./estanciaHotel88.ts"].sort());
 });
 
 test("el formulario usa la misma aritmética que el servidor y exige aceptación expresa del nuevo importe", () => {
@@ -70,15 +78,26 @@ test("el formulario usa la misma aritmética que el servidor y exige aceptación
   assert.match(form, /totalDesdePrecios\(/);
   assert.doesNotMatch(form, /t \+= \(a\.pvp \?\? 0\) \* paxPorHab/, "volvió la suma local del total");
   assert.match(form, /precioConfirmado/);
-  // Con un cambio pendiente el submit normal no reenvía el importe viejo…
-  assert.match(form, /if \(cambioVigente\) return;/);
-  assert.match(form, /disabled=\{pending \|\| !!cambioVigente\}/);
-  // …y el nuevo importe solo se envía desde el botón de aceptación.
+  // Con un cambio de precio O de comisión B2B del programa (355) pendiente, el submit
+  // normal no reenvía el valor viejo…
+  assert.match(form, /if \(cambioVigente \|\| cambioComisionVigente\) return;/);
+  // #461: además, un contrato que quedó a medias (la reversión automática falló) bloquea el reenvío: no se crea un segundo contrato.
+  // #461 ronda 12: una cotización convertida cuyo precio cambió además exige la reconfirmación expresa (casilla) antes de generar.
+  assert.match(form, /disabled=\{pending \|\| !!cambioVigente \|\| !!cambioComisionVigente \|\| !!contratoIncompleto( \|\| \(!!precarga\?\.cambio && !reconfirmado\))?\}/);
+  assert.match(form, /if \(contratoIncompleto\) return setError\(/, "el bloqueo está en el envío, no solo en el botón (Enter, otra pestaña)");
+  // …y el nuevo importe solo se envía desde su propio botón de aceptación.
   const envios = [...form.matchAll(/(?<!function )enviar\(([^)]*)\)/g)].map((m) => m[1]);
-  assert.deepEqual(envios.sort(), ["cambioVigente.nuevo", "total"].sort());
+  assert.deepEqual(envios.sort(), ["cambioVigente.nuevo", "total", "total"].sort(), "submit normal (total), aceptar cambio de precio (cambioVigente.nuevo) y aceptar cambio de comisión del programa (total, con el nuevo importe ya en comisionConfirmada)");
   assert.match(form, /onClick=\{\(\) => enviar\(cambioVigente\.nuevo\)\}/);
+  // El botón de aceptar el cambio de comisión del programa vive en su propio componente
+  // (`BannerCambioComisionPrograma`, para poder probar su texto visible sin montar todo el
+  // formulario) — aquí se verifica que SE LE PASE `enviar(total)` como `onAceptar`, no que el
+  // JSX inline tenga un `onClick` propio.
+  assert.match(form, /<BannerCambioComisionPrograma\b/, "debe usar el componente extraído del banner de cambio de comisión");
+  assert.match(form, /onAceptar=\{\(\) => enviar\(total\)\}/, "botón de aceptar el cambio de comisión del programa (vía BannerCambioComisionPrograma)");
   // La aceptación vale solo para la selección en que se produjo.
   assert.match(form, /cambio\.clave === claveSeleccion/);
+  assert.match(form, /cambioComision\.clave === claveSeleccion/);
 });
 
 test("el fee bancario no entra al costo atribuible y el control de neto vigente corre antes de confirmar el precio", () => {

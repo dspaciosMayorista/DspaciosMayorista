@@ -3,6 +3,7 @@
 // y el cargador, la acción y la página REALES de la app (lib/gestionContratos/*, app/(dashboard)/dashboard/gestion-contratos/*) con sesiones `authenticated`
 // de usuarios reales de la base. Lo ÚNICO simulado: `auth.getUser()` (la sesión), next/cache y next/navigation.
 // SOLO base LOCAL desechable: la lanza supabase/scripts/test_106_gestion_contratos.sh (crea la base, PostgREST propio con max-rows=1000, y lo borra todo al final).
+import { exigirUrlLocalDesechable } from "./support/exigirPostgrestLocalDesechable.mjs";
 import { test, describe, mock, before } from "node:test";
 import nodeModule from "node:module";
 import assert from "node:assert/strict";
@@ -17,6 +18,7 @@ const DB = process.env.PG106_BASE ?? "";
 const PGRST = process.env.PG106_POSTGREST ?? "";
 const SECRETO = process.env.PG106_JWT_SECRET ?? "";
 if (!DB || DB === "postgres" || !PGRST || !SECRETO) throw new Error("Faltan PG106_BASE (desechable), PG106_POSTGREST y PG106_JWT_SECRET: usa supabase/scripts/test_106_gestion_contratos.sh.");
+await exigirUrlLocalDesechable(PGRST, { prefijoVar: "PGRST", secreto: SECRETO });
 
 const b64u = (s: string) => Buffer.from(s).toString("base64url");
 function jwt(payload: Record<string, unknown>): string {

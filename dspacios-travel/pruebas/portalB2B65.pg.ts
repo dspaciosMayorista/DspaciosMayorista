@@ -4,6 +4,7 @@
 // de comparativas son las de las migraciones 001-254. Lo ÚNICO simulado: `auth.getUser()` (la sesión).
 // SOLO base LOCAL desechable: la lanza supabase/scripts/test_65_portal_b2b.sh (crea la base desde la plantilla, un PostgREST propio con
 // max-rows=1000 como Supabase y lo borra todo al final). Nada aquí habla con Supabase remoto.
+import { exigirUrlLocalDesechable } from "./support/exigirPostgrestLocalDesechable.mjs";
 import { test, describe, mock, before, beforeEach } from "node:test";
 import assert from "node:assert/strict";
 import { createHmac } from "node:crypto";
@@ -19,6 +20,7 @@ const SECRETO = process.env.PG65_JWT_SECRET ?? "";
 if (!DB || DB === "postgres" || !PGRST || !SECRETO) {
   throw new Error("Faltan PG65_BASE (desechable), PG65_POSTGREST y PG65_JWT_SECRET: usa supabase/scripts/test_65_portal_b2b.sh.");
 }
+await exigirUrlLocalDesechable(PGRST, { prefijoVar: "PGRST", secreto: SECRETO });
 
 type ResolveHook = (specifier: string, context: unknown, nextResolve: (specifier: string, context: unknown) => unknown) => unknown;
 const { registerHooks } = nodeModule as unknown as { registerHooks: (hooks: { resolve: ResolveHook }) => void };

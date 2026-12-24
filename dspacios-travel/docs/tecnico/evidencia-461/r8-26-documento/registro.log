@@ -1,0 +1,127 @@
+GoTrue real listo (migraciones propias aplicadas sobre auth)
+PostgREST real listo contra real461_8f2e22c1
+
+### Inicio de sesión real contra GoTrue (contraseña Prueba461!)
+OK    operaciones.461@t461.test: HTTP 200, sub = 46100000-0000-4000-8000-000000000001, JWT firmado por GoTrue (rol authenticated)
+OK    admin.min.461@t461.test: HTTP 200, sub = 46100000-0000-4000-8000-000000000002, JWT firmado por GoTrue (rol authenticated)
+OK    gerencia.461@t461.test: HTTP 200, sub = 46100000-0000-4000-8000-000000000003, JWT firmado por GoTrue (rol authenticated)
+OK    contraseña equivocada → rechazada por GoTrue (HTTP 400)
+OK    las 3 cuentas tienen su identidad de correo en auth.identities (creadas por la semilla)
+OK    la fila de usuarios de cada cuenta está activa y con rol
+next start (build vUUSr0PpHtz0UXnLAeJyX) en :3461
+
+### Inicio de sesión por la pantalla /login (GoTrue real, sin cookie fabricada)
+OK    contraseña equivocada en la pantalla → se queda en /login
+OK    operaciones.461 entra por la pantalla (ruta tras el login: /dashboard)
+OK    la pasarela registró el POST /auth/v1/token = 200 de GoTrue real
+
+### D1 · OWNER · NETO COP (freelance): 1 doble + 1 niño
+OK    guardado: precio_venta $ 2.400.000, tipo_paquete=programa
+OK    guardado: contrato_items conserva sus líneas técnicas (1 hab Doble (2 pax) · [461] Estándar // 1 niño(s) · [461] Estándar)
+OK    D1: documento con 1 fila(s) «Paquete Turístico» (1)
+OK    D1 fila 1: «Paquete Turístico Destino sintético 461» · adultos 2 · niños 1 · tarifa adulto $ 960.000 · tarifa niño $ 480.000 · total $ 2.400.000  (esperado 2 / 1 / 960000 / 480000 / 2400000)
+OK    D1: sin filas técnicas, sin ítem de niño aparte y sin «Ajuste por redondeo»
+OK    D1: la categoría guardada sigue en «Servicio / Plan»
+OK    D1: «Total del contrato» = $ 2.400.000 exacto ($ 2.400.000)
+OK    D1: sin desborde horizontal en escritorio (0 px)
+
+### D2 · PVP COP (agencia): 1 doble + 1 niño
+OK    guardado: precio_venta $ 2.500.000, tipo_paquete=programa
+OK    guardado: contrato_items conserva sus líneas técnicas (1 hab Doble (2 pax) · [461] Estándar // 1 niño(s) · [461] Estándar)
+OK    D2: documento con 1 fila(s) «Paquete Turístico» (1)
+OK    D2 fila 1: «Paquete Turístico Destino sintético 461» · adultos 2 · niños 1 · tarifa adulto $ 1.000.000 · tarifa niño $ 500.000 · total $ 2.500.000  (esperado 2 / 1 / 1000000 / 500000 / 2500000)
+OK    D2: sin filas técnicas, sin ítem de niño aparte y sin «Ajuste por redondeo»
+OK    D2: la categoría guardada sigue en «Servicio / Plan»
+OK    D2: «Total del contrato» = $ 2.500.000 exacto ($ 2.500.000)
+OK    D2: sin desborde horizontal en escritorio (0 px)
+
+### D3 · NETO USD (agencia): 1 doble + 1 niño
+OK    guardado: precio_venta USD 2400.00, tipo_paquete=programa
+OK    guardado: contrato_items conserva sus líneas técnicas (1 hab Doble (2 pax) · [461] Estándar // 1 niño(s) · [461] Estándar)
+OK    D3: documento con 1 fila(s) «Paquete Turístico» (1)
+OK    D3 fila 1: «Paquete Turístico Destino sintético 461» · adultos 2 · niños 1 · tarifa adulto USD $960 · tarifa niño USD $480 · total USD $2,400  (esperado 2 / 1 / 960 / 480 / 2400)
+OK    D3: sin filas técnicas, sin ítem de niño aparte y sin «Ajuste por redondeo»
+OK    D3: la categoría guardada sigue en «Servicio / Plan»
+OK    D3: «Total del contrato» = USD 2400.00 exacto (USD $2,400)
+OK    D3: sin desborde horizontal en escritorio (0 px)
+
+### D4 · PVP COP: solo adultos (1 doble, sin niños)
+OK    guardado: precio_venta $ 2.000.000, tipo_paquete=programa
+OK    guardado: contrato_items conserva sus líneas técnicas (1 hab Doble (2 pax) · [461] Estándar)
+OK    D4: documento con 1 fila(s) «Paquete Turístico» (1)
+OK    D4 fila 1: «Paquete Turístico Destino sintético 461» · adultos 2 · niños 0 · tarifa adulto $ 1.000.000 · tarifa niño $ 0 · total $ 2.000.000  (esperado 2 / 0 / 1000000 / 0 / 2000000)
+OK    D4: sin filas técnicas, sin ítem de niño aparte y sin «Ajuste por redondeo»
+OK    D4: la categoría guardada sigue en «Servicio / Plan»
+OK    D4: «Total del contrato» = $ 2.000.000 exacto ($ 2.000.000)
+OK    D4: sin desborde horizontal en escritorio (0 px)
+
+### D5 · PVP COP: 2 habitaciones dobles (4 adultos) + 1 niño
+OK    guardado: precio_venta $ 4.500.000, tipo_paquete=programa
+OK    guardado: contrato_items conserva sus líneas técnicas (2 hab Doble (4 pax) · [461] Estándar // 1 niño(s) · [461] Estándar)
+OK    D5: documento con 1 fila(s) «Paquete Turístico» (1)
+OK    D5 fila 1: «Paquete Turístico Destino sintético 461» · adultos 4 · niños 1 · tarifa adulto $ 1.000.000 · tarifa niño $ 500.000 · total $ 4.500.000  (esperado 4 / 1 / 1000000 / 500000 / 4500000)
+OK    D5: sin filas técnicas, sin ítem de niño aparte y sin «Ajuste por redondeo»
+OK    D5: la categoría guardada sigue en «Servicio / Plan»
+OK    D5: «Total del contrato» = $ 4.500.000 exacto ($ 4.500.000)
+OK    D5: sin desborde horizontal en escritorio (0 px)
+
+### D6 · PVP COP: doble + sencilla (tarifas distintas) + 1 niño
+OK    guardado: precio_venta $ 3.800.000, tipo_paquete=programa
+OK    guardado: contrato_items conserva sus líneas técnicas (1 hab Doble (2 pax) · [461] Estándar // 1 hab Sencilla (1 pax) · [461] Estándar // 1 niño(s) · [461] Estándar)
+OK    D6: documento con 1 fila(s) «Paquete Turístico» (1)
+OK    D6 fila 1: «Paquete Turístico Destino sintético 461» · adultos 3 · niños 1 · tarifa adulto 2 × $ 1.000.0001 × $ 1.300.000 · tarifa niño $ 500.000 · total $ 3.800.000  (esperado 3 / 1 /  / 500000 / 3800000)
+OK    D6: sin filas técnicas, sin ítem de niño aparte y sin «Ajuste por redondeo»
+OK    D6: la categoría guardada sigue en «Servicio / Plan»
+OK    D6: «Total del contrato» = $ 3.800.000 exacto ($ 3.800.000)
+OK    D6: sin desborde horizontal en escritorio (0 px)
+
+### D7 · NETO COP: doble + sencilla (tarifas distintas) + 1 niño
+OK    guardado: precio_venta $ 3.648.000, tipo_paquete=programa
+OK    guardado: contrato_items conserva sus líneas técnicas (1 hab Doble (2 pax) · [461] Estándar // 1 hab Sencilla (1 pax) · [461] Estándar // 1 niño(s) · [461] Estándar)
+OK    D7: documento con 1 fila(s) «Paquete Turístico» (1)
+OK    D7 fila 1: «Paquete Turístico Destino sintético 461» · adultos 3 · niños 1 · tarifa adulto 2 × $ 960.0001 × $ 1.248.000 · tarifa niño $ 480.000 · total $ 3.648.000  (esperado 3 / 1 /  / 480000 / 3648000)
+OK    D7: sin filas técnicas, sin ítem de niño aparte y sin «Ajuste por redondeo»
+OK    D7: la categoría guardada sigue en «Servicio / Plan»
+OK    D7: «Total del contrato» = $ 3.648.000 exacto ($ 3.648.000)
+OK    D7: sin desborde horizontal en escritorio (0 px)
+
+### D8 · NETO COP con MONTO FIJO no comisionable (100.000 por persona): comisión por BASE, no proporcional al PVP
+OK    guardado: precio_venta $ 2.390.000, tipo_paquete=programa
+OK    guardado: contrato_items conserva sus líneas técnicas (1 hab Doble (2 pax) · [461] Estándar // 1 niño(s) · [461] Estándar)
+OK    D8: documento con 1 fila(s) «Paquete Turístico» (1)
+OK    D8 fila 1: «Paquete Turístico Destino sintético 461» · adultos 2 · niños 1 · tarifa adulto $ 955.000 · tarifa niño $ 480.000 · total $ 2.390.000  (esperado 2 / 1 / 955000 / 480000 / 2390000)
+OK    D8: sin filas técnicas, sin ítem de niño aparte y sin «Ajuste por redondeo»
+OK    D8: la categoría guardada sigue en «Servicio / Plan»
+OK    D8: «Total del contrato» = $ 2.390.000 exacto ($ 2.390.000)
+OK    D8: sin desborde horizontal en escritorio (0 px)
+
+### D1 · inspección completa del documento (3 anchos, /c/[token], impresión y PDF)
+OK    [contrato · escritorio] tabla visible y tarjeta oculta
+OK    [contrato · escritorio] «Paquete Turístico», adultos y niños en el mismo ítem
+OK    [contrato · escritorio] fila: Paquete Turístico Destino sintético 461 | 2 | 1 | $ 960.000 | $ 480.000 | $ 2.400.000
+OK    [contrato · escritorio] sin desborde horizontal (0 px)
+OK    [contrato · intermedio] tabla visible y tarjeta oculta
+OK    [contrato · intermedio] «Paquete Turístico», adultos y niños en el mismo ítem
+OK    [contrato · intermedio] fila: Paquete Turístico Destino sintético 461 | 2 | 1 | $ 960.000 | $ 480.000 | $ 2.400.000
+OK    [contrato · intermedio] sin desborde horizontal (0 px)
+OK    [contrato · movil] tarjeta móvil visible y tabla oculta
+OK    [contrato · movil] «Paquete Turístico», adultos y niños en el mismo ítem
+OK    [contrato · movil] tarjeta: Paquete Turístico Destino sintético 461 Adultos (2) · tarifa NETO $ 960.000 Niños (1) · tarifa NETO $ 480.000 Valor total NETO $ 2.400.000
+OK    [contrato · movil] sin desborde horizontal (0 px)
+OK    [enlace · escritorio] tabla visible y tarjeta oculta
+OK    [enlace · escritorio] «Paquete Turístico», adultos y niños en el mismo ítem
+OK    [enlace · escritorio] fila: Paquete Turístico Destino sintético 461 | 2 | 1 | $ 960.000 | $ 480.000 | $ 2.400.000
+OK    [enlace · escritorio] sin desborde horizontal (0 px)
+OK    [enlace · intermedio] tabla visible y tarjeta oculta
+OK    [enlace · intermedio] «Paquete Turístico», adultos y niños en el mismo ítem
+OK    [enlace · intermedio] fila: Paquete Turístico Destino sintético 461 | 2 | 1 | $ 960.000 | $ 480.000 | $ 2.400.000
+OK    [enlace · intermedio] sin desborde horizontal (0 px)
+OK    [enlace · movil] tarjeta móvil visible y tabla oculta
+OK    [enlace · movil] «Paquete Turístico», adultos y niños en el mismo ítem
+OK    [enlace · movil] tarjeta: Paquete Turístico Destino sintético 461 Adultos (2) · tarifa NETO $ 960.000 Niños (1) · tarifa NETO $ 480.000 Valor total NETO $ 2.400.000
+OK    [enlace · movil] sin desborde horizontal (0 px)
+OK    [impresión] medio «print»: tabla visible, tarjeta móvil oculta
+OK    [PDF] generado por el navegador: 245 KiB, 4 página(s)
+RED DEL NAVEGADOR: 1081 peticiones, 2010 KiB, 0 fallidas; pasarela (Auth+REST): 1853 peticiones
+pasarela por ruta (top): GET /rest/v1/usuarios×348 · GET /auth/v1/user×293 · GET /rest/v1/ventas×61 · GET /rest/v1/aliados×48 · GET /rest/v1/programas×44 · GET /rest/v1/aliados_b2b×38 · GET /rest/v1/programa_servicios×33 · GET /rest/v1/parametros_tributarios×33
+=== 99 comprobaciones, 0 fallo(s)

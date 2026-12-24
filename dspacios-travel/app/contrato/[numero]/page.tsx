@@ -13,6 +13,7 @@ import { habitacionesBernaloDeContrato } from "@/lib/reservar/alojamientoBernalo
 import { leerResumenContrato } from "@/lib/contrato/resumenPreciosContrato";
 import { condicionesTarifaParaRender } from "@/lib/calc/condicionesTarifa";
 import { netoTotalExigibleDeContrato, terminosNetoAjusteDeContrato } from "@/lib/contrato/netoContrato.server";
+import { cargarEvidenciaNetoPrograma } from "@/lib/contrato/evidenciaNetoPrograma.server";
 import { cargarAcuerdoMinimo } from "@/lib/contrato/acuerdoMinimo";
 import { cobroDeVenta } from "@/lib/finanzas/cobro";
 
@@ -121,10 +122,12 @@ export default async function ContratoImprimiblePage({
   // (ronda dic-2026, 4ª vuelta): `terminosNetoAjuste` — BNC/%/modalidad/recobro congelados de la MISMA venta —
   // para trasladar el efecto del ajuste de redondeo (#120) con la liquidación real; `null` cae a la razón
   // aproximada de siempre dentro de `ContratoDocumento`.
-  const [agencia, netoTotalExigible, terminosNetoAjuste] = await Promise.all([
+  const [agencia, netoTotalExigible, terminosNetoAjuste, evidenciaNetoPrograma] = await Promise.all([
     agenciaDe((venta.tenant as Tenant | null) ?? undefined),
     netoTotalExigibleDeContrato(numero),
     terminosNetoAjusteDeContrato(numero),
+    // #461: lo guardado al reservar un programa (base comisionable, comisión y regla) para repartir el NETO por clase; sin eso el documento NETO muestra solo el total exigible.
+    cargarEvidenciaNetoPrograma(numero),
   ]);
 
   const totalPagado = (abonos ?? []).reduce(
@@ -193,6 +196,7 @@ export default async function ContratoImprimiblePage({
             netoTotalExigible={netoTotalExigible}
             terminosNetoAjuste={terminosNetoAjuste}
             estancia={estancia}
+            evidenciaNetoPrograma={evidenciaNetoPrograma}
           />
         </div>
       </div>

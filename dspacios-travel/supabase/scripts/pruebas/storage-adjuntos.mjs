@@ -85,6 +85,9 @@ import {
   eliminarEmpleadosConocidos,
   verificarEmpleadosEliminados,
 } from "./nominaFixtures.mjs";
+// R23-1 (auditoría de seguridad de pruebas): `--confirmar` solo reconoce que se escribe en una base
+// real — NUNCA valida CUÁL. Esta guardia exige loopback antes de crear ningún cliente.
+import { exigirSupabaseLocal } from "./exigirSupabaseLocal.mjs";
 
 const URL = process.env.NEXT_PUBLIC_SUPABASE_URL;
 const ANON = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
@@ -99,6 +102,12 @@ if (!process.argv.includes("--confirmar")) {
 }
 for (const [k, v] of Object.entries({ NEXT_PUBLIC_SUPABASE_URL: URL, NEXT_PUBLIC_SUPABASE_ANON_KEY: ANON, SUPABASE_SERVICE_ROLE_KEY: SERVICE })) {
   if (!v) { console.error(`Falta la variable de entorno ${k}.`); process.exit(2); }
+}
+try {
+  exigirSupabaseLocal(URL, SERVICE);
+} catch (e) {
+  console.error(`\n[ABORTADO] ${e instanceof Error ? e.message : String(e)}`);
+  process.exit(2);
 }
 
 // Service-role: SOLO fixtures, verificación independiente y limpieza.

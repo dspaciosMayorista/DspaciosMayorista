@@ -75,11 +75,11 @@ export function desdeListadoPorPaquete(filas: readonly FilaListado[]): Map<numbe
  * `desde_precio` manual de la cabecera NO entra: es un dato histórico sin vínculo con una DOBLE, no un precio publicable.
  */
 export function desdeDobleDetallePrograma(det: {
-  categorias: { precios: { acomodacion: string; pvp: number | null }[] }[];
-  salidas: { precios: { acomodacion: string; pvp: number | null }[] }[];
+  categorias: { precios: { acomodacion: string; pvp: number | null; pvpPublico?: number | null }[] }[];
+  salidas: { precios: { acomodacion: string; pvp: number | null; pvpPublico?: number | null }[] }[];
 }): number | null {
   const v = [...det.categorias, ...det.salidas]
-    .flatMap((g) => g.precios.filter((p) => p.acomodacion === "doble").map((p) => p.pvp))
+    .flatMap((g) => g.precios.filter((p) => p.acomodacion === "doble").map((p) => (p.pvpPublico !== undefined ? p.pvpPublico : p.pvp))) // #461: el «Desde» es la tarifa PÚBLICA; null = sin importe publicable (nunca cae al pvp sin asistencia)
     .filter(esDoblePublicable);
   return v.length ? Math.min(...v) : null;
 }

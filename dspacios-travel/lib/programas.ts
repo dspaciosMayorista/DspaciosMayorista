@@ -7,6 +7,27 @@ import {
   type ModoBaseComisionable,
   type ModalidadMk,
 } from "./calc/programaPrecio.ts";
+// #461 (migración 360) — modalidad de matriz "Precio de venta del proveedor":
+// reutiliza la MISMA `precioUnitarioCategoria` que decide el precio al
+// reservar (lib/programas/precioReserva57.ts, módulo puro de la "regla
+// única" de #57), para que la ficha pública/el resumen nunca puedan mostrar
+// un PVP distinto al que de verdad cobra `reservarProgramaInterno`.
+import { precioUnitarioCategoria, precioUnitarioSalida, pvpPublicoConAsistencia, diasAsistencia, type ProgramaPrecioCabecera, type SalidaPrecio } from "./programas/precioReserva57.ts";
+// #461 (ronda 16b): la asistencia es parte de la tarifa PÚBLICA y la decide la CONFIGURACIÓN guardada de servicios (incluida / obligatoria / por día). La lectura (service_role) se hace con import dinámico para no cargar
+// el cliente administrador en los módulos puros. FALLA CERRADO: sin configuración legible el programa queda «no disponible» (sin importe), nunca con un número adivinado.
+import { ventaAsistenciaPublicaPersona, type ConfigAsistenciaPublica } from "./programas/asistenciaPublica461.ts";
+type CfgAsistencia = { porPrograma: Map<number, ConfigAsistenciaPublica>; hayNoDisponibles: boolean };
+async function configAsistencia(prog: { id: number; modo_precio_matriz?: string | null }[]): Promise<CfgAsistencia> {
+  const ids = prog.filter((p) => p.modo_precio_matriz === "pvp_proveedor").map((p) => p.id);
+  if (!ids.length) return { porPrograma: new Map(), hayNoDisponibles: false };
+  const { cargarConfigAsistenciaPublica } = await import("./programas/asistenciaCubierta461.ts");
+  return cargarConfigAsistenciaPublica(ids);
+}
+/** Importe por persona que la tarifa pública suma por asistencia en una oferta (ventana); `null` = sin importe publicable. En la modalidad de neto no suma nada. */
+function extraPublico(cfg: CfgAsistencia, p: { id: number; moneda: string; pct_mk: number; pct_fee_tarjeta?: number | null; asistencia_medica_dia?: number | null; modo_precio_matriz?: string | null }, ventana: { desde: string | null; hasta: string | null; dias: number | null; noches: number | null }): number | null {
+  if (p.modo_precio_matriz !== "pvp_proveedor") return 0;
+  return ventaAsistenciaPublicaPersona(cfg.porPrograma.get(p.id) ?? { tipo: "no_disponible" }, p, ventana);
+}
 // `pvpPrograma`/`PvpOpciones` viven en lib/calc/programaPrecio.ts (revisión de
 // PR #277, defecto 5: ese módulo no tiene imports con alias `@/`, así que
 // node:test lo puede importar directo y ejecutar el MOTOR REAL en vez de una
@@ -88,7 +109,7 @@ export async function getProgramasResumen(sb: SB, soloPublicados = true): Promis
   let q = sb
     .from("programas")
     .select(
-      "id, nombre, subtitulo, dias, noches, moneda, pct_mk, pct_fee_tarjeta, asistencia_medica_dia, publicado, destino_fijo_id, programa_destinos_fijos(id, nombre, es_provisional), desde_precio, incluye_aereo, tipo_transporte, portada_url, regla_comisionable, regla_comisionable_modalidad_mk, regla_comisionable_modo, regla_comisionable_valor, regla_comisionable_pct_comision, regla_comisionable_impuesto_por_acomodacion"
+      "id, nombre, subtitulo, dias, noches, vigencia_desde, vigencia_hasta, moneda, pct_mk, pct_fee_tarjeta, asistencia_medica_dia, publicado, destino_fijo_id, programa_destinos_fijos(id, nombre, es_provisional), desde_precio, incluye_aereo, tipo_transporte, portada_url, regla_comisionable, regla_comisionable_modalidad_mk, regla_comisionable_modo, regla_comisionable_valor, regla_comisionable_pct_comision, regla_comisionable_impuesto_por_acomodacion, modo_precio_matriz"
     )
     .eq("activo", true);
   // Visibilidad pública (migración 213): publicado Y con destino fijo asignado.
@@ -106,6 +127,9 @@ export async function getProgramasResumen(sb: SB, soloPublicados = true): Promis
   // `categorias`), así que se queda en su propio paso, después.
   const programaById = new Map(programas.map((p) => [p.id, p]));
   const ids = programas.map((p) => p.id);
+  const cfgAsis = await configAsistencia(programas as { id: number; modo_precio_matriz?: string | null }[]);
+  // Un programa con alguna oferta SIN importe publicable no publica «Desde» (no se anuncia un mínimo parcial).
+  const sinImporte = new Set<number>();
   const [
     { data: cats, error: errorCats },
     { data: ciudadesRows, error: errorCiudades },
@@ -113,7 +137,7 @@ export async function getProgramasResumen(sb: SB, soloPublicados = true): Promis
   ] = await Promise.all([
     sb.from("programa_categorias").select("id, programa_id").in("programa_id", ids),
     sb.from("programa_ciudades").select("programa_id, nombre, orden").in("programa_id", ids).order("orden"),
-    sb.from("programa_salidas").select("programa_id, noches, neto_sencilla, neto_doble, neto_triple, neto_multiple, neto_nino, bajo_solicitud, tarifa_sencilla, tarifa_doble, tarifa_triple, tarifa_multiple, impuesto_sencilla, impuesto_doble, impuesto_triple, impuesto_multiple").in("programa_id", ids),
+    sb.from("programa_salidas").select("programa_id, noches, fecha_desde, fecha_hasta, neto_sencilla, neto_doble, neto_triple, neto_multiple, neto_nino, bajo_solicitud, tarifa_sencilla, tarifa_doble, tarifa_triple, tarifa_multiple, impuesto_sencilla, impuesto_doble, impuesto_triple, impuesto_multiple, pvp_proveedor_sencilla, pvp_proveedor_doble, pvp_proveedor_triple, pvp_proveedor_multiple, pvp_proveedor_nino").in("programa_id", ids),
   ]);
 
   const catToProg = new Map<number, number>();
@@ -135,28 +159,34 @@ export async function getProgramasResumen(sb: SB, soloPublicados = true): Promis
   };
 
   let errorPrecios: unknown = null;
-  // Modo "categoría": nunca tiene tarifa comisionable/modalidad — camino de
-  // siempre, sin cambios.
+  // Modo "categoría": camino de siempre en modalidad 'neto' (sin tarifa
+  // comisionable/modalidad); en 'pvp_proveedor' (#461, migración 360) la
+  // celda ya es el PVP — ambos casos los decide `precioUnitarioCategoria`
+  // (la MISMA función que usa `reservarProgramaInterno`), nunca una copia.
   if (catIds.length) {
+    // Sin filtro de "no nulo" por columna: cuál de las dos tarifas (`neto` o
+    // `pvp_proveedor`) importa depende de `modo_precio_matriz`, así que se
+    // trae la fila completa y `precioUnitarioCategoria` decide — es la misma
+    // función que usa `getProgramaDetalle`/`reservarProgramaInterno`, nunca
+    // una condición duplicada acá (y evita depender de `.or()` en cualquier
+    // capa que envuelva al cliente de Supabase, p. ej. en pruebas).
     const { data: precios, error: ePrecios } = await sb
       .from("programa_precios")
-      .select("categoria_id, acomodacion, neto, bajo_solicitud")
+      .select("categoria_id, acomodacion, neto, bajo_solicitud, pvp_proveedor")
       .in("categoria_id", catIds)
-      .eq("acomodacion", "doble") // «Desde» (TASKS #92): solo la tarifa DOBLE
-      .not("neto", "is", null);
+      .eq("acomodacion", "doble"); // «Desde» (TASKS #92): solo la tarifa DOBLE
     errorPrecios = ePrecios;
     for (const row of precios ?? []) {
       const pid = catToProg.get(row.categoria_id);
       if (pid == null) continue;
-      if (row.bajo_solicitud) continue; // «Desde» (TASKS #92): igual que getProgramaDetalle, un precio bajo solicitud no se publica
       const p = programaById.get(pid);
       if (!p) continue;
-      const neto = Number(row.neto ?? 0);
-      if (!(neto > 0)) continue;
-      setMinPvp(
-        pid,
-        pvpPrograma(neto, { pctMk: p.pct_mk, asistenciaDia: p.asistencia_medica_dia, dias: p.dias, pctFee: p.pct_fee_tarjeta, moneda: p.moneda })
-      );
+      const u = precioUnitarioCategoria(p as ProgramaPrecioCabecera, row);
+      // «Desde» PÚBLICO: la tarifa del programa + su asistencia por día (la misma venta por persona que cobra la reserva).
+      if (u) {
+        const v = pvpPublicoConAsistencia(u.pvp, extraPublico(cfgAsis, p as never, { desde: p.vigencia_desde ?? null, hasta: p.vigencia_hasta ?? null, dias: p.dias, noches: p.noches ?? null }));
+        if (v == null) sinImporte.add(pid); else setMinPvp(pid, v);
+      }
     }
   }
 
@@ -178,6 +208,15 @@ export async function getProgramasResumen(sb: SB, soloPublicados = true): Promis
     if (s.bajo_solicitud) continue;
     const p = programaById.get(s.programa_id);
     if (!p) continue;
+    // #461 (364): «Precio de venta del proveedor» — el «Desde» es la tarifa DOBLE tal cual (sin markup/fee/asistencia), decidida por la MISMA función que la reserva.
+    if (p.modo_precio_matriz === "pvp_proveedor") {
+      const u = precioUnitarioSalida(p as ProgramaPrecioCabecera, s as SalidaPrecio, "doble");
+      if (u) {
+        const v = pvpPublicoConAsistencia(u.pvp, extraPublico(cfgAsis, p as never, { desde: s.fecha_desde ?? null, hasta: s.fecha_hasta ?? null, dias: diasAsistencia(p as ProgramaPrecioCabecera, s.noches), noches: s.noches ?? p.noches ?? null }));
+        if (v == null) sinImporte.add(s.programa_id); else setMinPvp(s.programa_id, v);
+      }
+      continue;
+    }
     const reglaActiva = p.regla_comisionable === true;
     const modalidadMk: ModalidadMk = p.regla_comisionable_modalidad_mk === "base_neta_impuestos_al_final" ? "base_neta_impuestos_al_final" : "historica";
     const reglaModo = (p.regla_comisionable_modo as ModoBaseComisionable) || "pct";
@@ -231,7 +270,7 @@ export async function getProgramasResumen(sb: SB, soloPublicados = true): Promis
   }
 
   const resultado = programas.map((p) => {
-    const pvpMin = minPvp.get(p.id);
+    const pvpMin = sinImporte.has(p.id) ? undefined : minPvp.get(p.id);
     // «Desde» (TASKS #92): SOLO el PVP de una DOBLE publicable. El desde_precio manual de la cabecera se conserva como dato
     // histórico pero no se rotula «Desde» en ninguna superficie pública (no está vinculado a una DOBLE); sin DOBLE → null.
     return {
@@ -255,6 +294,8 @@ export async function getProgramasResumen(sb: SB, soloPublicados = true): Promis
 
 export type ProgramaDetalle = {
   programa: ProgramaRow;
+  /** La configuración de asistencia no se pudo leer o resolver: las tarifas públicas NO tienen importe (`pvpPublico` null). Se muestra «no disponible», nunca un número adivinado ni el error crudo. */
+  tarifaPublicaNoDisponible?: boolean;
   proveedorNombre: string | null;
   /** Destino fijo comercial (migración 213); null = sin destino (oculto del tarifario público). */
   destinoFijo: { id: number; nombre: string; es_provisional?: boolean | null } | null;
@@ -264,7 +305,7 @@ export type ProgramaDetalle = {
     id: number;
     nombre: string | null;
     hoteles: { ciudad: string; hotel: string | null }[];
-    precios: { acomodacion: string; neto: number | null; pvp: number | null; bajo_solicitud: boolean }[];
+    precios: { acomodacion: string; neto: number | null; pvp: number | null; /** Tarifa PÚBLICA por persona: `pvp` + la asistencia por día del programa (modalidad «Precio de venta del proveedor»). Solo para mostrar. */ pvpPublico?: number | null; bajo_solicitud: boolean }[];
   }[];
   salidas: {
     id: number;
@@ -273,7 +314,7 @@ export type ProgramaDetalle = {
     fecha_hasta: string | null;
     noches: number | null;
     columna: string | null;
-    precios: { acomodacion: string; neto: number | null; pvp: number | null }[];
+    precios: { acomodacion: string; neto: number | null; pvp: number | null; pvpPublico?: number | null }[];
     bajo_solicitud: boolean;
   }[];
   inclusiones: { ciudad: string | null; tipo: string; texto: string }[];
@@ -291,6 +332,9 @@ export async function getProgramaDetalle(sb: SB, id: number): Promise<ProgramaDe
   if (!programa) return null;
   const proveedorNombre = (programa.proveedores as unknown as { nombre: string } | null)?.nombre ?? null;
   const prow = programa as ProgramaRow;
+  const cfgDet = await configAsistencia([{ id, modo_precio_matriz: prow.modo_precio_matriz }]);
+  let tarifaPublicaNoDisponible = false;
+  const extraDe = (ventana: { desde: string | null; hasta: string | null; dias: number | null; noches: number | null }) => { const x = extraPublico(cfgDet, prow as never, ventana); if (x == null) tarifaPublicaNoDisponible = true; return x; };
   const pvpOpt: PvpOpciones = {
     pctMk: prow.pct_mk,
     asistenciaDia: prow.asistencia_medica_dia,
@@ -305,8 +349,8 @@ export async function getProgramaDetalle(sb: SB, id: number): Promise<ProgramaDe
       sb.from("programa_dias").select("dia, tipo_tramo, titulo, desayuno, almuerzo, cena, descripcion").eq("programa_id", id).order("dia"),
       sb.from("programa_categorias").select("id, nombre, orden").eq("programa_id", id).order("orden"),
       sb.from("programa_categoria_hoteles").select("categoria_id, ciudad, hotel, orden").order("orden"),
-      sb.from("programa_precios").select("categoria_id, acomodacion, neto, bajo_solicitud"),
-      sb.from("programa_salidas").select("id, etiqueta, fecha_desde, fecha_hasta, noches, columna, neto_sencilla, neto_doble, neto_triple, neto_multiple, neto_nino, bajo_solicitud, tarifa_sencilla, tarifa_doble, tarifa_triple, tarifa_multiple, impuesto_sencilla, impuesto_doble, impuesto_triple, impuesto_multiple").eq("programa_id", id).order("orden"),
+      sb.from("programa_precios").select("categoria_id, acomodacion, neto, bajo_solicitud, pvp_proveedor"),
+      sb.from("programa_salidas").select("id, etiqueta, fecha_desde, fecha_hasta, noches, columna, neto_sencilla, neto_doble, neto_triple, neto_multiple, neto_nino, bajo_solicitud, tarifa_sencilla, tarifa_doble, tarifa_triple, tarifa_multiple, impuesto_sencilla, impuesto_doble, impuesto_triple, impuesto_multiple, pvp_proveedor_sencilla, pvp_proveedor_doble, pvp_proveedor_triple, pvp_proveedor_multiple, pvp_proveedor_nino").eq("programa_id", id).order("orden"),
       sb.from("programa_inclusiones").select("ciudad, tipo, texto").eq("programa_id", id).order("orden"),
       sb.from("programa_tours").select("ciudad, nombre, precio, min_pax, dias_operacion, descripcion").eq("programa_id", id).order("orden"),
       sb.from("programa_blackouts").select("fecha_inicio, fecha_fin, motivo, ciudad, alcance").eq("programa_id", id).order("fecha_inicio"),
@@ -323,14 +367,21 @@ export async function getProgramaDetalle(sb: SB, id: number): Promise<ProgramaDe
       .filter((p) => p.categoria_id === c.id)
       // Descarta tarifas en 0/negativas (no son acomodaciones reales): así no
       // generan columnas fantasma con solo el costo de asistencia/fee. Las "a
-      // solicitud" sí se conservan (sin precio).
-      .filter((p) => p.bajo_solicitud || (p.neto != null && p.neto > 0))
-      .map((p) => ({
-        acomodacion: p.acomodacion,
-        neto: p.neto,
-        pvp: p.neto != null && p.neto > 0 && !p.bajo_solicitud ? pvpPrograma(p.neto, pvpOpt) : null,
-        bajo_solicitud: p.bajo_solicitud,
-      })),
+      // solicitud" sí se conservan (sin precio). Cuál de las dos tarifas
+      // cuenta (`neto` o `pvp_proveedor`, #461 migración 360) depende de
+      // `modo_precio_matriz` — se filtra por "trae alguna" y se deja decidir
+      // a `precioUnitarioCategoria`, nunca duplicando esa condición acá.
+      .filter((p) => p.bajo_solicitud || (p.neto != null && p.neto > 0) || (p.pvp_proveedor != null && p.pvp_proveedor > 0))
+      .map((p) => {
+        const u = precioUnitarioCategoria(prow, p);
+        return {
+          acomodacion: p.acomodacion,
+          neto: p.neto,
+          pvp: u ? u.pvp : null,
+          pvpPublico: u ? pvpPublicoConAsistencia(u.pvp, extraDe({ desde: prow.vigencia_desde ?? null, hasta: prow.vigencia_hasta ?? null, dias: prow.dias, noches: prow.noches ?? null })) : null,
+          bajo_solicitud: p.bajo_solicitud,
+        };
+      }),
   }));
   void catIds;
 
@@ -412,7 +463,13 @@ export async function getProgramaDetalle(sb: SB, id: number): Promise<ProgramaDe
       noches: s.noches,
       columna: s.columna,
       bajo_solicitud: s.bajo_solicitud,
-      precios: ACOM_SALIDA.map(([acom, col, tarifaCol, impuestoCol]) => {
+      // #461 (364): con «Precio de venta del proveedor» el PVP es la celda ingresada (niño incluido) y `neto` el neto a pagar al proveedor; lo decide `precioUnitarioSalida` (la misma función que la reserva).
+      precios: prow.modo_precio_matriz === "pvp_proveedor"
+        ? ACOM_SALIDA.flatMap(([acom]) => {
+            const u = s.bajo_solicitud ? null : precioUnitarioSalida(prow as ProgramaPrecioCabecera, s as SalidaPrecio, acom);
+            return u ? [{ acomodacion: acom, neto: u.neto, pvp: u.pvp, pvpPublico: pvpPublicoConAsistencia(u.pvp, extraDe({ desde: s.fecha_desde ?? null, hasta: s.fecha_hasta ?? null, dias: diasAsistencia(prow as ProgramaPrecioCabecera, s.noches), noches: s.noches ?? prow.noches ?? null })) }] : [];
+          })
+        : ACOM_SALIDA.map(([acom, col, tarifaCol, impuestoCol]) => {
         const neto = s[col] as number | null;
         return {
           acomodacion: acom,
@@ -425,6 +482,7 @@ export async function getProgramaDetalle(sb: SB, id: number): Promise<ProgramaDe
 
   return {
     programa: programa as ProgramaRow,
+    ...(tarifaPublicaNoDisponible ? { tarifaPublicaNoDisponible: true } : {}),
     proveedorNombre,
     destinoFijo: (programa.programa_destinos_fijos as unknown as { id: number; nombre: string; es_provisional?: boolean | null } | null) ?? null,
     ciudades: ciudades ?? [],

@@ -3,6 +3,7 @@
 Router universal para cualquier agente. El detalle de cada rol vive en los archivos de la tabla de enrutamiento.
 
 ## Reglas universales
+- Review artifact storage (owner decision, 2026-12-15): from now on, save screenshots and generated review PDFs/videos outside Git, in a durable evidence location identified by PR, build and run. Keep a lightweight manifest in the repository with artifact locations, checksums and results so evidence remains reviewable from another PC. Browser profiles, cookies, caches and session state must never be versioned. This applies to generated review evidence, not application assets. Preserve the evidence already pushed; do not rewrite history or remove existing artifacts as part of this policy change. Do not purchase storage or upload to an external service without authorization.
 - Trabajar por defecto solo dentro de `dspacios-travel/`.
 - `dspacios-travel/TASKS.md` es la única fuente de pendientes.
 - `dspacios-travel/CURRENT_GOAL.md` contiene un solo objetivo activo.

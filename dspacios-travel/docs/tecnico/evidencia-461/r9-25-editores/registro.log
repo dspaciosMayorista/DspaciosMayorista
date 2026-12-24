@@ -1,0 +1,151 @@
+GoTrue real listo (migraciones propias aplicadas sobre auth)
+PostgREST real listo contra real461_f055da94
+
+### Inicio de sesión real contra GoTrue (contraseña Prueba461!)
+OK    operaciones.461@t461.test: HTTP 200, sub = 46100000-0000-4000-8000-000000000001, JWT firmado por GoTrue (rol authenticated)
+OK    admin.min.461@t461.test: HTTP 200, sub = 46100000-0000-4000-8000-000000000002, JWT firmado por GoTrue (rol authenticated)
+OK    gerencia.461@t461.test: HTTP 200, sub = 46100000-0000-4000-8000-000000000003, JWT firmado por GoTrue (rol authenticated)
+OK    contraseña equivocada → rechazada por GoTrue (HTTP 400)
+OK    las 3 cuentas tienen su identidad de correo en auth.identities (creadas por la semilla)
+OK    la fila de usuarios de cada cuenta está activa y con rol
+next start (build R3N96Ka4YckUvtfHqLN65) en :3461
+
+### Inicio de sesión por la pantalla /login (GoTrue real, sin cookie fabricada)
+OK    contraseña equivocada en la pantalla → se queda en /login
+OK    operaciones.461 entra por la pantalla (ruta tras el login: /dashboard)
+OK    la pasarela registró el POST /auth/v1/token = 200 de GoTrue real
+
+### Inicio de sesión (operaciones) para el editor
+OK    operaciones.461 entra por la pantalla
+
+### H-EXISTENTE · programa 46124 por hotel y vigencia: neto → precio de venta del proveedor
+OK    pestaña «Hoteles y vigencias»
+OK    en neto (de siempre) no hay regla de precio de venta
+OK    se elige «Precio de venta del proveedor»
+OK    aparece la regla comisionable
+OK    el diálogo habla de precio de venta del proveedor (no de neto)
+OK    los precios de venta nacen vacíos (los netos guardados no se reinterpretan)
+OK    desglose en vivo del precio base: PVP = lo ingresado, a pagar 920.000 (agar $ 920.000 Triple — Múltiple — Menor PVP $ 500.000 · A pagar $ 460.000 Quitar vigencia)
+OK    guardar cierra el diálogo
+OK    programa guardado: modalidad pvp_proveedor, regla pct 20, comisión 10 % (pvp_proveedor · false · pct · 20.0000 · 10.0000)
+OK    estancia: precio de venta guardado Y el NETO de siempre CONSERVADO (1000000.00 · 500000.00 · 600000.00)
+OK    noche adicional: precio de venta guardado Y el neto CONSERVADO (120000.00 · 60000.00 · 100000.00)
+OK    vista previa de la estancia con 2 noches: Precio de venta del proveedor (solo personal autorizado) Monto no comisionable: $ 620.000 · Base comisionable: $ 2.480.000 Comisión del proveedor (10%): $ 248.000 · A pagar al proveedor: $ 2.852.000
+OK    al reabrir la modalidad sigue en «Precio de venta del proveedor»
+OK    la regla guardada vuelve a su sitio (20 / 10 %)
+OK    reabierto: se leen los precios de venta guardados (estancia y noche)
+OK    NETO → precio de venta: estancia y noche conservan AMBOS juegos (pvp_proveedor · 600000.00 · 300000.00 · 1000000.00 · 500000.00 · 100000.00 · 50000.00 · 120000.00 · 60000.00)
+OK    se vuelve a «Neto del proveedor»
+OK    tras RECARGAR, los NETOS originales siguen ahí (guardar en precio de venta no los borró)
+OK    en neto el PVP sale con el markup del programa (750.000 = 600.000 / 0,8), como siempre (la — Doble PVP $ 750.000 Triple — Múltiple — Menor PVP $ 375.000 Quitar vigencia)
+OK    guardar en neto cierra el diálogo
+OK    precio de venta → NETO: los precios de venta siguen guardados (neto · 600000.00 · 300000.00 · 1000000.00 · 500000.00 · 100000.00 · 50000.00 · 120000.00 · 60000.00)
+OK    tras recargar la modalidad guardada es «Neto»
+OK    se vuelve a «Precio de venta del proveedor»
+OK    NETO → precio de venta (otra vez): los precios de venta de la estancia y de la noche siguen ahí
+OK    guardar de nuevo en precio de venta
+OK    ciclo completo: ambos juegos íntegros (pvp_proveedor · 600000.00 · 300000.00 · 1000000.00 · 500000.00 · 100000.00 · 50000.00 · 120000.00 · 60000.00)
+
+### H-REVERSO · programa 46122 (precio de venta primero): venta → NETO → venta
+OK    pestaña «Hoteles y vigencias»
+OK    el programa 46122 está en precio de venta
+OK    se cambia a «Neto del proveedor»
+OK    en neto los campos de neto parten vacíos (nunca se reinterpretan los precios de venta como netos)
+OK    guardar en NETO con la vigencia de abril SIN netos NO se permite (el diálogo sigue abierto)
+OK    guardar en neto cierra el diálogo (con netos en las dos vigencias)
+OK    precio de venta → NETO: los precios de venta de la estancia y de la noche se conservan (neto · 600000.00 · 300000.00 · 1000000.00 · 500000.00 · 90000.00 · 45000.00 · 100000.00 · 50000.00)
+OK    se vuelve a «Precio de venta del proveedor»
+OK    NETO → precio de venta: los precios de venta originales siguen ahí tras recargar
+OK    guardar de nuevo en precio de venta
+OK    reverso completo: ambos juegos íntegros (pvp_proveedor · 600000.00 · 300000.00 · 1000000.00 · 500000.00 · 90000.00 · 45000.00 · 100000.00 · 50000.00)
+OK    reserva sobre 46122 después de los ciclos: se creó UN contrato (DTM-0001)
+OK    los cálculos no cambiaron tras los ciclos: NETO 2.880.000 · comisión 120.000 · base 2.400.000 (2880000.00 · 120000.00 · 2400000.00)
+
+### S-EXISTENTE · programa 46121 por salida: neto histórico → precio de venta del proveedor
+OK    pestaña «Salidas y precios»
+OK    se elige «Precio de venta del proveedor»
+OK    aparece la regla
+OK    desglose en vivo de la Doble: No comisionable $ 200.000 · Base $ 800.000 · Com. proveedor $ 80.000 · A pagar $ 920.000 | No comisionable $ 100.000 · Base $ 400.000 · Com.
+OK    salida: precio de venta guardado Y el neto, la tarifa del proveedor y el neto del niño CONSERVADOS; la casilla histórica queda apagada (pvp_proveedor · false · 1000000.00 · 500000.00 · 920000.00 · 1000000.00 · 400000.00 · )
+OK    al reabrir: modalidad precio de venta
+OK    al reabrir: precios de venta guardados
+OK    se vuelve a «Neto del proveedor»
+OK    en neto reaparece el NETO guardado de la salida en la celda Doble (920000)
+OK    precio de venta → NETO: los precios de venta siguen guardados (neto · 920000.00 · 1000000.00 · 400000.00 · 1000000.00 · 500000.00)
+OK    se vuelve a «Precio de venta del proveedor»
+OK    NETO → precio de venta: los precios de venta originales siguen ahí tras recargar
+OK    ciclo completo de la salida: ambos juegos íntegros (pvp_proveedor · 920000.00 · 1000000.00 · 400000.00 · 1000000.00 · 500000.00)
+
+### Reserva real sobre 46121 recién editado (precio de venta · freelance · PVP)
+OK    se creó UN contrato (DTM-0002)
+OK    persistido: PVP 2.500.000 · comisión B2B 100.000 · base 2.000.000 (2500000.00 · 100000.00 · 2000000.00)
+
+### C-EXISTENTE · programa 46126 por categoría: neto → precio de venta del proveedor
+OK    pestaña «Hoteles y precios»
+OK    se elige «Precio de venta del proveedor»
+OK    base comisionable: tarifa − %
+OK    precio de venta Doble
+OK    precio de venta Niño
+OK    categoría: precio de venta guardado Y el NETO de la categoría CONSERVADO (pvp_proveedor · 10.0000 · 1000000 · 800000.00)
+OK    al reabrir: modalidad precio de venta
+OK    se vuelve a «Neto del proveedor»
+OK    en neto reaparece el NETO guardado de la categoría (800000)
+OK    precio de venta → NETO: los precios de venta siguen guardados (neto · 800000.00 · 1000000 · 400000.00 · 500000)
+OK    se vuelve a «Precio de venta del proveedor»
+OK    NETO → precio de venta: el precio de venta de la categoría sigue ahí tras recargar (1000000)
+OK    ciclo completo de la categoría: ambos juegos íntegros (pvp_proveedor · 800000.00 · 1000000 · 400000.00 · 500000)
+
+### Reserva real sobre 46126 recién editado (precio de venta · agencia · NETO)
+OK    se creó UN contrato (DTM-0003)
+OK    persistido: NETO 2.400.000 · comisión 100.000 · base 2.000.000 (2400000.00 · 100000.00 · 2000000.00)
+
+### H-NUEVO · programa por hotel y vigencia creado por la pantalla
+OK    moneda COP
+OK    estructura de precio: hotel
+OK    programa «[461] Nuevo HOTEL por la pantalla» creado por la pantalla (id 1)
+OK    el programa se creó con la estructura «hotel»
+OK    pestaña «Hoteles y vigencias»
+OK    se elige precio de venta del proveedor
+OK    Agregar hotel
+OK    vigencia base
+OK    noche adicional
+OK    guardar cierra el diálogo
+OK    programa NUEVO guardado: modalidad, % 10, base 1.000.000, noche 100.000 (pvp_proveedor · 10.0000 · 1000000.00 · 100000.00)
+OK    reabierto: se leen los precios de venta guardados
+
+### Reserva real sobre el programa NUEVO 1 (hotel · 2 noches · agencia · NETO)
+OK    se creó UN contrato (DTM-0004)
+OK    persistido: NETO 2.880.000 · comisión 120.000 · base 2.400.000 · 2 noches por 500.000 (2880000.00 · 120000.00 · 2400000.00 · 2:500000.00)
+
+### S-NUEVO · programa por salida creado por la pantalla
+OK    moneda COP
+OK    estructura de precio: salida
+OK    programa «[461] Nuevo SALIDA por la pantalla» creado por la pantalla (id 2)
+OK    el programa se creó con la estructura «salida»
+OK    pestaña «Salidas y precios»
+OK    se elige precio de venta del proveedor
+OK    + Agregar salida
+OK    programa NUEVO guardado (pvp_proveedor · 10.0000 · 1000000.00 · 500000.00 · 3)
+OK    reabierto: precio de venta guardado
+
+### Reserva real sobre el programa NUEVO 2 (salida · agencia · NETO)
+OK    se creó UN contrato (DTM-0005)
+OK    persistido: NETO 2.400.000 · comisión 100.000 · base 2.000.000 (2400000.00 · 100000.00 · 2000000.00)
+
+### C-NUEVO · programa por categoría creado por la pantalla
+OK    moneda COP
+OK    estructura de precio: categoria
+OK    programa «[461] Nuevo CATEGORIA por la pantalla» creado por la pantalla (id 3)
+OK    el programa se creó con la estructura «categoria»
+OK    pestaña «Hoteles y precios»
+OK    se elige precio de venta del proveedor
+OK    + Agregar categoría
+OK    programa NUEVO guardado (pvp_proveedor · 10.0000 · 1000000)
+OK    reabierto: modalidad precio de venta
+
+### Reserva real sobre el programa NUEVO 3 (categoría · agencia · NETO)
+OK    se creó UN contrato (DTM-0006)
+OK    persistido: NETO 2.400.000 · comisión 100.000 · base 2.000.000 (2400000.00 · 100000.00 · 2000000.00)
+RED DEL NAVEGADOR: 1536 peticiones, 2766 KiB, 0 fallidas; pasarela (Auth+REST): 2672 peticiones
+pasarela por ruta (top): GET /rest/v1/usuarios×611 · GET /auth/v1/user×531 · GET /rest/v1/programas×73 · GET /rest/v1/programa_servicios×70 · GET /rest/v1/programa_blackouts×68 · GET /rest/v1/programa_dias×67 · GET /rest/v1/servicios_adicionales×67 · GET /rest/v1/programa_salidas×63
+=== 115 comprobaciones, 0 fallo(s)

@@ -6,6 +6,7 @@
 // (no error for old code, unaffected rows and other hotels stay visible, rows are hidden not deleted).
 // Launch from the OLD tree (cwd = dspacios-travel of that tree), disposable database only:
 //   MSYS_NO_PATHCONV=1 sh supabase/scripts/test_pg_local.sh pgb2b plantilla_rel2_final PG315 pruebas/cierreHotelCodigoViejo315.pg.ts
+import { exigirUrlLocalDesechable } from "./support/exigirPostgrestLocalDesechable.mjs";
 import { test, describe, mock, before } from "node:test";
 import assert from "node:assert/strict";
 import { createHmac } from "node:crypto";
@@ -19,6 +20,7 @@ const DB = process.env.PG315_BASE ?? "";
 const PGRST = process.env.PG315_POSTGREST ?? "";
 const SECRETO = process.env.PG315_JWT_SECRET ?? "";
 if (!DB || DB === "postgres" || !PGRST || !SECRETO) throw new Error("Faltan PG315_BASE (desechable), PG315_POSTGREST y PG315_JWT_SECRET: usa supabase/scripts/test_pg_local.sh.");
+await exigirUrlLocalDesechable(PGRST, { prefijoVar: "PGRST", secreto: SECRETO });
 
 type ResolveHook = (specifier: string, context: unknown, nextResolve: (specifier: string, context: unknown) => unknown) => unknown;
 const { registerHooks } = nodeModule as unknown as { registerHooks: (hooks: { resolve: ResolveHook }) => void };

@@ -10,6 +10,7 @@
 // Las dependencias de efectos contables (postearAsiento / eliminarAsiento) son contadores: lo que se
 // prueba aquí es QUÉ decide la aplicación frente a las respuestas reales de la base. Los asientos
 // reales (índice único) se prueban en SQL (test_210_financiero_contrato.sql, E1–E3; carrera R9).
+import { exigirUrlLocalDesechable } from "./support/exigirPostgrestLocalDesechable.mjs";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createHmac } from "node:crypto";
@@ -26,6 +27,7 @@ const SECRETO = process.env.PG210_JWT_SECRET ?? "";
 if (!DB || DB === "postgres" || !PGRST || !SECRETO) {
   throw new Error("Faltan PG210_BASE (desechable), PG210_POSTGREST y PG210_JWT_SECRET: usa supabase/scripts/test_210_app_rpc.sh.");
 }
+await exigirUrlLocalDesechable(PGRST, { prefijoVar: "PGRST", secreto: SECRETO });
 
 // ── JWT (HS256) con el secreto del PostgREST local ────────────────────────
 const b64u = (s: string) => Buffer.from(s).toString("base64url");

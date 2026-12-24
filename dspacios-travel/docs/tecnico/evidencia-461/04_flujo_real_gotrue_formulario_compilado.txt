@@ -1,0 +1,104 @@
+GoTrue real listo (migraciones propias aplicadas sobre auth)
+PostgREST real listo contra real461_b474498c
+
+### Inicio de sesión real contra GoTrue (contraseña Prueba461!)
+OK    operaciones.461@t461.test: HTTP 200, sub = 46100000-0000-4000-8000-000000000001, JWT firmado por GoTrue (rol authenticated)
+OK    admin.min.461@t461.test: HTTP 200, sub = 46100000-0000-4000-8000-000000000002, JWT firmado por GoTrue (rol authenticated)
+OK    gerencia.461@t461.test: HTTP 200, sub = 46100000-0000-4000-8000-000000000003, JWT firmado por GoTrue (rol authenticated)
+OK    contraseña equivocada → rechazada por GoTrue (HTTP 400)
+OK    las 3 cuentas tienen su identidad de correo en auth.identities (creadas por la semilla)
+OK    la fila de usuarios de cada cuenta está activa y con rol
+next start (build MjgeF6IhwvbRvJKye5ZjE) en :3461
+
+### Inicio de sesión por la pantalla /login (GoTrue real, sin cookie fabricada)
+OK    contraseña equivocada en la pantalla → se queda en /login
+OK    operaciones.461 entra por la pantalla (ruta tras el login: /dashboard)
+OK    la pasarela registró el POST /auth/v1/token = 200 de GoTrue real
+OK    [escritorio] la salida se lista con el 15 de marzo de 2027 (no el 14): «Marzo 2027 — 15 de mar de 2027 · [461] Hotel sintético · 3N»
+OK    [escritorio] bajo el selector de la agencia ya no aparece «Comisión 1200 %»: se explica de dónde sale la comisión del programa
+OK    [escritorio] el panel de términos dice «Comisión efectiva del programa (10 % del proveedor × 50 % de participación B2B)» = 5 %
+OK    [escritorio] el panel ya no llama «Porcentaje propio del aliado» al 5 % del programa
+OK    [escritorio] «Tu comisión por este programa es de $ 90.000»
+OK    [escritorio] sin desborde horizontal (scrollWidth − innerWidth = 0 px)
+OK    [intermedio] la salida se lista con el 15 de marzo de 2027 (no el 14): «Marzo 2027 — 15 de mar de 2027 · [461] Hotel sintético · 3N»
+OK    [intermedio] bajo el selector de la agencia ya no aparece «Comisión 1200 %»: se explica de dónde sale la comisión del programa
+OK    [intermedio] el panel de términos dice «Comisión efectiva del programa (10 % del proveedor × 50 % de participación B2B)» = 5 %
+OK    [intermedio] el panel ya no llama «Porcentaje propio del aliado» al 5 % del programa
+OK    [intermedio] «Tu comisión por este programa es de $ 90.000»
+OK    [intermedio] sin desborde horizontal (scrollWidth − innerWidth = 0 px)
+OK    [movil] la salida se lista con el 15 de marzo de 2027 (no el 14): «Marzo 2027 — 15 de mar de 2027 · [461] Hotel sintético · 3N»
+OK    [movil] bajo el selector de la agencia ya no aparece «Comisión 1200 %»: se explica de dónde sale la comisión del programa
+OK    [movil] el panel de términos dice «Comisión efectiva del programa (10 % del proveedor × 50 % de participación B2B)» = 5 %
+OK    [movil] el panel ya no llama «Porcentaje propio del aliado» al 5 % del programa
+OK    [movil] «Tu comisión por este programa es de $ 90.000»
+OK    [movil] sin desborde horizontal (scrollWidth − innerWidth = 0 px)
+
+### Envío real del formulario · P1 COP · agencia · PVP
+OK    la pantalla muestra «Tu comisión por este programa es de $ 90.000» antes de generar
+OK    se creó UN contrato (DTM-0001) y la pantalla navegó a su ficha
+OK    ventas.precio_venta guardado = $ 2.276.000 (PVP)
+OK    ventas.comision_b2b = $ 90.000
+OK    modo comisionable, agencia, canal B2B, COP, tenant mayorista
+OK    aliados_b2b: base del PROVEEDOR $ 1.800.000 (no el PVP), comisión $ 90.000, programa 46101
+OK    comisión pendiente, descontada_en_precio=false (PVP)
+OK    obligación con el proveedor $ 1.820.000 (esperado $ 1.820.000; queda PREVISTA hasta confirmar)
+OK    2 pasajeros guardados en el contrato (2)
+OK    la ficha del contrato muestra su número
+  recursos: 65 peticiones del navegador, 249 KiB, 17673 ms
+
+### Envío real del formulario · P1 COP · freelance · NETO
+OK    la pantalla muestra «Tu comisión por este programa es de $ 90.000» antes de generar
+OK    se creó UN contrato (DTM-0002) y la pantalla navegó a su ficha
+OK    ventas.precio_venta guardado = $ 2.186.000 (PVP − comisión)
+OK    ventas.comision_b2b = $ 90.000
+OK    modo neta, freelance, canal B2B, COP, tenant mayorista
+OK    aliados_b2b: base del PROVEEDOR $ 1.800.000 (no el PVP), comisión $ 90.000, programa 46101
+OK    comisión pagada, descontada_en_precio=true (NETO)
+OK    obligación con el proveedor $ 1.820.000 (esperado $ 1.820.000; queda PREVISTA hasta confirmar)
+OK    2 pasajeros guardados en el contrato (2)
+OK    la ficha del contrato muestra su número
+  recursos: 65 peticiones del navegador, 86 KiB, 17396 ms
+
+### Envío real del formulario · P2 USD · agencia · NETO
+OK    la pantalla muestra «Tu comisión por este programa es de USD $45.00» antes de generar
+OK    se creó UN contrato (DTM-0003) y la pantalla navegó a su ficha
+OK    ventas.precio_venta guardado = USD 1093.00 (PVP − comisión)
+OK    ventas.comision_b2b = USD 45.00
+OK    modo neta, agencia, canal B2B, USD, tenant mayorista
+OK    aliados_b2b: base del PROVEEDOR USD 900.00 (no el PVP), comisión USD 45.00, programa 46102
+OK    comisión pagada, descontada_en_precio=true (NETO)
+OK    obligación con el proveedor USD 910.00 (esperado USD 910.00; queda PREVISTA hasta confirmar)
+OK    2 pasajeros guardados en el contrato (2)
+OK    la ficha del contrato muestra su número
+  recursos: 65 peticiones del navegador, 86 KiB, 16602 ms
+
+### Envío real del formulario · P3 COP · 0 % explícito · agencia · PVP
+OK    la pantalla muestra «Tu comisión por este programa es de $ 0» antes de generar
+OK    se creó UN contrato (DTM-0004) y la pantalla navegó a su ficha
+OK    ventas.precio_venta guardado = $ 2.500.000 (PVP)
+OK    ventas.comision_b2b = $ 0
+OK    modo comisionable, agencia, canal B2B, COP, tenant mayorista
+OK    aliados_b2b: base del PROVEEDOR $ 2.000.000 (no el PVP), comisión $ 0, programa 46103
+OK    comisión pendiente, descontada_en_precio=false (PVP)
+OK    obligación con el proveedor $ 2.000.000 (esperado $ 2.000.000; queda PREVISTA hasta confirmar)
+OK    2 pasajeros guardados en el contrato (2)
+OK    la ficha del contrato muestra su número
+  recursos: 64 peticiones del navegador, 74 KiB, 16481 ms
+
+### Envío real del formulario · P5 10 % SIN tarifa de proveedor (sin base verificable)
+OK    la pantalla ya muestra el bloqueo y NO ofrece una comisión de $0
+OK    al enviar, el formulario muestra el rechazo y se queda en la pantalla
+OK    no se creó ningún contrato
+OK    la numeración no se consumió (secuencia 4/true)
+OK    no hay comisión registrada para P5
+OK    [escritorio] la ficha de DTM-0001 se muestra
+OK    [escritorio] ficha del contrato: desborde horizontal = 0 px
+OK    [intermedio] la ficha de DTM-0001 se muestra
+OK    [intermedio] ficha del contrato: desborde horizontal = 0 px
+OK    [movil] la ficha de DTM-0001 se muestra
+OK    [movil] ficha del contrato: desborde horizontal = 0 px
+OK    DTM-946101 (programa) y DTM-946102 (paquete) + sus filas de aliados_b2b: huella idéntica antes y después de los envíos
+OK    diálogos del navegador aceptados: 0
+RED DEL NAVEGADOR: 666 peticiones, 1473 KiB, 0 fallidas; pasarela (Auth+REST): 974 peticiones
+pasarela por ruta (top): GET /rest/v1/usuarios×234 · GET /auth/v1/user×199 · GET /rest/v1/aliados×34 · GET /rest/v1/programas×25 · GET /rest/v1/programa_dias×25 · GET /rest/v1/programa_salidas×25 · GET /rest/v1/programa_blackouts×25 · GET /rest/v1/parametros_tributarios×22
+=== 80 comprobaciones, 0 fallo(s)

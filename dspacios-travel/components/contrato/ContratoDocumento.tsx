@@ -27,7 +27,10 @@ import { esLineaGrupoIncluido, NOMBRE_GRUPO_INCLUIDO, repartirProporcional, tari
 import { valorVisibleContratoItem, totalVisibleContratoItems } from "@/lib/contrato/valorContratoItem";
 import { presentacionValoresContrato } from "@/lib/contrato/presentacionValores";
 import { valoresNetosDocumento, tarifaIndividualSegura } from "@/lib/contrato/valoresNetosDocumento";
-import { hayServicioManual, tituloPaqueteEditado, tituloPaqueteTuristico } from "@/lib/contrato/paqueteTuristicoDocumento";
+import { hayServicioManual, tituloItemPaquete, tituloPaqueteEditado, tituloPaqueteTuristico } from "@/lib/contrato/paqueteTuristicoDocumento";
+import { presentarPaquetePrograma } from "@/lib/contrato/paqueteProgramaDocumento";
+import type { EvidenciaNetoPrograma } from "@/lib/contrato/netoPrograma";
+import { PaqueteProgramaCliente } from "@/components/contrato/PaqueteProgramaCliente";
 import type { ComposicionBernaloDocumento, HabitacionBernaloDocumento } from "@/lib/reservar/alojamientoBernaloDocumento";
 import type {
   VentaDocumento,
@@ -44,7 +47,7 @@ import { formatoExacto, repartoPorPersona } from "@/lib/contrato/repartoTarifa";
 import { resumenAplicable } from "@/lib/cotizacion/resumenPrecios";
 import { ResumenPreciosCliente } from "@/components/contrato/ResumenPreciosCliente";
 import { ServiciosIncluidos } from "@/components/contrato/ServiciosIncluidos";
-import { serviciosDeDocumento } from "@/lib/contrato/serviciosDocumento";
+import { serviciosDeDocumento, leerLineaServicio } from "@/lib/contrato/serviciosDocumento";
 
 // Incluye / No incluye guardado como texto (una línea por ítem) → viñetas. Mismo criterio que `lineasTexto` de la comparativa.
 const lineasTextoDoc = (t?: string | null) => (t || "").split(/\r?\n|·|;/).map((x) => x.replace(/^[-•*\s]+/, "").trim()).filter(Boolean);
@@ -90,6 +93,8 @@ function CondicionesTarifaSection({ condiciones }: { condiciones: CondicionTarif
 type Props = {
   /** #88: foto de la estancia (programa por hotel y vigencia con noches adicionales); null/ausente = otro tipo de contrato. */
   estancia?: EstanciaContratoVista | null;
+  /** #461: lo guardado al reservar un programa (base comisionable, comisión, % y regla) para repartir el NETO por clase; null = sin evidencia (el documento NETO muestra solo el total). */
+  evidenciaNetoPrograma?: EvidenciaNetoPrograma | null;
   // Subconjunto sin columnas financieras: lo alimenta tanto `ventas` como
   // `ventas_basica` (ver VentaDocumento en types/database.ts).
   venta: VentaDocumento;
@@ -110,6 +115,11 @@ type Props = {
   logoAliado?: LogoAliadoDoc | null;
   codigo?: string;
   vigenciaHasta?: string | null;
+  /**
+   * R15-1: estado de la COTIZACIÓN (no del contrato) — solo para cotizaciones de PROGRAMA. Con `esCotizacion` y `tipo_paquete = programa` el documento se presenta como cotización: valor cotizado, vigencia y estado,
+   * SIN total pagado, saldo ni cuerpo del contrato (cláusulas, constancia y firmas). Un contrato real (sin `esCotizacion`) no cambia.
+   */
+  estadoCotizacion?: { estado: "abierta" | "vencida" | "convertida" | "descartada"; numeroContrato?: string | null } | null;
   // Identidad fiscal de la agencia dueña del contrato (tabla `agencias`,
   // una fila por tenant). OBLIGATORIA en la práctica (#49): sin fila o sin
   // razón social/NIT/RNT el documento falla; no hay fallback a `EMPRESA`.
@@ -150,6 +160,12 @@ type Props = {
    * siempre — ver lib/contrato/efectoAjusteRedondeoNeto.ts.
    */
   terminosNetoAjuste?: TerminosLiquidacionNeto | null;
+  /**
+   * #461 (corrección, dic-2026): infantes declarados de una COTIZACIÓN de Programa (`payload.programaCotizacion.infantes`) — antes de convertir a contrato no existe ninguna fila real en
+   * `contrato_pasajeros` (`pasajeros` llega vacío), así que ahí no hay de dónde contarlos. Un contrato REAL siempre los cuenta de `pasajeros` (`es_infante`), nunca de aquí: esto solo rellena
+   * el hueco de la etapa de cotización. Ausente/null = 0 infantes (nunca se inventa un conteo).
+   */
+  infantesProgramaCotizacion?: number | null;
 };
 
 // Marca por tenant: mayorista mantiene los colores/logo de siempre;
@@ -218,18 +234,21 @@ export function ContratoDocumento({
   logoAliado = null,
   codigo,
   vigenciaHasta,
+  estadoCotizacion = null,
   agencia,
   condiciones,
   habitacionesBernalo = [],
   composicionBernalo = [],
   netoTotalExigible = null,
   estancia = null,
+  evidenciaNetoPrograma = null,
   incluye = null,
   noIncluye = null,
   tituloPaquete = null,
   paqueteSnapshot = null,
   resumenPrecios = null,
   terminosNetoAjuste = null,
+  infantesProgramaCotizacion = null,
 }: Props) {
   // #125 (corrección del dueño): el beneficio del niño gratis se pliega en la tarifa del niño al que pertenece; solo presentación, el contrato guardado y su total no cambian.
   const { items: itemsNinoGratis, plegado: ninoGratisPlegado } = plegarNinoGratisItems(itemsEntrada);
@@ -358,6 +377,43 @@ export function ContratoDocumento({
     const tarifa = tarifaPaquete({ adultos, ninos, baseAdultoCentavos, baseNinoCentavos, adicionales: netos, neto: true });
     return { adultos, ninos, adicionales, tarifa: tarifa.totalCentavos === Math.round(total * 100) ? tarifa : soloTotal("el reparto NETO no cuadra con el total exigible") };
   })() : null;
+  // #461 — reserva de PROGRAMA: el cliente ve UN ítem «Paquete Turístico …» con adultos y niños y sus tarifas en la misma fila (nada de filas técnicas por habitación/categoría ni ítem aparte para el niño).
+  // Solo presentación sobre las líneas guardadas (que no se reescriben); si algo no se puede atribuir con certeza (histórico, noches adicionales, servicios, vuelos…) devuelve null y el documento queda como siempre.
+  const centDoc = (n: unknown) => Math.round(Number(n) * 100);
+  // Hotel + vigencia con noches adicionales: las líneas «Noches adicionales · …» son de precio total y no dicen a quién pertenecen; la FOTO guardada de la estancia sí (por línea:
+  // acomodación, cantidad y PVP unitario). `presentarPaquetePrograma` las atribuye por clase solo si la foto cuadra EXACTO con las líneas guardadas (y con UN grupo de adultos).
+  const esLineaNoche = (it: ContratoItem) => /^Noches adicionales · /.test(it.descripcion ?? "");
+  const nochesDeFoto = (() => {
+    if (!estancia || !alojItemsTotal.length || !alojItemsTotal.every(esLineaNoche)) return null;
+    const fotoNoches = Array.isArray(estancia.noches) ? (estancia.noches as { lineas?: { acomodacion: string; cantidad: number; pvp_unit: number }[] }[]) : [];
+    const lineas = fotoNoches.flatMap((n) => (n.lineas ?? []).map((l) => ({ clase: (l.acomodacion === "nino" ? "nino" : "adulto") as "adulto" | "nino", cantidad: Number(l.cantidad), pvpUnit: Number(l.pvp_unit) })));
+    return { lineas, itemsCentavos: alojItemsTotal.reduce((x, it) => x + centDoc(valorVisibleContratoItem(it)), 0) };
+  })();
+  // #461 — reserva de PROGRAMA: el cliente ve UN ítem «Paquete Turístico …» con adultos y niños (y tarifas por persona cuando se pueden atribuir con certeza); nunca filas técnicas por
+  // habitación/categoría, ítem aparte del niño, noches adicionales ni servicios con su precio propio. Si algo no se puede atribuir: una fila con el total exacto y sin tarifas por persona.
+  // R15-1: presentación EXPLÍCITA de cotización para un Programa (también en impresión/PDF). El contrato real nunca entra aquí.
+  const cotizacionPrograma = esCotizacion && (venta as { tipo_paquete?: string | null }).tipo_paquete === "programa";
+  // #461 (corrección, dic-2026): infantes del paquete — un contrato real los cuenta SIEMPRE de `pasajeros` (`es_infante`, server-side, nunca de lo que mandó el navegador); una cotización de
+  // Programa aún sin convertir no tiene pasajeros reales todavía, así que cae al conteo declarado al cotizar (`infantesProgramaCotizacion`). Nunca se mezclan: si hay pasajeros reales, SON
+  // la fuente (incluso si da 0 — 0 infantes reales es tan válido como 0 declarados).
+  const infantesPrograma = pasajeros.length > 0 ? pasajeros.filter((p) => p.es_infante).length : Math.max(0, Math.trunc(Number(infantesProgramaCotizacion) || 0));
+  // Una línea de servicio marcada «(infante)» (ver `itemsDeServicios`) es la bolsa aparte de la venta de ese servicio para infantes — nunca se infiere por coincidencia de cantidad de pasajeros.
+  const esLineaServicioInfante = (descripcion: string | null | undefined) => !!leerLineaServicio(descripcion ?? "")?.nombre.endsWith(" (infante)");
+  const presentacionPrograma = (!esCotizacion || (venta as { tipo_paquete?: string | null }).tipo_paquete === "programa") && !resumen && !filaPaquete
+    ? presentarPaquetePrograma({
+        tipoPaquete: (venta as { tipo_paquete?: string | null }).tipo_paquete,
+        items: alojPersonasSinNG,
+        servicios: servicioItems.map((it) => ({ centavos: centDoc(valorVisibleContratoItem(it)), pax: leerLineaServicio(it.descripcion ?? "")?.pax ?? null, esInfante: esLineaServicioInfante(it.descripcion) })),
+        hayLineasNoAtribuibles: lineasVuelo.length > 0 || alojPersonasSinNG.length !== alojItemsPorPersona.length || alojItemsTotal.some((it) => !esLineaNoche(it)),
+        noches: nochesDeFoto,
+        hayNoches: alojItemsTotal.length > 0,
+        neto: esNeto,
+        totalCentavos: centDoc(total),
+        evidenciaNeto: evidenciaNetoPrograma ?? null,
+        infantes: infantesPrograma,
+      })
+    : null;
+  const tituloProgramaDoc = tituloPaqueteEditado(tituloPaquete) ?? tituloItemPaquete(ventaTexto.destino, null);
   const anio = new Date().getFullYear();
 
   const tenant = ((venta as { tenant?: string | null }).tenant ?? "mayorista") === "minorista" ? "minorista" : "mayorista";
@@ -448,7 +504,18 @@ export function ContratoDocumento({
       {esCotizacion && logoAliado && <EmisorLinea razonSocial={empresa.razonSocial} nit={empresa.nit} rnt={empresa.rnt} aliado={logoAliado.nombre} />}
 
       {/* ── Estado del contrato (pendiente / confirmado) ─────────── */}
-      {(() => {
+      {cotizacionPrograma ? (() => {
+        const ec = estadoCotizacion?.estado ?? "abierta";
+        const tono = ec === "abierta" ? "border-amber-200 bg-amber-50 text-amber-700" : ec === "convertida" ? "border-green-200 bg-green-50 text-green-700" : "border-red-200 bg-red-50 text-red-700";
+        return (
+          <div className={`border-b px-5 py-2 text-center text-xs font-semibold md:px-8 ${tono}`} data-testid="estado-cotizacion">
+            {ec === "abierta" && <>COTIZACIÓN VIGENTE{vigenciaHasta ? ` hasta el ${formatFechaLarga(vigenciaHasta)}` : ""} — sujeta a disponibilidad y confirmación. No constituye reserva en firme hasta su confirmación.</>}
+            {ec === "vencida" && <>COTIZACIÓN VENCIDA{vigenciaHasta ? ` el ${formatFechaLarga(vigenciaHasta)}` : ""} — solicita una nueva cotización.</>}
+            {ec === "convertida" && <>COTIZACIÓN CONVERTIDA{estadoCotizacion?.numeroContrato ? ` en el contrato ${estadoCotizacion.numeroContrato}` : " en contrato"}.</>}
+            {ec === "descartada" && <>COTIZACIÓN DESCARTADA.</>}
+          </div>
+        );
+      })() : (() => {
         const est = (venta.estado ?? "").toLowerCase();
         // "activo" = contrato creado por el generador manual (dashboard/contratos),
         // que nace ya confirmado (nunca pasa por "pendiente" — ver EstadoVenta.tsx).
@@ -475,7 +542,8 @@ export function ContratoDocumento({
         );
       })()}
 
-      <div className="space-y-7 px-5 py-6 text-sm md:px-8 md:py-7">
+      {/* R15-1: la cotización de un Programa, al imprimir, compacta SOLO los espacios verticales entre bloques (sin tocar el tamaño del texto ni ocultar datos) para que los datos de pago y el pie no queden solos en una 2.ª hoja. */}
+      <div className={`space-y-7 px-5 py-6 text-sm md:px-8 md:py-7${cotizacionPrograma ? " print:space-y-4 print:py-4" : ""}`}>
         {/* ── Cliente ──────────────────────────────────────────── */}
         <section>
           <h2 className="mb-2 break-after-avoid text-sm font-semibold" style={{ color: TITULO }}>
@@ -663,7 +731,7 @@ export function ContratoDocumento({
           )}
           {estancia && (
             <div className="mt-3">
-              <EstanciaContratoBloque estancia={estancia} />
+              <EstanciaContratoBloque estancia={estancia} mostrarImportes={false} />
             </div>
           )}
         </section>
@@ -758,8 +826,19 @@ export function ContratoDocumento({
         <section>
           <div className="break-inside-avoid">
             <h2 className="mb-2 break-after-avoid text-sm font-semibold" style={{ color: TITULO }}>
-              Valores y Pagos
+              {cotizacionPrograma ? "Valor de la cotización" : "Valores y Pagos"}
             </h2>
+            {cotizacionPrograma ? (
+              <div className="mb-3 grid grid-cols-2 gap-2 md:grid-cols-4" data-testid="valores-cotizacion">
+                <div className="break-inside-avoid rounded-lg p-3 text-white" style={{ backgroundColor: PRIMARY }}>
+                  <div className="text-[10px] uppercase opacity-80">Valor cotizado</div>
+                  <div className="text-base font-bold">{importeDocumento(total)}</div>
+                </div>
+                <Pill label="Válida hasta" value={vigenciaHasta ? formatFechaLarga(vigenciaHasta) : "—"} />
+                <Pill label="Estado de la cotización" value={{ abierta: "Vigente", vencida: "Vencida", convertida: "Convertida en contrato", descartada: "Descartada" }[estadoCotizacion?.estado ?? "abierta"]} />
+                <Pill label="Moneda" value={moneda} />
+              </div>
+            ) : (
             <div className="mb-3 grid grid-cols-2 gap-2 md:grid-cols-4">
               <div className="break-inside-avoid rounded-lg p-3 text-white" style={{ backgroundColor: PRIMARY }}>
                 <div className="text-[10px] uppercase opacity-80">
@@ -771,6 +850,7 @@ export function ContratoDocumento({
               <Pill label="Saldo pendiente" value={cobroConvertido ? importeDocumento(saldoDocumento) : importeDocumento(saldo)} />
               <Pill label="Moneda" value={cobroConvertido ? `${moneda} · cobro en ${cobroConvertido.moneda}` : moneda} />
             </div>
+            )}
             {sinDetalleItems && (
               <p className="mb-3 break-inside-avoid text-[11px] text-gray-500">
                 Este contrato no tiene detalle de ítems (registro histórico): el total es el precio de venta registrado, sin desglose.
@@ -786,7 +866,8 @@ export function ContratoDocumento({
               agregada limpia — el detalle por habitación va aparte, debajo
               (sección "Detalle por habitación", regla F.32-34). */}
           {resumen && <ResumenPreciosCliente resumen={resumen} tituloEditado={tituloEditadoResumen} destino={ventaTexto.destino ?? null} />}
-          {alojItemsTotal.length > 0 && !filaPaquete && !resumen && (
+          {presentacionPrograma && <PaqueteProgramaCliente presentacion={presentacionPrograma} titulo={tituloProgramaDoc} moneda={moneda} esNeto={esNeto} />}
+          {alojItemsTotal.length > 0 && !filaPaquete && !resumen && !presentacionPrograma && (
             <div className="mb-3 space-y-2">
               {alojItemsTotal.map((it) => (
                 <div key={it.id} className="flex break-inside-avoid items-center justify-between rounded-lg bg-gray-50 px-3 py-2 text-xs">
@@ -876,7 +957,7 @@ export function ContratoDocumento({
             </div>
           )}
 
-          {alojItemsPorPersona.length > 0 && !filaPaquete && !resumen && (
+          {alojItemsPorPersona.length > 0 && !filaPaquete && !resumen && !presentacionPrograma && (
             <div className="overflow-x-auto">
             <table className="w-full min-w-[520px] border-collapse text-xs">
               <thead className="break-inside-avoid break-after-avoid">
@@ -973,10 +1054,10 @@ export function ContratoDocumento({
           )}
 
           {/* Con el importe ya repartido en las tarifas por pasajero (resumen o fila de paquete) los servicios se explican SIN precio: qué incluyen, cuándo y a quién cubren. */}
-          {servicioItems.length > 0 && (resumen || filaPaquete) && (
+          {servicioItems.length > 0 && (resumen || filaPaquete || presentacionPrograma) && (
             <ServiciosIncluidos servicios={serviciosDeDocumento(servicioItems, resumen, (venta as { pax?: number | null }).pax ?? null, (l) => vinculoPorId.get(l.id)?.pax ?? null)} color={TITULO} />
           )}
-          {servicioItems.length > 0 && !resumen && !filaPaquete && (
+          {servicioItems.length > 0 && !resumen && !filaPaquete && !presentacionPrograma && (
             <div className="mt-3 overflow-x-auto">
               <p className="mb-1 break-after-avoid text-xs font-semibold text-gray-500">Servicios adicionales</p>
               <table className="w-full min-w-[300px] border-collapse text-xs">
@@ -1021,7 +1102,8 @@ export function ContratoDocumento({
               Condiciones de pago
             </h2>
             <div className="overflow-x-auto">
-              <table className="w-full min-w-[520px] border-collapse text-xs">
+              {/* Sin ancho mínimo: en 390 px las columnas se ajustan al contenedor (el «Pago mínimo» NO queda fuera de la vista ni exige deslizar); el contenedor con desplazamiento queda solo como red de seguridad. */}
+              <table className="w-full border-collapse text-xs">
                 <thead className="break-inside-avoid break-after-avoid">
                   <tr className="bg-gray-50 text-left text-gray-500">
                     <th className="border border-gray-200 px-2 py-1">Componente</th>
@@ -1032,7 +1114,7 @@ export function ContratoDocumento({
                 <tbody>
                   {condiciones.filas.map((l) => (
                     <tr key={l.key} className="break-inside-avoid last:break-before-avoid">
-                      <td className="border border-gray-200 px-2 py-1">
+                      <td className="break-words border border-gray-200 px-2 py-1">
                         {l.referencia ?? l.nombreComponente}
                         <div className="text-[10px] text-gray-400">{l.nombreComponente}</div>
                       </td>
@@ -1044,7 +1126,7 @@ export function ContratoDocumento({
                         )}
                       </td>
                       {!confirmado && (
-                        <td className="border border-gray-200 px-2 py-1 font-medium">
+                        <td className="whitespace-nowrap border border-gray-200 px-2 py-1 font-medium">
                           {formatMoneda(l.exigido, l.moneda)}
                         </td>
                       )}
@@ -1080,7 +1162,8 @@ export function ContratoDocumento({
           <p className="break-inside-avoid text-[11px] text-gray-500">Pago mínimo para confirmar: no disponible en este momento; consúltalo con tu asesor.</p>
         )}
 
-        {/* ── Cláusulas ────────────────────────────────────────── */}
+        {/* ── Cláusulas ────────────────────────────────────────── (no en una cotización de Programa: R15-1) */}
+        {!cotizacionPrograma && (
         <section>
           <div className="break-inside-avoid">
             <h2 className="mb-3 break-after-avoid text-center text-sm font-bold uppercase tracking-wide text-gray-700">
@@ -1108,9 +1191,11 @@ export function ContratoDocumento({
             ))}
           </div>
         </section>
+        )}
 
         {/* ── Constancia + Firma ───────────────────────────────── */}
         <section className="break-inside-avoid pt-2 text-xs text-gray-600">
+          {!cotizacionPrograma && (<>
           <p>
             {CONSTANCIA_PREFIJO} {formatFechaLarga(venta.fecha_emision)}.
           </p>
@@ -1144,6 +1229,7 @@ export function ContratoDocumento({
               </div>
             </div>
           </div>
+          </>)}
 
           <div className="mt-6 rounded-lg bg-gray-50 p-3 text-[11px]">
             <div className="font-semibold text-gray-700">Datos de pago</div>

@@ -1,5 +1,6 @@
 // Programas · migración 252 — la Server Action REAL `guardarHoteles` contra PostgreSQL por HTTP (PostgREST propio, sesión `administracion` real con su RLS).
 // SOLO base LOCAL desechable: la lanza supabase/scripts/test_252_programa_hoteles_unicos.sh.
+import { exigirUrlLocalDesechable } from "./support/exigirPostgrestLocalDesechable.mjs";
 import { test, describe, mock, before, beforeEach } from "node:test";
 import assert from "node:assert/strict";
 import { createHmac } from "node:crypto";
@@ -14,6 +15,7 @@ const SECRETO = process.env.PG252_JWT_SECRET ?? "";
 if (!DB || DB === "postgres" || !PGRST || !SECRETO) {
   throw new Error("Faltan PG252_BASE (desechable), PG252_POSTGREST y PG252_JWT_SECRET: usa supabase/scripts/test_252_programa_hoteles_unicos.sh.");
 }
+await exigirUrlLocalDesechable(PGRST, { prefijoVar: "PGRST", secreto: SECRETO });
 
 type ResolveHook = (specifier: string, context: unknown, nextResolve: (specifier: string, context: unknown) => unknown) => unknown;
 const { registerHooks } = nodeModule as unknown as { registerHooks: (hooks: { resolve: ResolveHook }) => void };

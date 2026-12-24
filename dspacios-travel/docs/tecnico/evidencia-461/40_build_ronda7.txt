@@ -1,0 +1,6 @@
+ROUND 7 BUILD (observed)
+BUILD_ID: DXt0wEMEV3S8K0iJJNvui
+fingerprint before build: f6b81d9ec21cc0e93eb39a7467e6dce74fcca74b964f434539f41a411970c76a 1057
+fingerprint after build:  f6b81d9ec21cc0e93eb39a7467e6dce74fcca74b964f434539f41a411970c76a 1057
+npm run build exit 0 (log scratchpad build_r7.log)
+Round-6 build 9gDX7K0yC_Syz8ZsrNqQT / 5add9051... is superseded and NOT evidence for round 7.

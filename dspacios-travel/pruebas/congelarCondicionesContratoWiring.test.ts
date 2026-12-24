@@ -75,7 +75,10 @@ test("reservarProgramaInterno: la SELECT de programas trae las 4 columnas de con
   assert.doesNotMatch(fn, /congelarCondicionesContratoBestEffort\(sb,/, "reservarProgramaInterno llamó al congelado con `sb` (sesión)");
   // PR #409: lo congelado es lo EXIGIBLE: el PVP calculado, o PVP − comisión en una venta B2B a NETO.
   assert.match(fn, /valor:\s*precioExigible/, "el componente de programa no usa el importe exigible real");
-  assert.match(fn, /const precioExigible = planB2B \? planB2B\.precioFinal : precioVenta;/, "precioExigible debe salir del precioVenta calculado (o del plan B2B)");
+  // 355 (ronda de atomicidad): ahora es `let` — el B2B de Programa lo reasigna con el
+  // importe ya validado/autoritativo que devuelve la transacción atómica, en vez de
+  // confiar en el primer cálculo (de antes de bloquear `programas`).
+  assert.match(fn, /(?:const|let) precioExigible = planB2B \? planB2B\.precioFinal : precioVenta;/, "precioExigible debe salir del precioVenta calculado (o del plan B2B)");
 });
 
 test("convertirCotizacionCarrito: congela UNA vez por contrato (grupo), acumulando un componente hotel por cada ítem real", () => {

@@ -4,6 +4,7 @@
 // Hand arithmetic (markup 20 %, hotel double 100.000 p.p./night × 3 nights): hotel 100.000 × 3 / 0,8 = 375.000.
 //   Dinámico: ticket 300.000 with markup → 375.000 → 750.000 p.p. · Empaquetado: ticket 300.000 + TA 20.000 (no markup) = 320.000 → 695.000 p.p.
 //   MSYS_NO_PATHCONV=1 sh supabase/scripts/test_pg_local.sh pg127 plantilla127 PG127 pruebas/cierreGeneralDinEmp127.pg.ts
+import { exigirUrlLocalDesechable } from "./support/exigirPostgrestLocalDesechable.mjs";
 import { test, describe, mock, before } from "node:test";
 import assert from "node:assert/strict";
 import { createHmac } from "node:crypto";
@@ -17,6 +18,7 @@ const DB = process.env.PG127_BASE ?? "";
 const PGRST = process.env.PG127_POSTGREST ?? "";
 const SECRETO = process.env.PG127_JWT_SECRET ?? "";
 if (!CT || !DB || DB === "postgres" || !PGRST || !SECRETO) throw new Error("Faltan PG127_*: usa supabase/scripts/test_pg_local.sh.");
+await exigirUrlLocalDesechable(PGRST, { prefijoVar: "PGRST", secreto: SECRETO });
 
 type ResolveHook = (specifier: string, context: unknown, nextResolve: (specifier: string, context: unknown) => unknown) => unknown;
 const { registerHooks } = nodeModule as unknown as { registerHooks: (hooks: { resolve: ResolveHook }) => void };

@@ -91,7 +91,7 @@ describe("app: una sola puerta de dinero y ninguna escritura directa", () => {
   });
   test("decisión A: reservar/actions.ts no conoce nada de #39 y la vigencia no se tocó", () => {
     const reservar = leer("app/(dashboard)/dashboard/reservar/actions.ts");
-    assert.doesNotMatch(reservar, /economico_rev|_39\b|editar_servicios|creado_por_id/);
+    assert.doesNotMatch(reservar, /economico_rev|_39\b|editar_servicios|creado_por_id(?!: null)/); // #461: el alta de personas de la cotización de Programas pasa `creado_por_id: null` (como el carrito)
     assert.match(leer("app/(dashboard)/dashboard/cotizaciones/[id]/page.tsx"), /editable=\{c\.estado === "abierta" && !salidaPasada\}/);
   });
   test("excepción focal: convertirCotizacion rechaza una manual ANTES del motor, y solo ahí aparece la guarda", () => {

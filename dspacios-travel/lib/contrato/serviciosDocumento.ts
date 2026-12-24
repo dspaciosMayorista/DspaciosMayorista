@@ -51,12 +51,44 @@ export function textoCobertura(c: { cubiertos: number; adultos: number; menores:
   return `${c.cubiertos} de ${c.total} pasajeros${detalle ? ` (${detalle})` : ""}`;
 }
 
+const SUFIJO_INFANTE = " (infante)";
+
+/**
+ * Fusiona el par «{nombre} (infante)» + «{nombre}» que `itemsDeServicios` guarda como DOS ítems cuando la venta de un servicio se pudo separar entre quienes pagan y los infantes: es
+ * la MISMA identidad de servicio partida en dos bolsas para la atribución financiera del paquete (`presentarPaquetePrograma`), nunca dos servicios distintos. El marcador lo produce
+ * ÚNICAMENTE ese helper, siempre como sufijo exacto de la línea hermana con el MISMO nombre base y las MISMAS fechas — por eso solo se funde un PAR verificado (nombre y fecha idénticos),
+ * jamás por una coincidencia de nombre entre servicios realmente distintos. Sin pareja (un histórico con solo la mitad, o un dato incompleto) la línea queda tal cual, con su "(infante)"
+ * visible — nunca se inventa una cobertura fusionada sin la otra mitad real.
+ */
+function fusionarParesInfante<L>(parsed: readonly { l: L; leida: Omit<ServicioDocumento, "cubre"> }[]): { l: L; leida: Omit<ServicioDocumento, "cubre"> }[] {
+  const usados = new Set<number>();
+  const out: { l: L; leida: Omit<ServicioDocumento, "cubre"> }[] = [];
+  const mismaFecha = (a: typeof parsed[number]["leida"], b: typeof parsed[number]["leida"]) => a.fechaIda === b.fechaIda && a.fechaRegreso === b.fechaRegreso;
+  for (let i = 0; i < parsed.length; i++) {
+    if (usados.has(i)) continue;
+    const { l, leida } = parsed[i];
+    const esInfante = leida.nombre.endsWith(SUFIJO_INFANTE);
+    const base = esInfante ? leida.nombre.slice(0, -SUFIJO_INFANTE.length) : leida.nombre;
+    const nombrePareja = esInfante ? base : `${leida.nombre}${SUFIJO_INFANTE}`;
+    const j = parsed.findIndex((x, k) => k !== i && !usados.has(k) && x.leida.nombre === nombrePareja && mismaFecha(x.leida, leida));
+    if (j < 0) { out.push({ l, leida }); continue; }
+    usados.add(j);
+    const otra = parsed[j].leida;
+    const pax = leida.pax == null || otra.pax == null ? null : leida.pax + otra.pax;
+    out.push({ l, leida: { nombre: base, fechaIda: leida.fechaIda, fechaRegreso: leida.fechaRegreso, pax } });
+  }
+  return out;
+}
+
 /** Servicios que muestra la sección, en el orden de la cotización. Líneas que no son de servicio se ignoran. */
 export function serviciosDeDocumento<L extends { descripcion: string }>(lineas: readonly L[], resumen: ResumenPrecios | null, paxTotal: number | null, paxDeLinea?: (l: L) => number | null): ServicioDocumento[] {
-  const out: ServicioDocumento[] = [];
+  const parsed: { l: L; leida: Omit<ServicioDocumento, "cubre"> }[] = [];
   for (const l of lineas) {
     const leida = leerLineaServicio(l.descripcion);
-    if (!leida) continue;
+    if (leida) parsed.push({ l, leida });
+  }
+  const out: ServicioDocumento[] = [];
+  for (const { l, leida } of fusionarParesInfante(parsed)) {
     // Cuando la línea no dice cuántos pasajeros cubre, vale el dato congelado de la cotización (snapshot), si lo hay.
     const s = leida.pax == null ? { ...leida, pax: paxDeLinea?.(l) ?? null } : leida;
     const cob = resumen ? coberturaEnResumen(resumen, s.nombre) : null;

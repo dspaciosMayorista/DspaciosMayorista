@@ -1,0 +1,84 @@
+GoTrue real listo (migraciones propias aplicadas sobre auth)
+PostgREST real listo contra real461_9cb2ba48
+
+### Inicio de sesión real contra GoTrue (contraseña Prueba461!)
+OK    operaciones.461@t461.test: HTTP 200, sub = 46100000-0000-4000-8000-000000000001, JWT firmado por GoTrue (rol authenticated)
+OK    admin.min.461@t461.test: HTTP 200, sub = 46100000-0000-4000-8000-000000000002, JWT firmado por GoTrue (rol authenticated)
+OK    gerencia.461@t461.test: HTTP 200, sub = 46100000-0000-4000-8000-000000000003, JWT firmado por GoTrue (rol authenticated)
+OK    contraseña equivocada → rechazada por GoTrue (HTTP 400)
+OK    las 3 cuentas tienen su identidad de correo en auth.identities (creadas por la semilla)
+OK    la fila de usuarios de cada cuenta está activa y con rol
+next start (build R3N96Ka4YckUvtfHqLN65) en :3461
+
+### Inicio de sesión por la pantalla /login (GoTrue real, sin cookie fabricada)
+OK    contraseña equivocada en la pantalla → se queda en /login
+OK    operaciones.461 entra por la pantalla (ruta tras el login: /dashboard)
+OK    la pasarela registró el POST /auth/v1/token = 200 de GoTrue real
+
+### Script de cuentas del portal: primera corrida (crea) y segunda (idempotente)
+OK    1.ª corrida: crea las dos cuentas (agencia y freelance)
+OK    las cuentas existentes de la semilla (operaciones.461) NO se tocaron (contraseña y fecha intactas)
+OK    2.ª corrida: informa EXISTE para ambas y no crea nada
+OK    2.ª corrida: ni la contraseña ni ninguna fila cambió
+OK    una cuenta existente con la contraseña del revisor NO se reinicia
+OK    agencia.461@t461.test: rol agencia, tenant mayorista, activa, enlazada al aliado 46101 ([461] Agencia Aurora)
+OK    agencia.461@t461.test: inicio de sesión REAL contra GoTrue = 200
+OK    agencia.461@t461.test: una contraseña equivocada se rechaza (400)
+OK    freelance.461@t461.test: rol freelance, tenant mayorista, activa, enlazada al aliado 46102 ([461] Freelance Brisa)
+OK    freelance.461@t461.test: inicio de sesión REAL contra GoTrue = 200
+OK    freelance.461@t461.test: una contraseña equivocada se rechaza (400)
+
+### Alcance OBSERVADO del portal (nada se da por soportado sin verlo)
+OK    agencia.461@t461.test entra por la pantalla /login y aterriza en el portal (/portal/b2b)
+OK    [agencia · escritorio] inicio del portal: abre sin desborde (/portal/b2b, 0 px)
+OK    [agencia · escritorio] programa por SALIDA: abre sin desborde (/portal/b2b/programas/46120, 0 px)
+OK    [agencia · escritorio] programa por CATEGORÍA: abre sin desborde (/portal/b2b/programas/46126, 0 px)
+OK    [agencia · escritorio] programa HOTEL + VIGENCIA: abre sin desborde (/portal/b2b/programas/46122, 0 px)
+OK    [agencia · escritorio] cotizaciones: abre sin desborde (/portal/b2b/cotizaciones, 0 px)
+OK    [agencia · escritorio] ventas: abre sin desborde (/portal/b2b/ventas, 0 px)
+OK    [agencia · escritorio] cartera: abre sin desborde (/portal/b2b/cartera, 0 px)
+OK    [agencia · escritorio] documentos: abre sin desborde (/portal/b2b/documentos, 0 px)
+OK    [agencia · escritorio] reservar programa (formulario INTERNO): un aliado NO entra al montaje interno (→ /portal/b2b)
+OK    [agencia · escritorio] montaje de programas (INTERNO): un aliado NO entra al montaje interno (→ /portal/b2b)
+OK    [agencia · movil] inicio del portal: abre sin desborde (/portal/b2b, 0 px)
+OK    [agencia · movil] programa por SALIDA: abre sin desborde (/portal/b2b/programas/46120, 0 px)
+OK    freelance.461@t461.test entra por la pantalla /login y aterriza en el portal (/portal/b2b)
+OK    [freelance · escritorio] inicio del portal: abre sin desborde (/portal/b2b, 0 px)
+OK    [freelance · escritorio] programa por SALIDA: abre sin desborde (/portal/b2b/programas/46120, 0 px)
+OK    [freelance · escritorio] programa por CATEGORÍA: abre sin desborde (/portal/b2b/programas/46126, 0 px)
+OK    [freelance · escritorio] programa HOTEL + VIGENCIA: abre sin desborde (/portal/b2b/programas/46122, 0 px)
+OK    [freelance · escritorio] cotizaciones: abre sin desborde (/portal/b2b/cotizaciones, 0 px)
+OK    [freelance · escritorio] ventas: abre sin desborde (/portal/b2b/ventas, 0 px)
+OK    [freelance · escritorio] cartera: abre sin desborde (/portal/b2b/cartera, 0 px)
+OK    [freelance · escritorio] documentos: abre sin desborde (/portal/b2b/documentos, 0 px)
+OK    [freelance · escritorio] reservar programa (formulario INTERNO): un aliado NO entra al montaje interno (→ /portal/b2b)
+OK    [freelance · escritorio] montaje de programas (INTERNO): un aliado NO entra al montaje interno (→ /portal/b2b)
+OK    [freelance · movil] inicio del portal: abre sin desborde (/portal/b2b, 0 px)
+OK    [freelance · movil] programa por SALIDA: abre sin desborde (/portal/b2b/programas/46120, 0 px)
+agencia · escritorio · inicio del portal (/portal/b2b) → /portal/b2b · [ [461] Agencia Aurora (portal) Agencia · Agencia Junior Contraseña Cerrar sesión Explora el tarifario y cotiza Panel del aliado Agencia Junior · Comisión 12% s
+agencia · escritorio · programa por SALIDA (/portal/b2b/programas/46120) → /portal/b2b/programas/46120 · [ [461] Agencia Aurora (portal) Agencia · Aliado Cerrar sesión Explora el tarifario y cotiza Comisión del programa No hay comisión B2B configurada para este pro
+agencia · escritorio · programa por CATEGORÍA (/portal/b2b/programas/46126) → /portal/b2b/programas/46126 · [ [461] Agencia Aurora (portal) Agencia · Aliado Cerrar sesión Explora el tarifario y cotiza Comisión del programa No hay comisión B2B configurada para este pro
+agencia · escritorio · programa HOTEL + VIGENCIA (/portal/b2b/programas/46122) → /portal/b2b/programas/46122 · [ [461] Agencia Aurora (portal) Agencia · Aliado Cerrar sesión Explora el tarifario y cotiza Comisión del programa No hay comisión B2B configurada para este pro
+agencia · escritorio · cotizaciones (/portal/b2b/cotizaciones) → /portal/b2b/cotizaciones · [ [461] Agencia Aurora (portal) Agencia · Aliado Contraseña Cerrar sesión Explora el tarifario y cotiza Cotizaciones Directas: las generaste tú desde el tarifar
+agencia · escritorio · ventas (/portal/b2b/ventas) → /portal/b2b/ventas · [ [461] Agencia Aurora (portal) Agencia · Aliado Contraseña Cerrar sesión Explora el tarifario y cotiza Mis ventas Directas: contratos que generaste tú. Asistid
+agencia · escritorio · cartera (/portal/b2b/cartera) → /portal/b2b/cartera · [ [461] Agencia Aurora (portal) Agencia · Aliado Contraseña Cerrar sesión Explora el tarifario y cotiza Cartera Valor, pagos y saldo de tus contratos, en la mon
+agencia · escritorio · documentos (/portal/b2b/documentos) → /portal/b2b/documentos · [ [461] Agencia Aurora (portal) Agencia · Aliado Contraseña Cerrar sesión Explora el tarifario y cotiza Documentos Solo se enlazan los documentos que existen. L
+agencia · escritorio · reservar programa (formulario INTERNO) (/dashboard/reservar/programa/46120) → /portal/b2b · [ [461] Agencia Aurora (portal) Agencia · Agencia Junior Contraseña Cerrar sesión Explora el tarifario y cotiza Panel del aliado Agencia Junior · Comisión 12% s
+agencia · escritorio · montaje de programas (INTERNO) (/dashboard/producto/programas) → /portal/b2b · [ [461] Agencia Aurora (portal) Agencia · Agencia Junior Contraseña Cerrar sesión Explora el tarifario y cotiza Panel del aliado Agencia Junior · Comisión 12% s
+agencia · movil · inicio del portal (/portal/b2b) → /portal/b2b · Inicio Cotiz. Ventas Clientes Cartera Docs. Agentes [ [461] Agencia Aurora (portal) Agencia · Agencia Junior Contraseña Cerrar sesión Explora el tarifario y cot
+agencia · movil · programa por SALIDA (/portal/b2b/programas/46120) → /portal/b2b/programas/46120 · [ [461] Agencia Aurora (portal) Agencia · Aliado Cerrar sesión Explora el tarifario y cotiza Comisión del programa No hay comisión B2B configurada para este pro
+freelance · escritorio · inicio del portal (/portal/b2b) → /portal/b2b · [ [461] Freelance Brisa (portal) Freelance · Freelance Junior Contraseña Cerrar sesión Explora el tarifario y cotiza Panel del aliado Freelance Junior · Comisió
+freelance · escritorio · programa por SALIDA (/portal/b2b/programas/46120) → /portal/b2b/programas/46120 · [ [461] Freelance Brisa (portal) Freelance · Aliado Cerrar sesión Explora el tarifario y cotiza Comisión del programa No hay comisión B2B configurada para este 
+freelance · escritorio · programa por CATEGORÍA (/portal/b2b/programas/46126) → /portal/b2b/programas/46126 · [ [461] Freelance Brisa (portal) Freelance · Aliado Cerrar sesión Explora el tarifario y cotiza Comisión del programa No hay comisión B2B configurada para este 
+freelance · escritorio · programa HOTEL + VIGENCIA (/portal/b2b/programas/46122) → /portal/b2b/programas/46122 · [ [461] Freelance Brisa (portal) Freelance · Aliado Cerrar sesión Explora el tarifario y cotiza Comisión del programa No hay comisión B2B configurada para este 
+freelance · escritorio · cotizaciones (/portal/b2b/cotizaciones) → /portal/b2b/cotizaciones · [ [461] Freelance Brisa (portal) Freelance · Aliado Contraseña Cerrar sesión Explora el tarifario y cotiza Cotizaciones Directas: las generaste tú desde el tari
+freelance · escritorio · ventas (/portal/b2b/ventas) → /portal/b2b/ventas · [ [461] Freelance Brisa (portal) Freelance · Aliado Contraseña Cerrar sesión Explora el tarifario y cotiza Mis ventas Directas: contratos que generaste tú. Asis
+freelance · escritorio · cartera (/portal/b2b/cartera) → /portal/b2b/cartera · [ [461] Freelance Brisa (portal) Freelance · Aliado Contraseña Cerrar sesión Explora el tarifario y cotiza Cartera Valor, pagos y saldo de tus contratos, en la 
+freelance · escritorio · documentos (/portal/b2b/documentos) → /portal/b2b/documentos · [ [461] Freelance Brisa (portal) Freelance · Aliado Contraseña Cerrar sesión Explora el tarifario y cotiza Documentos Solo se enlazan los documentos que existen
+freelance · escritorio · reservar programa (formulario INTERNO) (/dashboard/reservar/programa/46120) → /portal/b2b · [ [461] Freelance Brisa (portal) Freelance · Freelance Junior Contraseña Cerrar sesión Explora el tarifario y cotiza Panel del aliado Freelance Junior · Comisió
+freelance · escritorio · montaje de programas (INTERNO) (/dashboard/producto/programas) → /portal/b2b · [ [461] Freelance Brisa (portal) Freelance · Freelance Junior Contraseña Cerrar sesión Explora el tarifario y cotiza Panel del aliado Freelance Junior · Comisió
+freelance · movil · inicio del portal (/portal/b2b) → /portal/b2b · Inicio Cotiz. Ventas Clientes Cartera Docs. [ [461] Freelance Brisa (portal) Freelance · Freelance Junior Contraseña Cerrar sesión Explora el tarifario y cotiza
+freelance · movil · programa por SALIDA (/portal/b2b/programas/46120) → /portal/b2b/programas/46120 · [ [461] Freelance Brisa (portal) Freelance · Aliado Cerrar sesión Explora el tarifario y cotiza Comisión del programa No hay comisión B2B configurada para este 
+RED DEL NAVEGADOR: 1765 peticiones, 2389 KiB, 0 fallidas; pasarela (Auth+REST): 1541 peticiones
+pasarela por ruta (top): GET /rest/v1/usuarios×574 · GET /auth/v1/user×574 · GET /rest/v1/aliados_b2b×70 · GET /rest/v1/ventas×50 · GET /rest/v1/cotizaciones×36 · GET /rest/v1/config_sitio×24 · GET /rest/v1/abonos×24 · GET /rest/v1/comision_b2b_revision×22
+=== 46 comprobaciones, 0 fallo(s)

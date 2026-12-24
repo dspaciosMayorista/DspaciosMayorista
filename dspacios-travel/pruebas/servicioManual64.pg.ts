@@ -2,6 +2,7 @@
 //   convertirCotizacionCarrito (SIN simulaciones de dinero) → PostgREST propio → ventas / contrato_items / contrato_vuelos / registrar_financiero_contrato.
 // Lo ÚNICO simulado: el motor de PRECIOS del hotel (computarReserva) y la sesión (auth.getUser), igual que carritoCostoUsd236.pg.ts.
 // SOLO base LOCAL desechable; no corre en `npm run test:*`: la lanza supabase/scripts/test_64_servicio_manual.sh. Nada habla con Supabase remoto.
+import { exigirUrlLocalDesechable } from "./support/exigirPostgrestLocalDesechable.mjs";
 import { test, describe, mock, before, beforeEach } from "node:test";
 import assert from "node:assert/strict";
 import { createHmac } from "node:crypto";
@@ -17,6 +18,7 @@ const SECRETO = process.env.PG64_JWT_SECRET ?? "";
 if (!DB || DB === "postgres" || !PGRST || !SECRETO) {
   throw new Error("Faltan PG64_BASE (desechable), PG64_POSTGREST y PG64_JWT_SECRET: usa supabase/scripts/test_64_servicio_manual.sh.");
 }
+await exigirUrlLocalDesechable(PGRST, { prefijoVar: "PGRST", secreto: SECRETO });
 
 // ── "server-only" y "next/cache" como módulos mínimos (mismo patrón que auditoria90H.test.ts) ──
 type ResolveHook = (specifier: string, context: unknown, nextResolve: (specifier: string, context: unknown) => unknown) => unknown;

@@ -1,0 +1,12 @@
+ROUND 9 — resource measurements (observed)
+Free physical memory (sampled): 3.6–3.9 GB of 15.2 GB before each foreground run; the series ran in the FOREGROUND (≤ 10 min per call) after the background reaper stopped two background runs.
+  servicios: RED DEL NAVEGADOR: 3418 peticiones, 4409 KiB, 0 fallidas; pasarela (Auth+REST): 5149 peticiones
+  servicios_fallo: RED DEL NAVEGADOR: 132 peticiones, 685 KiB, 0 fallidas; pasarela (Auth+REST): 132 peticiones
+  estructuras: RED DEL NAVEGADOR: 2174 peticiones, 3110 KiB, 0 fallidas; pasarela (Auth+REST): 3434 peticiones
+  editores: RED DEL NAVEGADOR: 1536 peticiones, 2766 KiB, 0 fallidas; pasarela (Auth+REST): 2672 peticiones
+  documento: RED DEL NAVEGADOR: 1082 peticiones, 2010 KiB, 0 fallidas; pasarela (Auth+REST): 1853 peticiones
+  nino: RED DEL NAVEGADOR: 674 peticiones, 1497 KiB, 0 fallidas; pasarela (Auth+REST): 1074 peticiones
+  recorrer: RED DEL NAVEGADOR: 672 peticiones, 1481 KiB, 0 fallidas; pasarela (Auth+REST): 1023 peticiones
+  A_fallo_inyectado: RED DEL NAVEGADOR: 546 peticiones, 1356 KiB, 0 fallidas; pasarela (Auth+REST): 1012 peticiones
+  B_sin_363: RED DEL NAVEGADOR: 473 peticiones, 1010 KiB, 0 fallidas; pasarela (Auth+REST): 521 peticiones
+  portal: RED DEL NAVEGADOR: 1765 peticiones, 2389 KiB, 0 fallidas; pasarela (Auth+REST): 1541 peticiones

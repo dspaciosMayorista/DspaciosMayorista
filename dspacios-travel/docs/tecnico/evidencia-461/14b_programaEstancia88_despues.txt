@@ -1,0 +1,19 @@
+PUERTA 2 — después de la corrección (árbol de trabajo actual, mismos flags)
+  ✔ #461: un menor con CC se rechaza ANTES de numerar: mensaje accionable, ninguna escritura y ningún número consumido; corregido a RC, reserva
+  ✔ 0 noches: sin desglose de noches; el total es el de la base
+  ✔ B2B en modo hotel/vigencia con % del proveedor > 0 y SIN tarifa de proveedor: la vista previa se bloquea con el aviso de base verificable y no se crea nada
+  ✔ B2B: sin modalidad elegida no se genera; elegir PVP o NETO muestra base comisionable, impuesto, % y comisión, y NETO cambia el total exigible
+  ✔ USD sin TRM de costos: avisa y no envía; con itinerario incompleto y noches adicionales tampoco
+  ✔ cambiar el hotel, los servicios o la acomodación recalcula; servicios regulares usan otra base
+  ✔ copiar datos del cliente: solo UN pasajero a la vez; los demás quedan inhabilitados y deshacer los habilita
+  ✔ fecha fuera de toda vigencia o noche sin tarifa: avisa con la fecha y no deja enviar
+  ✔ lo que se confirma es el total mostrado: la reserva queda con ese importe, la foto del contrato y una sola CxP
+  ✔ muestra las fechas exactas, la vigencia y el valor de cada noche, el itinerario con el día libre y el total
+  ✔ recorrido #409 con un hotel de máximo 2 por habitación: el editor no guarda Triple, la ficha pública no publica filas antiguas y la reserva rechaza antes de numerar
+  ✔ si el programa tiene días y noches incoherentes: avisa y no deja enviar
+  ✔ si la tarifa cambia entre la vista previa y la confirmación: aviso, nada se crea y solo aceptar el nuevo importe reserva
+  ✔ un programa de los modos de siempre (sin hoteles) no muestra nada de esto
+ℹ fail 0
+ℹ pass 14
+ℹ tests 14
+✔ formulario de reserva · programa por hotel y vigencia

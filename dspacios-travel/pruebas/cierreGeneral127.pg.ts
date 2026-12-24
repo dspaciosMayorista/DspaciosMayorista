@@ -10,6 +10,7 @@
 //   Porción hotel (no flight): ALTA 100.000/night → 375.000 · BAJA 60.000/night (inside the closure) → 225.000
 //
 // SOLO base LOCAL desechable:  MSYS_NO_PATHCONV=1 sh supabase/scripts/test_pg_local.sh pg127 plantilla127 PG127 pruebas/cierreGeneral127.pg.ts
+import { exigirUrlLocalDesechable } from "./support/exigirPostgrestLocalDesechable.mjs";
 import { test, describe, mock, before } from "node:test";
 import assert from "node:assert/strict";
 import { createHmac } from "node:crypto";
@@ -23,6 +24,7 @@ const DB = process.env.PG127_BASE ?? "";
 const PGRST = process.env.PG127_POSTGREST ?? "";
 const SECRETO = process.env.PG127_JWT_SECRET ?? "";
 if (!DB || DB === "postgres" || !PGRST || !SECRETO) throw new Error("Faltan PG127_BASE (desechable), PG127_POSTGREST y PG127_JWT_SECRET: usa supabase/scripts/test_pg_local.sh.");
+await exigirUrlLocalDesechable(PGRST, { prefijoVar: "PGRST", secreto: SECRETO });
 
 type ResolveHook = (specifier: string, context: unknown, nextResolve: (specifier: string, context: unknown) => unknown) => unknown;
 const { registerHooks } = nodeModule as unknown as { registerHooks: (hooks: { resolve: ResolveHook }) => void };

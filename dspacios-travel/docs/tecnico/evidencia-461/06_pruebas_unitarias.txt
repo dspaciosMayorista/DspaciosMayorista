@@ -1,0 +1,7 @@
+Pruebas unitarias AFECTADAS por esta ronda (no se repite la suite completa: la de la ronda anterior, 10.897 pruebas con 29 fallos idénticos por nombre a la base, no cambia):
+archivos: programaEtiquetas461 (nuevo), categoriaMatrizReserva461, cotizacionAsistidaB2B102.wiring, pasajeroAccionesInfanteAuto.wiring, pasajerosChdInf.wiring, buscarTitular40, copiaTitular409, comisionB2BPrograma355, programaReservaPrecio57
+ℹ tests 170
+ℹ pass 170
+ℹ fail 0
+tsc: 'next build' tipó el proyecto completo sin errores (BUILD rc=0)
+eslint (5 archivos tocados): 1 error PRE-EXISTENTE react-hooks/set-state-in-effect en ProgramaReservaForm.tsx (efecto de vista previa de términos, no está en este diff)

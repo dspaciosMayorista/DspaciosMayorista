@@ -4,6 +4,7 @@
 // a replay of the same operation id does not create a second payment, and the minimum-payment confirmation still happens inside the same operation.
 // Contract seeded directly in SQL (COP, 1.000.000, pending, no frozen conditions → the historical 30 % minimum applies). Only the session and next/cache are replaced.
 //   MSYS_NO_PATHCONV=1 sh supabase/scripts/test_pg_local.sh pgb2b plantilla_rel2_final PG313 pruebas/abonoReplayCodigoViejo313.pg.ts
+import { exigirUrlLocalDesechable } from "./support/exigirPostgrestLocalDesechable.mjs";
 import { test, describe, mock, before } from "node:test";
 import assert from "node:assert/strict";
 import { createHmac, randomUUID } from "node:crypto";
@@ -16,6 +17,7 @@ const DB = process.env.PG313_BASE ?? "";
 const PGRST = process.env.PG313_POSTGREST ?? "";
 const SECRETO = process.env.PG313_JWT_SECRET ?? "";
 if (!DB || DB === "postgres" || !PGRST || !SECRETO) throw new Error("Faltan PG313_BASE (desechable), PG313_POSTGREST y PG313_JWT_SECRET: usa supabase/scripts/test_pg_local.sh.");
+await exigirUrlLocalDesechable(PGRST, { prefijoVar: "PGRST", secreto: SECRETO });
 
 type ResolveHook = (specifier: string, context: unknown, nextResolve: (specifier: string, context: unknown) => unknown) => unknown;
 const { registerHooks } = nodeModule as unknown as { registerHooks: (hooks: { resolve: ResolveHook }) => void };

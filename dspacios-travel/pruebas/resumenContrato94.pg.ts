@@ -1,6 +1,7 @@
 // #94 — conversión REAL del carrito contra PostgreSQL + PostgREST locales: el resumen de precios por pasajero llega al contrato (migración 304),
 // fallo de guardado con reintento, histórico sin snapshot e inconsistencias. Lo ÚNICO simulado: la sesión (auth.getUser) y la numeración (RPC real).
 // SOLO base LOCAL desechable. La lanza supabase/scripts/test_304_conversion_resumen.sh.
+import { exigirUrlLocalDesechable } from "./support/exigirPostgrestLocalDesechable.mjs";
 import { test, describe, mock, before } from "node:test";
 import assert from "node:assert/strict";
 import { createHmac, createHash } from "node:crypto";
@@ -15,6 +16,7 @@ const DB = process.env.PG94_BASE ?? "";
 const PGRST = process.env.PG94_POSTGREST ?? "";
 const SECRETO = process.env.PG94_JWT_SECRET ?? "";
 if (!CT || !DB || DB === "postgres" || !PGRST || !SECRETO) throw new Error("Faltan PG94_*: usa supabase/scripts/test_304_conversion_resumen.sh.");
+await exigirUrlLocalDesechable(PGRST, { prefijoVar: "PGRST", secreto: SECRETO });
 
 type ResolveHook = (specifier: string, context: unknown, nextResolve: (specifier: string, context: unknown) => unknown) => unknown;
 const { registerHooks } = nodeModule as unknown as { registerHooks: (hooks: { resolve: ResolveHook }) => void };

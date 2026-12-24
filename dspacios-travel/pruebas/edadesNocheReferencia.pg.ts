@@ -3,6 +3,7 @@
 // Lo ÚNICO simulado: la sesión (auth.getUser) y efectos laterales ajenos. Las acciones de hoteles se ejecutan con un cliente de servicio SOLO para saltar la RLS de catálogos
 // (que exige un contexto de agencia de sesión, ya cubierta por otras pruebas): la validación de edades que se prueba es la de la acción real.
 // SOLO base LOCAL desechable. No corre en `npm run test:*`: se lanza con supabase/scripts/test_pg_local.sh (prefijo PG102; ver la cabecera de edadesHotelUnidadU1.pg.ts para el comando).
+import { exigirUrlLocalDesechable } from "./support/exigirPostgrestLocalDesechable.mjs";
 import { test, describe, mock, before, after } from "node:test";
 import assert from "node:assert/strict";
 import { createHmac } from "node:crypto";
@@ -17,6 +18,7 @@ const SECRETO = process.env.PG102_JWT_SECRET ?? "";
 if (!DB || DB === "postgres" || !PGRST || !SECRETO) {
   throw new Error("Faltan PG102_BASE (desechable), PG102_POSTGREST y PG102_JWT_SECRET: usa supabase/scripts/test_pg_local.sh (prefijo PG102).");
 }
+await exigirUrlLocalDesechable(PGRST, { prefijoVar: "PGRST", secreto: SECRETO });
 
 type ResolveHook = (specifier: string, context: unknown, nextResolve: (specifier: string, context: unknown) => unknown) => unknown;
 const { registerHooks } = nodeModule as unknown as { registerHooks: (hooks: { resolve: ResolveHook }) => void };

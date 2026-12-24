@@ -1,0 +1,86 @@
+NOTICE:  database "c366r7" does not exist, skipping
+
+== 1. PREFLIGHT 366 sobre plantilla + 364 + 365 (aún sin 366) ==
+aplicada 364
+aplicada 365
+-- postcheck_364 / 365 (antes de la 366)
+1|las 5 columnas pvp_proveedor_* existen en programa_salidas (numeric(15,2))|5|5|OK
+2|existe el CHECK de no negativos|presente|presente|OK
+3|la función conserva su firma y entiende modoPrecioProveedor|sí|sí|OK
+4|permisos: authenticated ejecuta; anon y public no|authenticated=true anon=false|authenticated=true anon=false|OK
+5|INFO: salidas en precio de venta que además conservan neto/tarifa (por diseño desde la 366; no es un fallo)|0|cualquiera|OK
+99|VEREDICTO GLOBAL|0 control(es) fallan|0|364 CORRECTA
+1|las 5 columnas pvp_proveedor_* existen en CADA tabla (hotel y noches), numeric(15,2)|10|10|OK
+2|existen los CHECK de no negativos de ambas tablas|2|2|OK
+3|el CHECK de noches admite precio de venta (alguno de los 10 valores)|sí|sí|OK
+4|guardar_programa_hoteles conserva su firma y guarda pvp_proveedor_*|sí|sí|OK
+5|existe la envoltura atómica con la regla (% explícito obligatorio)|sí|sí|OK
+6|permisos: authenticated ejecuta ambas; anon no|authenticated=true anon=false|authenticated=true anon=false|OK
+7|INFO: filas que conservan AMBOS juegos (por diseño desde la 366; no es un fallo)|0|cualquiera|OK
+99|VEREDICTO GLOBAL|0 control(es) fallan|0|365 CORRECTA
+-- preflight_366
+1|la función de la matriz por categoría (360) existe|presente|presente|OK
+2|guardar_programa_salidas (364) existe y la 364 está aplicada (5 columnas pvp_proveedor_*)|presente|presente|OK
+3|la envoltura de hotel (365) existe|presente|presente|OK
+4|HISTORIAL: ¿la 366 ya está aplicada?|no aplicada|no aplicada|OK
+99|VEREDICTO GLOBAL|0 control(es) bloqueante(s) fallan|0|LISTA PARA APLICAR
+
+== 2. TEST 366 SIN la 366 (debe FALLAR) ==
+psql:<stdin>:96: NOTICE:  FALLO C3
+psql:<stdin>:96: NOTICE:  OK    V1: sin % de comisión explícito se sigue rechazando
+psql:<stdin>:96: NOTICE:  OK    V2: salidas: sin % de comisión explícito se sigue rechazando
+psql:<stdin>:96: NOTICE:  TEST 366: 8 FALLO(S)
+
+== 3. APLICAR 366 (ON_ERROR_STOP) ==
+20260601000366 aplicada sin errores
+
+== 4. POSTCHECK 364 / 365 / 366 ==
+1|las 5 columnas pvp_proveedor_* existen en programa_salidas (numeric(15,2))|5|5|OK
+2|existe el CHECK de no negativos|presente|presente|OK
+3|la función conserva su firma y entiende modoPrecioProveedor|sí|sí|OK
+4|permisos: authenticated ejecuta; anon y public no|authenticated=true anon=false|authenticated=true anon=false|OK
+5|INFO: salidas en precio de venta que además conservan neto/tarifa (por diseño desde la 366; no es un fallo)|0|cualquiera|OK
+99|VEREDICTO GLOBAL|0 control(es) fallan|0|364 CORRECTA
+1|las 5 columnas pvp_proveedor_* existen en CADA tabla (hotel y noches), numeric(15,2)|10|10|OK
+2|existen los CHECK de no negativos de ambas tablas|2|2|OK
+3|el CHECK de noches admite precio de venta (alguno de los 10 valores)|sí|sí|OK
+4|guardar_programa_hoteles conserva su firma y guarda pvp_proveedor_*|sí|sí|OK
+5|existe la envoltura atómica con la regla (% explícito obligatorio)|sí|sí|OK
+6|permisos: authenticated ejecuta ambas; anon no|authenticated=true anon=false|authenticated=true anon=false|OK
+7|INFO: filas que conservan AMBOS juegos (por diseño desde la 366; no es un fallo)|0|cualquiera|OK
+99|VEREDICTO GLOBAL|0 control(es) fallan|0|365 CORRECTA
+1|categoría: la función conserva ambos juegos (marca 366 y ya no anula neto/pvp según la modalidad)|sí|sí|OK
+2|salidas: la función conserva ambos juegos (marca 366 y ya no anula neto/tarifa/impuesto con v_pvp)|sí|sí|OK
+3|hotel: la envoltura ya no anula netos ni precios de venta de la estancia y las noches|sí|sí|OK
+4|permisos: authenticated ejecuta las tres; anon no|authenticated=true anon=false|authenticated=true anon=false|OK
+5|INFO: filas que hoy guardan AMBOS juegos (por diseño tras la 366; no es un fallo)|0|cualquiera|OK
+99|VEREDICTO GLOBAL|0 control(es) fallan|0|366 CORRECTA
+
+== 5. TEST 366 CON la 366 (debe pasar) + tests 364 y 365 ==
+psql:<stdin>:96: NOTICE:  OK    V1: sin % de comisión explícito se sigue rechazando
+psql:<stdin>:96: NOTICE:  OK    V2: salidas: sin % de comisión explícito se sigue rechazando
+psql:<stdin>:96: NOTICE:  TEST 366: TODO OK
+psql:<stdin>:73: NOTICE:  OK    5: ningún otro programa cambió de modalidad
+psql:<stdin>:73: NOTICE:  TEST 364: TODO OK
+psql:<stdin>:64: NOTICE:  OK    5: otro programa intacto
+psql:<stdin>:64: NOTICE:  TEST 365: TODO OK
+
+== 6. PREFLIGHT 366 otra vez (debe decir YA APLICADA) y RE-APLICAR ==
+4|HISTORIAL: ¿la 366 ya está aplicada?|YA APLICADA|no aplicada|REVISAR
+99|VEREDICTO GLOBAL|0 control(es) bloqueante(s) fallan|0|YA APLICADA (no repetir)
+366 re-aplicada sin errores
+99|VEREDICTO GLOBAL|0 control(es) fallan|0|366 CORRECTA
+
+== 7. ROLLBACK 366 ==
+rollback 366 ejecutado
+5|INFO: filas que hoy guardan AMBOS juegos (por diseño tras la 366; no es un fallo)|0|cualquiera|OK
+99|VEREDICTO GLOBAL|3 control(es) fallan|0|366 CON FALLAS
+-- tras el rollback, el test de conservación vuelve a FALLAR (comportamiento anterior restaurado):
+psql:<stdin>:96: NOTICE:  OK    V2: salidas: sin % de comisión explícito se sigue rechazando
+psql:<stdin>:96: NOTICE:  TEST 366: 8 FALLO(S)
+-- tests 364/365 con el comportamiento anterior no se re-ejecutan (sus aserciones son las de la 366)
+
+== 8. RE-APLICAR 366 después del rollback ==
+366 aplicada de nuevo
+99|VEREDICTO GLOBAL|0 control(es) fallan|0|366 CORRECTA
+psql:<stdin>:96: NOTICE:  TEST 366: TODO OK

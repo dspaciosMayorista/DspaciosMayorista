@@ -2,6 +2,7 @@
 // Ejemplo del dueño: USD 1.000; COP 1.230.000 a 4.100 = USD 300; COP 2.940.000 a 4.200 = USD 700; saldo 0; COP cobrado real 4.170.000.
 // Solo se simulan el motor de PRECIOS y la cookie/sesión; reglas de dinero, RLS, RPC y triggers son las reales.
 // SOLO base LOCAL desechable:  MSYS_NO_PATHCONV=1 sh supabase/scripts/test_pg_local.sh pg304 plantilla304 PG126 pruebas/pagoUsdTrm126.pg.ts supabase/migrations/20260601000303_*.sql … 313_*.sql
+import { exigirUrlLocalDesechable } from "./support/exigirPostgrestLocalDesechable.mjs";
 import { test, describe, mock, before } from "node:test";
 import assert from "node:assert/strict";
 import { createHmac, randomUUID } from "node:crypto";
@@ -15,6 +16,7 @@ const DB = process.env.PG126_BASE ?? "";
 const PGRST = process.env.PG126_POSTGREST ?? "";
 const SECRETO = process.env.PG126_JWT_SECRET ?? "";
 if (!DB || DB === "postgres" || !PGRST || !SECRETO) throw new Error("Faltan PG126_BASE (desechable), PG126_POSTGREST y PG126_JWT_SECRET: usa supabase/scripts/test_pg_local.sh.");
+await exigirUrlLocalDesechable(PGRST, { prefijoVar: "PGRST", secreto: SECRETO });
 
 type ResolveHook = (specifier: string, context: unknown, nextResolve: (specifier: string, context: unknown) => unknown) => unknown;
 const { registerHooks } = nodeModule as unknown as { registerHooks: (hooks: { resolve: ResolveHook }) => void };

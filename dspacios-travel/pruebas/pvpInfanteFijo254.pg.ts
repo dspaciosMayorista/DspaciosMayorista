@@ -5,6 +5,7 @@
 // la numeración (RPC real) y dos efectos laterales ajenos (congelar condiciones, contexto de cotización).
 //
 // SOLO base LOCAL desechable. No corre en `npm run test:*`: la lanza supabase/scripts/test_254_app_infante.sh.
+import { exigirUrlLocalDesechable } from "./support/exigirPostgrestLocalDesechable.mjs";
 import { test, describe, mock, before } from "node:test";
 import assert from "node:assert/strict";
 import { createHmac } from "node:crypto";
@@ -19,6 +20,7 @@ const SECRETO = process.env.PG254_JWT_SECRET ?? "";
 if (!DB || DB === "postgres" || !PGRST || !SECRETO) {
   throw new Error("Faltan PG254_BASE (desechable), PG254_POSTGREST y PG254_JWT_SECRET: usa supabase/scripts/test_254_app_infante.sh.");
 }
+await exigirUrlLocalDesechable(PGRST, { prefijoVar: "PGRST", secreto: SECRETO });
 
 type ResolveHook = (specifier: string, context: unknown, nextResolve: (specifier: string, context: unknown) => unknown) => unknown;
 const { registerHooks } = nodeModule as unknown as { registerHooks: (hooks: { resolve: ResolveHook }) => void };

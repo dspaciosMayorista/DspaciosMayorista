@@ -1,10 +1,12 @@
 // #43/#60 entrega 3b — RPC grupos_dias_guardar_calculadora y escritores de hotel_calculadora por HTTP contra
 // PostgREST local (lo lanza supabase/scripts/test_297_postgrest.sh). Usa el MISMO cálculo y la MISMA revisión
 // del editor (calcularGrupo → revisarCalculo → payloadFilas), reabre desde Postgres y cuenta solicitudes.
+import { exigirUrlLocalDesechable } from "./support/exigirPostgrestLocalDesechable.mjs";
 import { createHmac } from "node:crypto";
 import { execSync } from "node:child_process";
 
 const URL = process.env.T297_URL, SECRETO = process.env.T297_SECRETO, SQL = process.env.T297_SQL;
+await exigirUrlLocalDesechable(URL, { prefijoVar: "T297_URL", secreto: SECRETO });
 const b64 = (s) => Buffer.from(s).toString("base64url");
 const jwt = (p) => {
   const h = b64(JSON.stringify({ alg: "HS256", typ: "JWT" }));

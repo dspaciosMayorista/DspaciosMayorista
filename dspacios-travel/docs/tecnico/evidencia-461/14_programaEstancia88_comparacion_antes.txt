@@ -1,0 +1,25 @@
+PUERTA 2 — pruebas/programaEstancia88.react.ts: la MISMA prueba, con los MISMOS flags, sobre tres fuentes
+comando (desde dspacios-travel/ de cada fuente, node_modules enlazado):
+  node --experimental-test-module-mocks --import ./pruebas/support/registrarProgramasRuta.mjs --experimental-loader ./pruebas/support/reactLoader.mjs --test pruebas/programaEstancia88.react.ts
+
+=== PR head original f00f2f57564b7cf37111f7059ce5424c627f0a79 (worktree desechable)
+ℹ fail 1 ℹ pass 11 ℹ tests 12 
+✖ B2B: sin modalidad elegida no se genera; elegir PVP o NETO muestra base comisionable, impuesto, % y comisión, y NETO cambia el total exigible (433.0147ms)
+✖ formulario de reserva · programa por hotel y vigencia (1220.8863ms)
+  AssertionError [ERR_ASSERTION]: The input did not match the regular expression /10 %/. Input:
+      at TestContext.<anonymous> (pruebas/programaEstancia88.react.ts:272:12)
+
+=== HEAD de la rama f720e84e6677996926df34324ad9a75cd751c131 (worktree desechable)
+ℹ fail 1 ℹ pass 11 ℹ tests 12 
+✖ B2B: sin modalidad elegida no se genera; elegir PVP o NETO muestra base comisionable, impuesto, % y comisión, y NETO cambia el total exigible (36.4015ms)
+✖ formulario de reserva · programa por hotel y vigencia (755.1414ms)
+  AssertionError [ERR_ASSERTION]: The input did not match the regular expression /Comisión 10 % · porcentaje propio del aliado/. Input:
+      at TestContext.<anonymous> (pruebas/programaEstancia88.react.ts:262:12)
+
+=== árbol de trabajo ANTES de la edición de esta ronda (aserción de etiqueta ya actualizada en la ronda 4)
+ℹ fail 1 ℹ pass 11 ℹ tests 12 
+✖ B2B: sin modalidad elegida no se genera; elegir PVP o NETO muestra base comisionable, impuesto, % y comisión, y NETO cambia el total exigible (452.7894ms)
+✖ formulario de reserva · programa por hotel y vigencia (1291.7747ms)
+  AssertionError [ERR_ASSERTION]: The input did not match the regular expression /10 %/. Input:
+      at TestContext.<anonymous> (pruebas/programaEstancia88.react.ts:273:12)
+

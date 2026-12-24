@@ -1361,9 +1361,10 @@ function PorProgramas({ programas, puedeReservar = false }: { programas: Program
               </Link>
               {puedeReservar && (
                 <Link
-                  href={`/dashboard/reservar/programa/${p.id}`}
+                  href={`/tarifario/programa/${p.id}/reservar`}
                   className="rounded-lg px-3 py-1.5 text-xs font-semibold text-white"
                   style={{ backgroundColor: "var(--brand-primary)" }}
+                  data-testid="programa-enlace-accion"
                 >
                   Reservar →
                 </Link>

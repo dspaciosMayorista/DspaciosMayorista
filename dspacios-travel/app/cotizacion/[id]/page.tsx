@@ -16,10 +16,10 @@ import type { ComposicionBernaloDocumento, HabitacionBernaloDocumento } from "@/
 import { condicionesTarifaParaRender } from "@/lib/calc/condicionesTarifa";
 import { tituloDocumento } from "@/lib/utils/tituloDocumento";
 import { PaginaImprimibleComparativa } from "@/lib/cotizacion/comparativaDocumento";
-import { hoyBogota } from "@/lib/cotizacion/vigencia";
+import { hoyBogota, cotizacionVencida } from "@/lib/cotizacion/vigencia";
 import { netoTotalExigibleDeDetalle } from "@/lib/cotizacion/asistidaB2B";
 import type { SnapshotPaquete } from "@/lib/cotizacion/tarifaPaquete";
-import { snapshotDelDocumento, terminosNetoAjusteDelDocumento } from "@/lib/cotizacion/paqueteSnapshotDocumento";
+import { snapshotDelDocumento, terminosNetoAjusteDelDocumento, evidenciaNetoDelPayload, infantesDeCotizacionPrograma } from "@/lib/cotizacion/paqueteSnapshotDocumento";
 import { cargarAgenciaDeCotizacion } from "@/lib/cotizacion/agenciaCotizacion";
 import { logoParaDocumentoPorId, type AdminLogo } from "@/lib/aliados/logoServidor";
 import { createAdminClient } from "@/lib/supabase/admin";
@@ -100,7 +100,7 @@ export default async function CotizacionImprimiblePage({
 
   const { data: cot } = await sb
     .from("cotizaciones")
-    .select("codigo, detalle, vigencia_hasta, tipo, payload, created_at, tenant, modo, estado")
+    .select("codigo, detalle, vigencia_hasta, tipo, payload, created_at, tenant, modo, estado, numero_contrato")
     .eq("id", Number(id))
     .maybeSingle();
 
@@ -192,6 +192,25 @@ export default async function CotizacionImprimiblePage({
   // para esta misma página) — para trasladar el efecto del ajuste de redondeo (#120) con la MISMA liquidación
   // que calculó `netoTotalExigible`, nunca una razón aproximada.
   const terminosNetoAjuste = terminosNetoAjusteDelDocumento(cot.payload);
+  const evidenciaNetoPrograma = cot.tipo === "programa" && netoTotalExigible != null ? evidenciaNetoDelPayload(cot.payload) : null;
+  // #461 (corrección): infantes declarados al cotizar un Programa — la cotización todavía no tiene pasajeros reales que contar.
+  const infantesProgramaCotizacion = cot.tipo === "programa" ? infantesDeCotizacionPrograma(cot.payload) : null;
+  // #461 (corrección Codex, dic-2026): esta ruta PRIVADA nunca pasaba `estadoCotizacion` — `ContratoDocumento` caía a su default interno ("abierta"),
+  // así que una cotización de Programa ya CONVERTIDA (o vencida/descartada) seguía mostrando "COTIZACIÓN VIGENTE" aquí, mientras la ruta COMPARTIDA
+  // (`/cot/[token]`) sí calculaba el estado real. MISMA derivación que esa ruta (nunca otra regla): un número de contrato vinculado o
+  // `estado = 'convertida'` manda sobre cualquier otra cosa (si ya es un contrato, no puede "vencer" ni "descartarse" después).
+  const estadoCotizacion = cot.tipo === "programa"
+    ? {
+        estado: (cot.numero_contrato || cot.estado === "convertida"
+          ? "convertida"
+          : cot.estado === "descartada"
+            ? "descartada"
+            : cotizacionVencida(cot.vigencia_hasta, hoyBogota())
+              ? "vencida"
+              : "abierta") as "convertida" | "descartada" | "vencida" | "abierta",
+        numeroContrato: cot.numero_contrato ?? null,
+      }
+    : null;
 
   return (
     <div className="min-h-screen bg-gray-100 py-6">
@@ -210,8 +229,11 @@ export default async function CotizacionImprimiblePage({
             esCotizacion
             codigo={cot.codigo}
             vigenciaHasta={cot.vigencia_hasta}
+            estadoCotizacion={estadoCotizacion}
             netoTotalExigible={netoTotalExigible}
             terminosNetoAjuste={terminosNetoAjuste}
+            evidenciaNetoPrograma={evidenciaNetoPrograma}
+            infantesProgramaCotizacion={infantesProgramaCotizacion}
             agencia={agencia}
             logoAliado={logoAliado}
             incluye={d.incluye ?? null}

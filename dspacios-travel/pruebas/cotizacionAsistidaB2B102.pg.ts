@@ -8,6 +8,7 @@
 //
 // SOLO base LOCAL desechable. No corre en `npm run test:*`: la lanza supabase/scripts/test_238_asistida_b2b.sh, que crea la base (001-237 + 238),
 // levanta un PostgREST propio y lo borra todo al final. Nada aquí habla con Supabase remoto.
+import { exigirUrlLocalDesechable } from "./support/exigirPostgrestLocalDesechable.mjs";
 import { test, describe, mock, before, beforeEach } from "node:test";
 import assert from "node:assert/strict";
 import { createHmac } from "node:crypto";
@@ -22,6 +23,7 @@ const SECRETO = process.env.PG102_JWT_SECRET ?? "";
 if (!DB || DB === "postgres" || !PGRST || !SECRETO) {
   throw new Error("Faltan PG102_BASE (desechable), PG102_POSTGREST y PG102_JWT_SECRET: usa supabase/scripts/test_238_asistida_b2b.sh.");
 }
+await exigirUrlLocalDesechable(PGRST, { prefijoVar: "PGRST", secreto: SECRETO });
 
 // ── "server-only" y "next/cache" como módulos mínimos ──
 type ResolveHook = (specifier: string, context: unknown, nextResolve: (specifier: string, context: unknown) => unknown) => unknown;

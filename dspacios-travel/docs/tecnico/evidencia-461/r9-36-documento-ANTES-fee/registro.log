@@ -1,0 +1,279 @@
+GoTrue real listo (migraciones propias aplicadas sobre auth)
+PostgREST real listo contra real461_7cd63944
+
+### Inicio de sesión real contra GoTrue (contraseña Prueba461!)
+OK    operaciones.461@t461.test: HTTP 200, sub = 46100000-0000-4000-8000-000000000001, JWT firmado por GoTrue (rol authenticated)
+OK    admin.min.461@t461.test: HTTP 200, sub = 46100000-0000-4000-8000-000000000002, JWT firmado por GoTrue (rol authenticated)
+OK    gerencia.461@t461.test: HTTP 200, sub = 46100000-0000-4000-8000-000000000003, JWT firmado por GoTrue (rol authenticated)
+OK    contraseña equivocada → rechazada por GoTrue (HTTP 400)
+OK    las 3 cuentas tienen su identidad de correo en auth.identities (creadas por la semilla)
+OK    la fila de usuarios de cada cuenta está activa y con rol
+next start (build 8UR0460jCZb5ScLFcagi8) en :3461
+
+### Inicio de sesión por la pantalla /login (GoTrue real, sin cookie fabricada)
+OK    contraseña equivocada en la pantalla → se queda en /login
+OK    operaciones.461 entra por la pantalla (ruta tras el login: /dashboard)
+OK    la pasarela registró el POST /auth/v1/token = 200 de GoTrue real
+
+### Envío real · F1 FEE 5 % · SALIDA COP · agencia · NETO · servicio del dueño 100.000 → 132.000 (aliado 12.700)
+OK    se marca el servicio adicional «[461] Servicio ejemplo del dueño»
+OK    pantalla: el total incluye los servicios ($ 2.632.000)
+OK    pantalla: «[461] Servicio ejemplo del dueño» muestra su precio
+OK    VISTA PREVIA: «[461] Servicio ejemplo del dueño» se vende en $ 132.000 (precio redondeado con MK del programa y fee 5 %; en pantalla: 132000)
+OK    pantalla: base comisionable SOLO del programa base = $ 2.000.000 ($ 2.000.000)
+OK    pantalla: monto no comisionable SOLO del programa base = $ 500.000
+OK    pantalla: comisión del programa $ 100.000 (base $ 2.000.000) + participación $ 12.700 sobre la ganancia de los servicios $ 25.400 (otra base)
+OK    pantalla: comisión TOTAL $ 112.700
+OK    pantalla: total exigible $ 2.519.300
+OK    se creó UN contrato (DTM-0001)
+OK    ventas: precio $ 2.519.300 · comisión B2B $ 112.700 (2519300.00 · 112700.00 · 0.00 · 2400000.00 · 3 · COP)
+OK    costos del contrato: asistencia $ 0 (su propia columna) · receptivo/programa $ 2.400.000 (0.00 · 2400000.00)
+OK    aliados_b2b: base comisionable del PROGRAMA $ 2.000.000 (sin servicios) · comisión total $ 112.700 (2000000.00 · 112700.00 · 100000.00 · 25400.00 · 0.500000 · 12700.00 · pagada)
+OK    aliados_b2b: componentes con SUS DOS bases — programa $ 100.000 (base $ 2.000.000) + servicios $ 12.700 (50 % de la ganancia $ 25.400) = total
+OK    estado de la comisión: pagada (NETO: ya descontada del precio)
+OK    obligaciones (cada servicio con SU proveedor y servicio_id): otro|100000|46136 ; programa|2300000|  (esperado otro|100000|46136 ; programa|2300000|)
+OK    ítems «Servicio · …»: 1 (venta de los servicios 132000.00)
+OK    la suma de los ítems = PVP total $ 2.632.000 (2632000.00)
+  recursos: 18117 ms
+OK    [contrato · escritorio] F1 FEE 5 % · SALIDA COP · agencia · NETO · servicio del dueño 100.000 → 132.000 (aliado 12.700): UNA fila «Paquete Turístico» con 2 adultos y 1 niño (["Paquete Turístico Destino sintético 461","2","1","—","—","$ 2.519.300"])
+OK    [contrato · escritorio] tarifas por persona y total exactos (— · — · $ 2.519.300)
+OK    [contrato · escritorio] sin filas técnicas, sin líneas de noches y sin precios de noches ni de servicios
+OK    [contrato · escritorio] sin desborde horizontal (0 px)
+OK    [contrato · escritorio] «Asistencia Médica» del resumen = No (documento: No)
+OK    [contrato · escritorio] el resumen no dice «No» mientras «Servicios incluidos» lista una asistencia
+  MEDIDA [contrato · escritorio] condiciones de pago: contenedor 672px · contenido 672px · tabla 672px · columnas recortadas sin desplazar: []
+OK    [contrato · escritorio] «Condiciones de pago»: TODAS las columnas visibles sin desplazarse (6 celdas, contenedor 672px, contenido 672px)
+OK    [contrato · intermedio] F1 FEE 5 % · SALIDA COP · agencia · NETO · servicio del dueño 100.000 → 132.000 (aliado 12.700): UNA fila «Paquete Turístico» con 2 adultos y 1 niño (["Paquete Turístico Destino sintético 461","2","1","—","—","$ 2.519.300"])
+OK    [contrato · intermedio] tarifas por persona y total exactos (— · — · $ 2.519.300)
+OK    [contrato · intermedio] sin filas técnicas, sin líneas de noches y sin precios de noches ni de servicios
+OK    [contrato · intermedio] sin desborde horizontal (0 px)
+OK    [contrato · intermedio] «Asistencia Médica» del resumen = No (documento: No)
+OK    [contrato · intermedio] el resumen no dice «No» mientras «Servicios incluidos» lista una asistencia
+  MEDIDA [contrato · intermedio] condiciones de pago: contenedor 672px · contenido 672px · tabla 672px · columnas recortadas sin desplazar: []
+OK    [contrato · intermedio] «Condiciones de pago»: TODAS las columnas visibles sin desplazarse (6 celdas, contenedor 672px, contenido 672px)
+OK    [contrato · movil] F1 FEE 5 % · SALIDA COP · agencia · NETO · servicio del dueño 100.000 → 132.000 (aliado 12.700): UNA fila «Paquete Turístico» con 2 adultos y 1 niño (["Paquete Turístico Destino sintético 461","2","1","—","—","$ 2.519.300"])
+OK    [contrato · movil] tarifas por persona y total exactos (— · — · $ 2.519.300)
+OK    [contrato · movil] sin filas técnicas, sin líneas de noches y sin precios de noches ni de servicios
+OK    [contrato · movil] sin desborde horizontal (0 px)
+OK    [contrato · movil] «Asistencia Médica» del resumen = No (documento: No)
+OK    [contrato · movil] el resumen no dice «No» mientras «Servicios incluidos» lista una asistencia
+  MEDIDA [contrato · movil] condiciones de pago: contenedor 318px · contenido 520px · tabla 520px · columnas recortadas sin desplazar: ["Condición","Pago mínimo","Condición estándar","$ 755.790"] · DESPLAZAMIENTO medido (scrollLeft máx. 202px) → {"dedo":202,"ruedaHorizontal":202,"gestoSintetizado":0,"programatico":202,"enfocableConTeclado":false}
+FALLO [contrato · movil] «Condiciones de pago»: TODAS las columnas visibles sin desplazarse (6 celdas, contenedor 318px, contenido 520px)
+OK    [enlace · escritorio] F1 FEE 5 % · SALIDA COP · agencia · NETO · servicio del dueño 100.000 → 132.000 (aliado 12.700): UNA fila «Paquete Turístico» con 2 adultos y 1 niño (["Paquete Turístico Destino sintético 461","2","1","—","—","$ 2.519.300"])
+OK    [enlace · escritorio] tarifas por persona y total exactos (— · — · $ 2.519.300)
+OK    [enlace · escritorio] sin filas técnicas, sin líneas de noches y sin precios de noches ni de servicios
+OK    [enlace · escritorio] sin desborde horizontal (0 px)
+OK    [enlace · escritorio] «Asistencia Médica» del resumen = No (documento: No)
+OK    [enlace · escritorio] el resumen no dice «No» mientras «Servicios incluidos» lista una asistencia
+  MEDIDA [enlace · escritorio] condiciones de pago: contenedor 672px · contenido 672px · tabla 672px · columnas recortadas sin desplazar: []
+OK    [enlace · escritorio] «Condiciones de pago»: TODAS las columnas visibles sin desplazarse (6 celdas, contenedor 672px, contenido 672px)
+OK    [enlace · intermedio] F1 FEE 5 % · SALIDA COP · agencia · NETO · servicio del dueño 100.000 → 132.000 (aliado 12.700): UNA fila «Paquete Turístico» con 2 adultos y 1 niño (["Paquete Turístico Destino sintético 461","2","1","—","—","$ 2.519.300"])
+OK    [enlace · intermedio] tarifas por persona y total exactos (— · — · $ 2.519.300)
+OK    [enlace · intermedio] sin filas técnicas, sin líneas de noches y sin precios de noches ni de servicios
+OK    [enlace · intermedio] sin desborde horizontal (0 px)
+OK    [enlace · intermedio] «Asistencia Médica» del resumen = No (documento: No)
+OK    [enlace · intermedio] el resumen no dice «No» mientras «Servicios incluidos» lista una asistencia
+  MEDIDA [enlace · intermedio] condiciones de pago: contenedor 672px · contenido 672px · tabla 672px · columnas recortadas sin desplazar: []
+OK    [enlace · intermedio] «Condiciones de pago»: TODAS las columnas visibles sin desplazarse (6 celdas, contenedor 672px, contenido 672px)
+OK    [enlace · movil] F1 FEE 5 % · SALIDA COP · agencia · NETO · servicio del dueño 100.000 → 132.000 (aliado 12.700): UNA fila «Paquete Turístico» con 2 adultos y 1 niño (["Paquete Turístico Destino sintético 461","2","1","—","—","$ 2.519.300"])
+OK    [enlace · movil] tarifas por persona y total exactos (— · — · $ 2.519.300)
+OK    [enlace · movil] sin filas técnicas, sin líneas de noches y sin precios de noches ni de servicios
+OK    [enlace · movil] sin desborde horizontal (0 px)
+OK    [enlace · movil] «Asistencia Médica» del resumen = No (documento: No)
+OK    [enlace · movil] el resumen no dice «No» mientras «Servicios incluidos» lista una asistencia
+  MEDIDA [enlace · movil] condiciones de pago: contenedor 318px · contenido 520px · tabla 520px · columnas recortadas sin desplazar: ["Condición","Pago mínimo","Condición estándar","$ 755.790"] · DESPLAZAMIENTO medido (scrollLeft máx. 202px) → {"dedo":202,"ruedaHorizontal":202,"gestoSintetizado":0,"programatico":202,"enfocableConTeclado":false}
+FALLO [enlace · movil] «Condiciones de pago»: TODAS las columnas visibles sin desplazarse (6 celdas, contenedor 318px, contenido 520px)
+OK    [impresión] medio «print»: tabla visible, tarjeta móvil oculta
+OK    [PDF] generado por el navegador: 253 KiB
+OK    [impresión] «Asistencia Médica» = No (No)
+OK    [impresión] «Condiciones de pago» completas en hoja (contenedor 660px, contenido 660px, 6 celdas, recortadas [])
+OK    PRECIO BASE del proveedor SIN CAMBIO por el fee: $ 2.500.000 (esperado $ 2.500.000); la venta de los servicios entra aparte
+OK    ítems de servicios guardados = $ 132.000 (132000)
+OK    documento del cliente: los servicios adicionales se describen como incluidos
+OK    documento del cliente: sin tabla de servicios con precio
+OK    [PDF] F1: 253 KiB
+
+### Envío real · F2 FEE 5 % · SALIDA COP · freelance · PVP · asistencia 158.000 + tour 316.000 (aliado 45.150, pendiente)
+OK    se marca el servicio adicional «[461] Asistencia médica»
+OK    se marca el servicio adicional «[461] Tour a las islas»
+OK    pantalla: el total incluye los servicios ($ 2.974.000)
+OK    pantalla: «[461] Asistencia médica» muestra su precio
+OK    pantalla: «[461] Tour a las islas» muestra su precio
+OK    VISTA PREVIA: «[461] Asistencia médica» se vende en $ 158.000 (precio redondeado con MK del programa y fee 5 %; en pantalla: 158000 · 316000)
+OK    VISTA PREVIA: «[461] Tour a las islas» se vende en $ 316.000 (precio redondeado con MK del programa y fee 5 %; en pantalla: 158000 · 316000)
+OK    pantalla: base comisionable SOLO del programa base = $ 2.000.000 ($ 2.000.000)
+OK    pantalla: monto no comisionable SOLO del programa base = $ 500.000
+OK    pantalla: comisión del programa $ 100.000 (base $ 2.000.000) + participación $ 45.150 sobre la ganancia de los servicios $ 90.300 (otra base)
+OK    pantalla: comisión TOTAL $ 145.150
+OK    pantalla: total exigible $ 2.974.000
+OK    se creó UN contrato (DTM-0002)
+OK    ventas: precio $ 2.974.000 · comisión B2B $ 145.150 (2974000.00 · 145150.00 · 120000.00 · 2540000.00 · 3 · COP)
+OK    costos del contrato: asistencia $ 120.000 (su propia columna) · receptivo/programa $ 2.540.000 (120000.00 · 2540000.00)
+OK    aliados_b2b: base comisionable del PROGRAMA $ 2.000.000 (sin servicios) · comisión total $ 145.150 (2000000.00 · 145150.00 · 100000.00 · 90300.00 · 0.500000 · 45150.00 · pendiente)
+OK    aliados_b2b: componentes con SUS DOS bases — programa $ 100.000 (base $ 2.000.000) + servicios $ 45.150 (50 % de la ganancia $ 90.300) = total
+OK    estado de la comisión: pendiente (PVP: queda pendiente)
+OK    obligaciones (cada servicio con SU proveedor y servicio_id): asistencia|120000|46131 ; programa|2300000| ; receptivo|240000|46132  (esperado asistencia|120000|46131 ; programa|2300000| ; receptivo|240000|46132)
+OK    ítems «Servicio · …»: 2 (venta de los servicios 474000.00)
+OK    la suma de los ítems = PVP total $ 2.974.000 (2974000.00)
+  recursos: 17858 ms
+OK    [contrato · escritorio] F2 FEE 5 % · SALIDA COP · freelance · PVP · asistencia 158.000 + tour 316.000 (aliado 45.150, pendiente): UNA fila «Paquete Turístico» con 2 adultos y 1 niño (["Paquete Turístico Destino sintético 461","2","1","—","—","$ 2.974.000"])
+OK    [contrato · escritorio] tarifas por persona y total exactos (— · — · $ 2.974.000)
+OK    [contrato · escritorio] sin filas técnicas, sin líneas de noches y sin precios de noches ni de servicios
+OK    [contrato · escritorio] sin desborde horizontal (0 px)
+FALLO [contrato · escritorio] «Asistencia Médica» del resumen = Sí (documento: No)
+FALLO [contrato · escritorio] el resumen no dice «No» mientras «Servicios incluidos» lista una asistencia
+  MEDIDA [contrato · escritorio] condiciones de pago: contenedor 672px · contenido 672px · tabla 672px · columnas recortadas sin desplazar: []
+OK    [contrato · escritorio] «Condiciones de pago»: TODAS las columnas visibles sin desplazarse (6 celdas, contenedor 672px, contenido 672px)
+OK    [enlace · escritorio] F2 FEE 5 % · SALIDA COP · freelance · PVP · asistencia 158.000 + tour 316.000 (aliado 45.150, pendiente): UNA fila «Paquete Turístico» con 2 adultos y 1 niño (["Paquete Turístico Destino sintético 461","2","1","—","—","$ 2.974.000"])
+OK    [enlace · escritorio] tarifas por persona y total exactos (— · — · $ 2.974.000)
+OK    [enlace · escritorio] sin filas técnicas, sin líneas de noches y sin precios de noches ni de servicios
+OK    [enlace · escritorio] sin desborde horizontal (0 px)
+FALLO [enlace · escritorio] «Asistencia Médica» del resumen = Sí (documento: No)
+FALLO [enlace · escritorio] el resumen no dice «No» mientras «Servicios incluidos» lista una asistencia
+  MEDIDA [enlace · escritorio] condiciones de pago: contenedor 672px · contenido 672px · tabla 672px · columnas recortadas sin desplazar: []
+OK    [enlace · escritorio] «Condiciones de pago»: TODAS las columnas visibles sin desplazarse (6 celdas, contenedor 672px, contenido 672px)
+OK    PRECIO BASE del proveedor SIN CAMBIO por el fee: $ 2.500.000 (esperado $ 2.500.000); la venta de los servicios entra aparte
+OK    ítems de servicios guardados = $ 474.000 (474000)
+OK    documento del cliente: los servicios adicionales se describen como incluidos
+OK    documento del cliente: sin tabla de servicios con precio
+
+### Envío real · F3 FEE 5 % · HOTEL USD · agencia · NETO · asistencia USD 79 (fee 3,95; ganancia 15,05; aliado 7,525 → 7,53)
+OK    se marca el servicio adicional «[461] Asistencia médica USD»
+OK    pantalla: el total incluye los servicios (USD 2579.00)
+OK    pantalla: «[461] Asistencia médica USD» muestra su precio
+OK    VISTA PREVIA: «[461] Asistencia médica USD» se vende en USD 79.00 (precio redondeado con MK del programa y fee 5 %; en pantalla: 79)
+OK    pantalla: base comisionable SOLO del programa base = $ 2.000 (USD $2,000)
+OK    pantalla: monto no comisionable SOLO del programa base = USD 500.00
+OK    pantalla: comisión del programa USD 100.00 (base USD 2000.00) + participación USD 7.53 sobre la ganancia de los servicios USD 15.05 (otra base)
+OK    pantalla: comisión TOTAL USD 107.53
+OK    pantalla: total exigible USD 2471.47
+OK    se creó UN contrato (DTM-0003)
+OK    ventas: precio USD 2471.47 · comisión B2B USD 107.53 (2471.47 · 107.53 · 60.00 · 2300.00 · 3 · USD)
+OK    costos del contrato: asistencia USD 60.00 (su propia columna) · receptivo/programa USD 2300.00 (60.00 · 2300.00)
+OK    aliados_b2b: base comisionable del PROGRAMA USD 2000.00 (sin servicios) · comisión total USD 107.53 (2000.00 · 107.53 · 100.00 · 15.05 · 0.500000 · 7.53 · pagada)
+OK    aliados_b2b: componentes con SUS DOS bases — programa USD 100.00 (base USD 2000.00) + servicios USD 7.53 (50 % de la ganancia USD 15.05) = total
+OK    estado de la comisión: pagada (NETO: ya descontada del precio)
+OK    obligaciones (cada servicio con SU proveedor y servicio_id): asistencia|60|46135 ; programa|2300|  (esperado asistencia|60|46135 ; programa|2300|)
+OK    USD: cada obligación en USD con su equivalente en COP a la TRM de costos 4.100 (246000, 9430000)
+OK    ítems «Servicio · …»: 1 (venta de los servicios 79.00)
+OK    la suma de los ítems = PVP total USD 2579.00 (2579.00)
+  recursos: 19657 ms
+OK    [contrato · escritorio] F3 FEE 5 % · HOTEL USD · agencia · NETO · asistencia USD 79 (fee 3,95; ganancia 15,05; aliado 7,525 → 7,53): UNA fila «Paquete Turístico» con 2 adultos y 1 niño (["Paquete Turístico Destino sintético 461","2","1","—","—","USD $2,471.47"])
+OK    [contrato · escritorio] tarifas por persona y total exactos (— · — · USD $2,471.47)
+OK    [contrato · escritorio] sin filas técnicas, sin líneas de noches y sin precios de noches ni de servicios
+OK    [contrato · escritorio] sin desborde horizontal (0 px)
+FALLO [contrato · escritorio] «Asistencia Médica» del resumen = Sí (documento: No)
+FALLO [contrato · escritorio] el resumen no dice «No» mientras «Servicios incluidos» lista una asistencia
+  MEDIDA [contrato · escritorio] condiciones de pago: contenedor 672px · contenido 672px · tabla 672px · columnas recortadas sin desplazar: []
+OK    [contrato · escritorio] «Condiciones de pago»: TODAS las columnas visibles sin desplazarse (6 celdas, contenedor 672px, contenido 672px)
+OK    [contrato · intermedio] F3 FEE 5 % · HOTEL USD · agencia · NETO · asistencia USD 79 (fee 3,95; ganancia 15,05; aliado 7,525 → 7,53): UNA fila «Paquete Turístico» con 2 adultos y 1 niño (["Paquete Turístico Destino sintético 461","2","1","—","—","USD $2,471.47"])
+OK    [contrato · intermedio] tarifas por persona y total exactos (— · — · USD $2,471.47)
+OK    [contrato · intermedio] sin filas técnicas, sin líneas de noches y sin precios de noches ni de servicios
+OK    [contrato · intermedio] sin desborde horizontal (0 px)
+FALLO [contrato · intermedio] «Asistencia Médica» del resumen = Sí (documento: No)
+FALLO [contrato · intermedio] el resumen no dice «No» mientras «Servicios incluidos» lista una asistencia
+  MEDIDA [contrato · intermedio] condiciones de pago: contenedor 672px · contenido 672px · tabla 672px · columnas recortadas sin desplazar: []
+OK    [contrato · intermedio] «Condiciones de pago»: TODAS las columnas visibles sin desplazarse (6 celdas, contenedor 672px, contenido 672px)
+OK    [contrato · movil] F3 FEE 5 % · HOTEL USD · agencia · NETO · asistencia USD 79 (fee 3,95; ganancia 15,05; aliado 7,525 → 7,53): UNA fila «Paquete Turístico» con 2 adultos y 1 niño (["Paquete Turístico Destino sintético 461","2","1","—","—","USD $2,471.47"])
+OK    [contrato · movil] tarifas por persona y total exactos (— · — · USD $2,471.47)
+OK    [contrato · movil] sin filas técnicas, sin líneas de noches y sin precios de noches ni de servicios
+OK    [contrato · movil] sin desborde horizontal (0 px)
+FALLO [contrato · movil] «Asistencia Médica» del resumen = Sí (documento: No)
+FALLO [contrato · movil] el resumen no dice «No» mientras «Servicios incluidos» lista una asistencia
+  MEDIDA [contrato · movil] condiciones de pago: contenedor 318px · contenido 520px · tabla 520px · columnas recortadas sin desplazar: ["Condición","Pago mínimo","Condición estándar","USD $741"] · DESPLAZAMIENTO medido (scrollLeft máx. 202px) → {"dedo":202,"ruedaHorizontal":202,"gestoSintetizado":0,"programatico":202,"enfocableConTeclado":false}
+FALLO [contrato · movil] «Condiciones de pago»: TODAS las columnas visibles sin desplazarse (6 celdas, contenedor 318px, contenido 520px)
+OK    [enlace · escritorio] F3 FEE 5 % · HOTEL USD · agencia · NETO · asistencia USD 79 (fee 3,95; ganancia 15,05; aliado 7,525 → 7,53): UNA fila «Paquete Turístico» con 2 adultos y 1 niño (["Paquete Turístico Destino sintético 461","2","1","—","—","USD $2,471.47"])
+OK    [enlace · escritorio] tarifas por persona y total exactos (— · — · USD $2,471.47)
+OK    [enlace · escritorio] sin filas técnicas, sin líneas de noches y sin precios de noches ni de servicios
+OK    [enlace · escritorio] sin desborde horizontal (0 px)
+FALLO [enlace · escritorio] «Asistencia Médica» del resumen = Sí (documento: No)
+FALLO [enlace · escritorio] el resumen no dice «No» mientras «Servicios incluidos» lista una asistencia
+  MEDIDA [enlace · escritorio] condiciones de pago: contenedor 672px · contenido 672px · tabla 672px · columnas recortadas sin desplazar: []
+OK    [enlace · escritorio] «Condiciones de pago»: TODAS las columnas visibles sin desplazarse (6 celdas, contenedor 672px, contenido 672px)
+OK    [enlace · intermedio] F3 FEE 5 % · HOTEL USD · agencia · NETO · asistencia USD 79 (fee 3,95; ganancia 15,05; aliado 7,525 → 7,53): UNA fila «Paquete Turístico» con 2 adultos y 1 niño (["Paquete Turístico Destino sintético 461","2","1","—","—","USD $2,471.47"])
+OK    [enlace · intermedio] tarifas por persona y total exactos (— · — · USD $2,471.47)
+OK    [enlace · intermedio] sin filas técnicas, sin líneas de noches y sin precios de noches ni de servicios
+OK    [enlace · intermedio] sin desborde horizontal (0 px)
+FALLO [enlace · intermedio] «Asistencia Médica» del resumen = Sí (documento: No)
+FALLO [enlace · intermedio] el resumen no dice «No» mientras «Servicios incluidos» lista una asistencia
+  MEDIDA [enlace · intermedio] condiciones de pago: contenedor 672px · contenido 672px · tabla 672px · columnas recortadas sin desplazar: []
+OK    [enlace · intermedio] «Condiciones de pago»: TODAS las columnas visibles sin desplazarse (6 celdas, contenedor 672px, contenido 672px)
+OK    [enlace · movil] F3 FEE 5 % · HOTEL USD · agencia · NETO · asistencia USD 79 (fee 3,95; ganancia 15,05; aliado 7,525 → 7,53): UNA fila «Paquete Turístico» con 2 adultos y 1 niño (["Paquete Turístico Destino sintético 461","2","1","—","—","USD $2,471.47"])
+OK    [enlace · movil] tarifas por persona y total exactos (— · — · USD $2,471.47)
+OK    [enlace · movil] sin filas técnicas, sin líneas de noches y sin precios de noches ni de servicios
+OK    [enlace · movil] sin desborde horizontal (0 px)
+FALLO [enlace · movil] «Asistencia Médica» del resumen = Sí (documento: No)
+FALLO [enlace · movil] el resumen no dice «No» mientras «Servicios incluidos» lista una asistencia
+  MEDIDA [enlace · movil] condiciones de pago: contenedor 318px · contenido 520px · tabla 520px · columnas recortadas sin desplazar: ["Condición","Pago mínimo","Condición estándar","USD $741"] · DESPLAZAMIENTO medido (scrollLeft máx. 202px) → {"dedo":202,"ruedaHorizontal":202,"gestoSintetizado":0,"programatico":202,"enfocableConTeclado":false}
+FALLO [enlace · movil] «Condiciones de pago»: TODAS las columnas visibles sin desplazarse (6 celdas, contenedor 318px, contenido 520px)
+OK    [impresión] medio «print»: tabla visible, tarjeta móvil oculta
+OK    [PDF] generado por el navegador: 293 KiB
+FALLO [impresión] «Asistencia Médica» = Sí (No)
+OK    [impresión] «Condiciones de pago» completas en hoja (contenedor 660px, contenido 660px, 6 celdas, recortadas [])
+OK    PRECIO BASE del proveedor SIN CAMBIO por el fee: USD 2500.00 (esperado USD 2500.00); la venta de los servicios entra aparte
+OK    ítems de servicios guardados = USD 79.00 (79)
+OK    documento del cliente: los servicios adicionales se describen como incluidos
+OK    documento del cliente: sin tabla de servicios con precio
+OK    [PDF] F3: 293 KiB
+
+### Envío real · F4 FEE 5 % · HOTEL USD · freelance · PVP · asistencia 79 + servicio con centavos 24 (ganancia 20,20; aliado 10,10, pendiente)
+OK    se marca el servicio adicional «[461] Asistencia médica USD»
+OK    se marca el servicio adicional «[461] Servicio USD centavos»
+OK    pantalla: el total incluye los servicios (USD 2603.00)
+OK    pantalla: «[461] Asistencia médica USD» muestra su precio
+OK    pantalla: «[461] Servicio USD centavos» muestra su precio
+OK    VISTA PREVIA: «[461] Asistencia médica USD» se vende en USD 79.00 (precio redondeado con MK del programa y fee 5 %; en pantalla: 79 · 24)
+OK    VISTA PREVIA: «[461] Servicio USD centavos» se vende en USD 24.00 (precio redondeado con MK del programa y fee 5 %; en pantalla: 79 · 24)
+OK    pantalla: base comisionable SOLO del programa base = $ 2.000 (USD $2,000)
+OK    pantalla: monto no comisionable SOLO del programa base = USD 500.00
+OK    pantalla: comisión del programa USD 100.00 (base USD 2000.00) + participación USD 10.10 sobre la ganancia de los servicios USD 20.20 (otra base)
+OK    pantalla: comisión TOTAL USD 110.10
+OK    pantalla: total exigible USD 2603.00
+OK    se creó UN contrato (DTM-0004)
+OK    ventas: precio USD 2603.00 · comisión B2B USD 110.10 (2603.00 · 110.10 · 60.00 · 2317.65 · 3 · USD)
+OK    costos del contrato: asistencia USD 60.00 (su propia columna) · receptivo/programa USD 2317.65 (60.00 · 2317.65)
+OK    aliados_b2b: base comisionable del PROGRAMA USD 2000.00 (sin servicios) · comisión total USD 110.10 (2000.00 · 110.10 · 100.00 · 20.20 · 0.500000 · 10.10 · pendiente)
+OK    aliados_b2b: componentes con SUS DOS bases — programa USD 100.00 (base USD 2000.00) + servicios USD 10.10 (50 % de la ganancia USD 20.20) = total
+OK    estado de la comisión: pendiente (PVP: queda pendiente)
+OK    obligaciones (cada servicio con SU proveedor y servicio_id): asistencia|60|46135 ; otro|17.65|46137 ; programa|2300|  (esperado asistencia|60|46135 ; otro|17.65|46137 ; programa|2300|)
+OK    USD: cada obligación en USD con su equivalente en COP a la TRM de costos 4.100 (246000, 72365, 9430000)
+OK    ítems «Servicio · …»: 2 (venta de los servicios 103.00)
+OK    la suma de los ítems = PVP total USD 2603.00 (2603.00)
+  recursos: 20761 ms
+OK    [contrato · escritorio] F4 FEE 5 % · HOTEL USD · freelance · PVP · asistencia 79 + servicio con centavos 24 (ganancia 20,20; aliado 10,10, pendiente): UNA fila «Paquete Turístico» con 2 adultos y 1 niño (["Paquete Turístico Destino sintético 461","2","1","—","—","USD $2,603"])
+OK    [contrato · escritorio] tarifas por persona y total exactos (— · — · USD $2,603)
+OK    [contrato · escritorio] sin filas técnicas, sin líneas de noches y sin precios de noches ni de servicios
+OK    [contrato · escritorio] sin desborde horizontal (0 px)
+FALLO [contrato · escritorio] «Asistencia Médica» del resumen = Sí (documento: No)
+FALLO [contrato · escritorio] el resumen no dice «No» mientras «Servicios incluidos» lista una asistencia
+  MEDIDA [contrato · escritorio] condiciones de pago: contenedor 672px · contenido 672px · tabla 672px · columnas recortadas sin desplazar: []
+OK    [contrato · escritorio] «Condiciones de pago»: TODAS las columnas visibles sin desplazarse (6 celdas, contenedor 672px, contenido 672px)
+OK    [enlace · escritorio] F4 FEE 5 % · HOTEL USD · freelance · PVP · asistencia 79 + servicio con centavos 24 (ganancia 20,20; aliado 10,10, pendiente): UNA fila «Paquete Turístico» con 2 adultos y 1 niño (["Paquete Turístico Destino sintético 461","2","1","—","—","USD $2,603"])
+OK    [enlace · escritorio] tarifas por persona y total exactos (— · — · USD $2,603)
+OK    [enlace · escritorio] sin filas técnicas, sin líneas de noches y sin precios de noches ni de servicios
+OK    [enlace · escritorio] sin desborde horizontal (0 px)
+FALLO [enlace · escritorio] «Asistencia Médica» del resumen = Sí (documento: No)
+FALLO [enlace · escritorio] el resumen no dice «No» mientras «Servicios incluidos» lista una asistencia
+  MEDIDA [enlace · escritorio] condiciones de pago: contenedor 672px · contenido 672px · tabla 672px · columnas recortadas sin desplazar: []
+OK    [enlace · escritorio] «Condiciones de pago»: TODAS las columnas visibles sin desplazarse (6 celdas, contenedor 672px, contenido 672px)
+OK    PRECIO BASE del proveedor SIN CAMBIO por el fee: USD 2500.00 (esperado USD 2500.00); la venta de los servicios entra aparte
+OK    ítems de servicios guardados = USD 103.00 (103)
+OK    documento del cliente: los servicios adicionales se describen como incluidos
+OK    documento del cliente: sin tabla de servicios con precio
+
+### Confirmación del contrato F1 (obligaciones previstas → reales)
+OK    se pulsa «Confirmar venta»
+OK    estado confirmado: 2 obligaciones reales (antes: 2 previstas)
+OK    las obligaciones confirmadas son EXACTAMENTE las previstas (programa y servicio, sin duplicar): antes [otro|100000|46136 ; programa|2300000|] · después [otro|100000|46136 ; programa|2300000|]
+OK    tras confirmar: precio $ 2.519.300 y comisión total $ 112.700 SIN CAMBIO (2519300.00 · 112700.00)
+OK    tras confirmar: componentes de la comisión SIN CAMBIO — programa $ 100.000 (base $ 2.000.000) + servicios $ 12.700 = $ 112.700 (2000000 · 100000 · 12700 · 112700)
+
+### Confirmación del contrato F3 (obligaciones previstas → reales)
+OK    se pulsa «Confirmar venta»
+OK    estado confirmado: 2 obligaciones reales (antes: 2 previstas)
+OK    las obligaciones confirmadas son EXACTAMENTE las previstas (programa y servicio, sin duplicar): antes [asistencia|60|46135 ; programa|2300|] · después [asistencia|60|46135 ; programa|2300|]
+OK    tras confirmar: precio USD 2471.47 y comisión total USD 107.53 SIN CAMBIO (2471.47 · 107.53)
+OK    tras confirmar: componentes de la comisión SIN CAMBIO — programa USD 100.00 (base USD 2000.00) + servicios USD 7.53 = USD 107.53 (2000 · 100 · 7.53 · 107.53)
+RED DEL NAVEGADOR: 1116 peticiones, 2036 KiB, 0 fallidas; pasarela (Auth+REST): 1743 peticiones
+pasarela por ruta (top): GET /rest/v1/usuarios×301 · GET /auth/v1/user×260 · GET /rest/v1/ventas×83 · GET /rest/v1/aliados_b2b×45 · GET /rest/v1/programas×40 · GET /rest/v1/servicios_adicionales×40 · GET /rest/v1/ventas_basica×36 · GET /rest/v1/abonos×35
+=== 237 comprobaciones, 25 fallo(s)

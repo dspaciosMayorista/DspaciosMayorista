@@ -46,3 +46,24 @@ export async function convertirCotizacionCarrito(id, opts) {
   if (implConvertirCotizacionCarrito) return implConvertirCotizacionCarrito(id, opts);
   throw new Error("convertirCotizacionCarrito: no implementado en el stub de pruebas — instala una implementación con __setConvertirCotizacionCarrito");
 }
+
+// #461 — interés anónimo en una cotización de programa / solicitud B2B-directa (importado por
+// components/programas/InteresCotizacionPrograma.tsx desde /cot/[token]). CONFIGURABLE (mismo criterio que
+// buscarHoteles/buscarReceptivos arriba): por defecto devuelve un error (ninguna prueba de rutas lo ejercita);
+// la prueba de texto honesto de InteresCotizacionPrograma (ronda 8) instala implementaciones concretas.
+let implRegistrarInteres = null;
+export function __setRegistrarInteres(fn) {
+  implRegistrarInteres = fn;
+}
+export async function registrarInteresCotizacionPrograma(...args) {
+  if (implRegistrarInteres) return implRegistrarInteres(...args);
+  return { ok: false, error: "stub" };
+}
+let implResolverOrigenInteres = null;
+export function __setResolverOrigenInteres(fn) {
+  implResolverOrigenInteres = fn;
+}
+export async function resolverOrigenInteresCotizacionPrograma(...args) {
+  if (implResolverOrigenInteres) return implResolverOrigenInteres(...args);
+  return "visitante";
+}

@@ -1,0 +1,33 @@
+GoTrue real listo (migraciones propias aplicadas sobre auth)
+psql:<stdin>:11: NOTICE:  trigger "t461_falla_asistencia" for relation "public.ventas" does not exist, skipping
+FALLO INYECTADO en ventas.asistencia_medica (solo en la copia desechable)
+PostgREST real listo contra real461_85fc4fec
+
+### Inicio de sesión real contra GoTrue (contraseña Prueba461!)
+OK    operaciones.461@t461.test: HTTP 200, sub = 46100000-0000-4000-8000-000000000001, JWT firmado por GoTrue (rol authenticated)
+OK    admin.min.461@t461.test: HTTP 200, sub = 46100000-0000-4000-8000-000000000002, JWT firmado por GoTrue (rol authenticated)
+OK    gerencia.461@t461.test: HTTP 200, sub = 46100000-0000-4000-8000-000000000003, JWT firmado por GoTrue (rol authenticated)
+OK    contraseña equivocada → rechazada por GoTrue (HTTP 400)
+OK    las 3 cuentas tienen su identidad de correo en auth.identities (creadas por la semilla)
+OK    la fila de usuarios de cada cuenta está activa y con rol
+next start (build NAbe8dl9Q-KBHUV4cMfwm) en :3461
+
+### Inicio de sesión por la pantalla /login (GoTrue real, sin cookie fabricada)
+OK    contraseña equivocada en la pantalla → se queda en /login
+OK    operaciones.461 entra por la pantalla (ruta tras el login: /dashboard)
+OK    la pasarela registró el POST /auth/v1/token = 200 de GoTrue real
+
+### Falla inyectada en ventas.asistencia_medica · N2 SALIDA NETO histórico con asistencia por día · agencia · NETO · SIN la migración 363 (la reversión también falla)
+OK    la reserva NO llega a la ficha: falló
+OK    el mensaje es accionable: «No fue posible guardar la reserva. Intenta nuevamente o contacta a soporte. El contrato DTM-0001 quedó creado a medias y no se pudo deshacer automáticamente: revísalo ant»
+OK    el servidor registró el fallo técnico con su etapa «error_asistencia_medica_venta»
+OK    el mensaje nombra el contrato que quedó a medias
+OK    aviso en pantalla: «Este formulario no se puede reenviar: el contrato DTM-0001 quedó a medias y reservar otra vez crearía un segundo contrato. Revísalo en Contr»
+OK    el botón «Generar reserva» queda inhabilitado
+OK    queda UN contrato pendiente (el nombrado en el aviso, DTM-0001) sin cobertura marcada, para revisar (DTM-0001 · pendiente · false)
+OK    un segundo envío (requestSubmit) NO crea otro contrato (ventas = 3)
+  petición fallida: GET http://127.0.0.1:3461/_next/image?url=%2Fmarca%2Flogo-full.png&w=256&q=75 → net::ERR_ABORTED (cancelada por el navegador)
+  petición fallida: GET http://127.0.0.1:3461/_next/image?url=%2Fmarca%2Flogo-full.png&w=256&q=75 → net::ERR_ABORTED (cancelada por el navegador)
+RED DEL NAVEGADOR: 133 peticiones, 685 KiB, 2 fallidas; pasarela (Auth+REST): 119 peticiones
+pasarela por ruta (top): GET /rest/v1/usuarios×32 · GET /auth/v1/user×28 · POST /auth/v1/token×6 · HEAD /rest/v1/avisos×3 · GET /rest/v1/avisos×3 · GET /rest/v1/programas×3 · GET /rest/v1/programa_dias×3 · GET /rest/v1/programa_salidas×3
+=== 17 comprobaciones, 0 fallo(s)

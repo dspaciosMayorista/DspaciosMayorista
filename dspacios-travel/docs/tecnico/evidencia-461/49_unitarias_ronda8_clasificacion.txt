@@ -1,0 +1,55 @@
+ROUND 8 — full unit suite (observed)
+ℹ tests 10970
+ℹ pass 10942
+ℹ fail 28
+Failing names (28), compared by NAME with the pristine-HEAD baseline (scratchpad unit_orig.log):
+  new failures vs HEAD baseline: 0
+  failing on HEAD but passing now: 2 (identity-comment guards, satisfied by the owner-approved comments added in earlier rounds)
+Names:
+  ✖ 1-3. page.tsx — Server Component que resuelve quickLoginEnabled/inactivo en el servidor
+  ✖ 289: los motivos nuevos de la elegibilidad ampliada tienen frase propia (no el genérico «Motivo de bloqueo»)
+  ✖ ArmadoClient.tsx — el aviso de hoteles Bernalo excluidos se muestra al generar el tarifario
+  ✖ CE elegido: el contacto se guarda con tipo CE y documento literal; la solicitud sigue
+  ✖ CRM leads: identidad documental = tipo + numero
+  ✖ DinamicoModal muestra el cotizador del carrito sin condicionarlo al acceso (ni aviso de 'sin permiso')
+  ✖ Filtros aplican a recomendados Y resto — misma fuente de filtros efectivos
+  ✖ HotelBernaloCotizarModal — tarjeta completa: mismo contenido comercial que HotelModal, precio/disponibilidad intactos
+  ✖ HotelModal — orden Salidas -> Motor interno -> Incluye -> Servicios add-on
+  ✖ Incluye/No incluye y add-ons dependen de LA OFERTA elegida (hotel.paqueteId), nunca de un paqueteId fijo ni de precio/disponibilidad — usan los componentes compartidos SeccionesIncluye/AddonsPaquete
+  ✖ No se toca lo que la corrección visual prohíbe modificar
+  ✖ Resultado (BuscadorBooking.tsx) — tarjeta completa para hotel persona en Buscar alojamiento
+  ✖ TarjetaUnidadBusqueda (VistaBooking.tsx) — tarjeta completa para hotel unidad/Bernalo en Buscar alojamiento
+  ✖ UbicacionHotel (mapa) sigue sin cambios — sin control expandible agregado
+  ✖ VistaBooking.tsx (tarjeta de exploración — 'O explora todos los alojamientos'/'Hoteles disponibles'): muestra el badge compacto 'Con condiciones'
+  ✖ VistaBooking.tsx — 'Ver opciones' dispara el detalle bajo demanda con dedup/caché y guarda contra carreras
+  ✖ aparecen en el orden exacto: Salidas < Motor interno < Incluye < Servicios add-on
+  ✖ cableado del acceso (solo el permiso de reservar decide la ruta interna; la sesión no bloquea la cotización pública)
+  ✖ colisión 23505: la solicitud OK, un solo insert, nada se sobrescribe y no se registra ningún error
+  ✖ conserva foto/video, categoría, etiquetas, condición, descripción — usa los componentes compartidos, nunca JSX reinventada
+  ✖ conserva foto/video, categoría, etiquetas, condición, descripción — usa los mismos componentes compartidos que Resultado
+  ✖ conserva ubicación/mapa vía el componente compartido UbicacionHotel
+  ✖ crearSolicitudReserva (real) — contacto CRM auxiliar
+  ✖ crm_lead_actualizar exige el formulario completo antes de bloquear y la app manda esas claves
+  ✖ dónde se muestra
+  ✖ el botón 'Ver opciones' llama abrirHotel (no setAbierto directo, que saltaría el detalle)
+  ✖ el código SQL no usa los helpers globales con deuda ni soy_asesor_del_contrato
+  ✖ el código de la migración 289 solo emite motivos que la interfaz conoce
+  ✖ el mensaje de éxito incluye r.aviso cuando viene presente
+  ✖ el total y las tablas de línea usan valorVisibleContratoItem/totalVisibleContratoItems — ya no queda la fórmula inline vieja
+  ✖ es Server Component (sin 'use client'), lee QUICK_LOGIN_ENABLED e inactivo de searchParams, y los pasa a LoginClient
+  ✖ failing tests:
+  ✖ incluido por DÍA (tarifa por unidad): publicación completa, mismo precio que un servicio por paquete con el total, y desglose persistido
+  ✖ la consulta es SECURITY DEFINER y solo authenticated la ejecuta
+  ✖ la vitrina con precio base NO la usa
+  ✖ las 4 secciones existen dentro de HotelModal
+  ✖ las opciones de zona/estrellas del panel salen de recomendados + resto combinados (universoFiltrable) — nunca solo del resto
+  ✖ las tablas no se conceden a anon ni authenticated
+  ✖ lib/contrato/valorContratoItem.ts / ContratoDocumento.tsx — regla C.15/F.31
+  ✖ migración 214: estructura que el contrato exige
+  ✖ persistencia: la composición guardada conserva el desglose por tramos (y se lee de vuelta), con neto = suma
+  ✖ pull_request normal, solo lectura, sin secretos, con timeout y limpieza
+  ✖ tarjetas filtra los recomendados con filtrarPorFiltros y ordena el resto con ordenarYFiltrarResto, usando el MISMO filtrosVistaEfectivos
+  ✖ tipos, scripts y workflow
+  ✖ ubicación: usa el componente compartido UbicacionHotel, con info?.ubicacion del hotel FÍSICO (nunca de la oferta)
+  ✖ workflow endurecido: pull_request, solo lectura, sin secretos ni Supabase remoto, limpieza always()
+  ✖ workflow focal 216/217

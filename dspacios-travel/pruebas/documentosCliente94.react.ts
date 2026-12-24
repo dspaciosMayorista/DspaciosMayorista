@@ -292,7 +292,8 @@ describe("servicios incluidos en el documento del cliente (sin precios por servi
     assert.match(t, /Traslado privado/);
     assert.match(t, /2 de 3 pasajeros \(2 adultos\)/);
     assert.match(t, /15 de octubre de 2030|15\/10\/2030|octubre/i, "lleva las fechas");
-    assert.match(t, /incluido en las tarifas por pasajero del paquete/);
+    assert.match(t, /El valor de estos servicios está incluido en el valor total del paquete\./);
+    assert.doesNotMatch(t, /tarifas por pasajero del paquete/, "la nota no habla de tarifas por pasajero (con solo el total exacto no se muestran)");
     assert.equal(veces(t, $(200_000)), 0, "sin el precio del servicio");
     assert.doesNotMatch(t, /Vuelo|Tiquete/, "el vuelo vive en el cuadro de vuelos, no en esta sección");
     assert.doesNotMatch(texto(conFechas(descripcionCotizacionManual), { resumenPrecios: resumen() }), /Servicios adicionales/, "no vuelve la tabla vieja con precios");

@@ -2,6 +2,7 @@
 //   Trayecto REAL contra PostgreSQL por HTTP: tarifasUnidadActions (crear/actualizar/duplicar/publicar), computarReservaBernalo y buscarAlojamientosUnidadPorFechas, sin simular el motor de precios.
 // Lo ÚNICO simulado: la sesión (auth.getUser) y efectos laterales ajenos. Base LOCAL desechable; no corre en `npm run test:*`.
 // Lanzar (desde dspacios-travel/): sh supabase/scripts/test_pg_local.sh pg304 g106_base PG102 pruebas/edadesHotelUnidadU1.pg.ts <migraciones 303, 304, 307, 308, 309 y 311 en supabase/migrations/>
+import { exigirUrlLocalDesechable } from "./support/exigirPostgrestLocalDesechable.mjs";
 import { test, describe, mock, before, after } from "node:test";
 import assert from "node:assert/strict";
 import { createHmac } from "node:crypto";
@@ -16,6 +17,7 @@ const SECRETO = process.env.PG102_JWT_SECRET ?? "";
 if (!DB || DB === "postgres" || !PGRST || !SECRETO) {
   throw new Error("Faltan PG102_BASE (desechable), PG102_POSTGREST y PG102_JWT_SECRET: usa supabase/scripts/test_pg_local.sh (prefijo PG102).");
 }
+await exigirUrlLocalDesechable(PGRST, { prefijoVar: "PGRST", secreto: SECRETO });
 
 type ResolveHook = (specifier: string, context: unknown, nextResolve: (specifier: string, context: unknown) => unknown) => unknown;
 const { registerHooks } = nodeModule as unknown as { registerHooks: (hooks: { resolve: ResolveHook }) => void };

@@ -1,0 +1,13 @@
+PUERTA 1 — error REAL de la reversión automática (log de PostgreSQL del contenedor desechable pg461b; corrida con el fallo de pasajeros del escenario original: menor con CC)
+Las líneas son las del log, filtradas por 'DTM-0001 ya no existe' (mismo patrón en DTM-0002/0003/0004 y en las corridas anteriores de la sesión):
+
+ERROR:  Pasajero 3: un menor no puede tener CC (usa RC o TI).                       <- la escritura de pasajeros que falla (crear_pasajeros_contrato)
+ERROR:  CONTRATO_CAMBIO: el contrato que abriste con el número DTM-0001 ya no existe. No se cambió nada.     <- la REVERSIÓN que también falla
+CONTEXT:  PL/pgSQL function contrato_verificar_identidad(text,boolean) line 13 at RAISE
+	SQL statement "SELECT public.contrato_verificar_identidad(coalesce(n_new, n_old), estricto and modo <> 'desajuste')"
+	PL/pgSQL function contrato_guarda_identidad() line 40 at PERFORM
+	SQL statement "DELETE FROM ONLY "public"."contrato_condiciones" WHERE $1 OPERATOR(pg_catalog.=) "numero_contrato""
+	SQL statement "delete from public.ventas where numero_contrato = p_numero_contrato"
+	PL/pgSQL function revertir_contrato_incompleto(text,text) line 56 at SQL statement
+CAUSA: migración 210 (revertir_contrato_incompleto) borra una lista fija de hijas y luego ventas; contrato_condiciones y otras ~10 hijas con ON DELETE CASCADE caen en cascada con la
+fila padre ya borrada, y la guarda de identidad de la 284 (la petición lleva x-contratos) responde F4601. La 210 es anterior a la 284 y nunca se actualizó.

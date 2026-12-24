@@ -1,0 +1,423 @@
+GoTrue real listo (migraciones propias aplicadas sobre auth)
+PostgREST real listo contra real461_aadc40c2
+
+### Inicio de sesión real contra GoTrue (contraseña Prueba461!)
+OK    operaciones.461@t461.test: HTTP 200, sub = 46100000-0000-4000-8000-000000000001, JWT firmado por GoTrue (rol authenticated)
+OK    admin.min.461@t461.test: HTTP 200, sub = 46100000-0000-4000-8000-000000000002, JWT firmado por GoTrue (rol authenticated)
+OK    gerencia.461@t461.test: HTTP 200, sub = 46100000-0000-4000-8000-000000000003, JWT firmado por GoTrue (rol authenticated)
+OK    contraseña equivocada → rechazada por GoTrue (HTTP 400)
+OK    las 3 cuentas tienen su identidad de correo en auth.identities (creadas por la semilla)
+OK    la fila de usuarios de cada cuenta está activa y con rol
+next start (build vHHl-i2EsNgB7wNN5GuEm) en :3461
+
+### Inicio de sesión por la pantalla /login (GoTrue real, sin cookie fabricada)
+OK    contraseña equivocada en la pantalla → se queda en /login
+OK    operaciones.461 entra por la pantalla (ruta tras el login: /dashboard)
+OK    la pasarela registró el POST /auth/v1/token = 200 de GoTrue real
+
+### Envío real · A1 SALIDA USD · precio del proveedor 200 con fee 5 % (211 por persona) · base sola · venta directa
+OK    pantalla: el total incluye los servicios (USD 422.00)
+OK    se creó UN contrato (DTM-0001)
+OK    ventas: precio USD 422.00 · comisión B2B USD 0.00 (422.00 · 0 · 0.00 · 368.00 · 2 · USD)
+OK    costos del contrato: asistencia USD 0.00 (su propia columna) · receptivo/programa USD 368.00 (0.00 · 368.00)
+OK    obligaciones (cada servicio con SU proveedor y servicio_id): programa|368|  (esperado programa|368|)
+FALLO USD: cada obligación en USD con su equivalente en COP a la TRM de costos 4.100 ()
+OK    ítems «Servicio · …»: 0 (venta de los servicios 0)
+OK    la suma de los ítems = PVP total USD 422.00 (422.00)
+  recursos: 13051 ms
+OK    [contrato · escritorio] A1 SALIDA USD · precio del proveedor 200 con fee 5 % (211 por persona) · base sola · venta directa: UNA fila «Paquete Turístico» con 2 adultos y 0 niño (["Paquete Turístico Destino sintético 461","2","0","USD $211","USD $0","USD $422"])
+OK    [contrato · escritorio] tarifas por persona y total exactos (USD $211 · USD $0 · USD $422)
+OK    [contrato · escritorio] sin filas técnicas, sin líneas de noches y sin precios de noches ni de servicios
+OK    [contrato · escritorio] sin desborde horizontal (0 px)
+OK    [contrato · escritorio] «Asistencia Médica» del resumen = No (documento: No)
+OK    [contrato · escritorio] el resumen no dice «No» mientras «Servicios incluidos» lista una asistencia
+  MEDIDA [contrato · escritorio] condiciones de pago: contenedor 672px · contenido 672px · tabla 672px · columnas recortadas sin desplazar: []
+OK    [contrato · escritorio] «Condiciones de pago»: TODAS las columnas visibles sin desplazarse (6 celdas, contenedor 672px, contenido 672px)
+OK    [enlace · escritorio] A1 SALIDA USD · precio del proveedor 200 con fee 5 % (211 por persona) · base sola · venta directa: UNA fila «Paquete Turístico» con 2 adultos y 0 niño (["Paquete Turístico Destino sintético 461","2","0","USD $211","USD $0","USD $422"])
+OK    [enlace · escritorio] tarifas por persona y total exactos (USD $211 · USD $0 · USD $422)
+OK    [enlace · escritorio] sin filas técnicas, sin líneas de noches y sin precios de noches ni de servicios
+OK    [enlace · escritorio] sin desborde horizontal (0 px)
+OK    [enlace · escritorio] «Asistencia Médica» del resumen = No (documento: No)
+OK    [enlace · escritorio] el resumen no dice «No» mientras «Servicios incluidos» lista una asistencia
+  MEDIDA [enlace · escritorio] condiciones de pago: contenedor 672px · contenido 672px · tabla 672px · columnas recortadas sin desplazar: []
+OK    [enlace · escritorio] «Condiciones de pago»: TODAS las columnas visibles sin desplazarse (6 celdas, contenedor 672px, contenido 672px)
+OK    documento del cliente: los servicios adicionales se describen como incluidos
+OK    documento del cliente: sin tabla de servicios con precio
+
+### Envío real · A2 SALIDA USD · fee 5 % · agencia · NETO · base 320 → comisión 16 (de la tarifa 200, no de 211)
+OK    pantalla: el total incluye los servicios (USD 422.00)
+OK    pantalla: base comisionable SOLO del programa base = $ 320 (USD $320)
+OK    pantalla: monto no comisionable SOLO del programa base = USD 102.00
+OK    pantalla: comisión TOTAL USD 16.00
+OK    pantalla: total exigible USD 406.00
+OK    se creó UN contrato (DTM-0002)
+OK    ventas: precio USD 406.00 · comisión B2B USD 16.00 (406.00 · 16.00 · 0.00 · 368.00 · 2 · USD)
+OK    costos del contrato: asistencia USD 0.00 (su propia columna) · receptivo/programa USD 368.00 (0.00 · 368.00)
+OK    aliados_b2b: base comisionable del PROGRAMA USD 320.00 (sin servicios) · comisión total USD 16.00 (320.00 · 16.00 · 16.00 · 0.00 · 0.500000 · 0.00 · pagada)
+OK    estado de la comisión: pagada (NETO: ya descontada del precio)
+OK    obligaciones (cada servicio con SU proveedor y servicio_id): programa|368|  (esperado programa|368|)
+FALLO USD: cada obligación en USD con su equivalente en COP a la TRM de costos 4.100 ()
+OK    ítems «Servicio · …»: 0 (venta de los servicios 0)
+OK    la suma de los ítems = PVP total USD 422.00 (422.00)
+  recursos: 14397 ms
+OK    [contrato · escritorio] A2 SALIDA USD · fee 5 % · agencia · NETO · base 320 → comisión 16 (de la tarifa 200, no de 211): UNA fila «Paquete Turístico» con 2 adultos y 0 niño (["Paquete Turístico Destino sintético 461","2","0","—","—","USD $406"])
+OK    [contrato · escritorio] tarifas por persona y total exactos (— · — · USD $406)
+OK    [contrato · escritorio] sin filas técnicas, sin líneas de noches y sin precios de noches ni de servicios
+OK    [contrato · escritorio] sin desborde horizontal (0 px)
+OK    [contrato · escritorio] «Asistencia Médica» del resumen = No (documento: No)
+OK    [contrato · escritorio] el resumen no dice «No» mientras «Servicios incluidos» lista una asistencia
+  MEDIDA [contrato · escritorio] condiciones de pago: contenedor 672px · contenido 672px · tabla 672px · columnas recortadas sin desplazar: []
+OK    [contrato · escritorio] «Condiciones de pago»: TODAS las columnas visibles sin desplazarse (6 celdas, contenedor 672px, contenido 672px)
+OK    [enlace · escritorio] A2 SALIDA USD · fee 5 % · agencia · NETO · base 320 → comisión 16 (de la tarifa 200, no de 211): UNA fila «Paquete Turístico» con 2 adultos y 0 niño (["Paquete Turístico Destino sintético 461","2","0","—","—","USD $406"])
+OK    [enlace · escritorio] tarifas por persona y total exactos (— · — · USD $406)
+OK    [enlace · escritorio] sin filas técnicas, sin líneas de noches y sin precios de noches ni de servicios
+OK    [enlace · escritorio] sin desborde horizontal (0 px)
+OK    [enlace · escritorio] «Asistencia Médica» del resumen = No (documento: No)
+OK    [enlace · escritorio] el resumen no dice «No» mientras «Servicios incluidos» lista una asistencia
+  MEDIDA [enlace · escritorio] condiciones de pago: contenedor 672px · contenido 672px · tabla 672px · columnas recortadas sin desplazar: []
+OK    [enlace · escritorio] «Condiciones de pago»: TODAS las columnas visibles sin desplazarse (6 celdas, contenedor 672px, contenido 672px)
+OK    documento del cliente: los servicios adicionales se describen como incluidos
+OK    documento del cliente: sin tabla de servicios con precio
+
+### Envío real · B1 SALIDA USD · fee 3 % + asistencia USD 2/día (3 días × 2 personas = 12 → 16) · venta directa
+OK    pantalla: el total incluye los servicios (USD 430.00)
+FALLO el envío no llegó al contrato; mensaje: Esta conversión tiene costos con proveedores en USD: ingresa la TRM de costos (pesos por dólar) para congelar su equivalente en pesos. Es distinta de la TRM de cobro.
+--- log del servidor (cola) ---
+ert_hijas duracion_ms=102 resultado=ok
+[medicion] flujo=reservar_programa flujo_id=20a2008e-710a-43ec-a80f-efecf48274d1 etapa=cxp_programa duracion_ms=34 resultado=ok
+[medicion] flujo=reservar_programa flujo_id=20a2008e-710a-43ec-a80f-efecf48274d1 etapa=total duracion_ms=364 resultado=ok
+[medicion] flujo=reservar_programa flujo_id=09b251db-ee92-4c9c-bbd9-004369b23db9 etapa=contexto_auth_getUser duracion_ms=45 resultado=ok
+[medicion] flujo=reservar_programa flujo_id=09b251db-ee92-4c9c-bbd9-004369b23db9 etapa=contexto_perfil_query duracion_ms=10 resultado=ok
+[medicion] flujo=reservar_programa flujo_id=09b251db-ee92-4c9c-bbd9-004369b23db9 etapa=contexto duracion_ms=56 resultado=ok
+[medicion] flujo=reservar_programa flujo_id=09b251db-ee92-4c9c-bbd9-004369b23db9 etapa=validacion_programa duracion_ms=64 resultado=rechazado
+[medicion] flujo=reservar_programa flujo_id=35a4fa2b-bba6-4654-b863-36a3fef8964d etapa=contexto_auth_getUser duracion_ms=51 resultado=ok
+[medicion] flujo=reservar_programa flujo_id=35a4fa2b-bba6-4654-b863-36a3fef8964d etapa=contexto_perfil_query duracion_ms=11 resultado=ok
+[medicion] flujo=reservar_programa flujo_id=35a4fa2b-bba6-4654-b863-36a3fef8964d etapa=contexto duracion_ms=62 resultado=ok
+[medicion] flujo=reservar_programa flujo_id=35a4fa2b-bba6-4654-b863-36a3fef8964d etapa=validacion_programa duracion_ms=62 resultado=ok
+[medicion] flujo=reservar_programa flujo_id=35a4fa2b-bba6-4654-b863-36a3fef8964d etapa=numero_contrato duracion_ms=27 resultado=ok
+[medicion] flujo=reservar_programa flujo_id=35a4fa2b-bba6-4654-b863-36a3fef8964d etapa=insert_venta duracion_ms=27 resultado=ok
+[medicion] flujo=reservar_programa flujo_id=35a4fa2b-bba6-4654-b863-36a3fef8964d etapa=insert_hijas duracion_ms=113 resultado=ok
+[medicion] flujo=reservar_programa flujo_id=35a4fa2b-bba6-4654-b863-36a3fef8964d etapa=cxp_programa duracion_ms=28 resultado=ok
+[medicion] flujo=reservar_programa flujo_id=35a4fa2b-bba6-4654-b863-36a3fef8964d etapa=total duracion_ms=410 resultado=ok
+
+
+### Envío real · B2 SALIDA USD · agencia · NETO · base 16 + participación 1,76 = 17,76 → 412,24
+OK    pantalla: el total incluye los servicios (USD 430.00)
+OK    pantalla: base comisionable SOLO del programa base = $ 320 (USD $320)
+OK    pantalla: monto no comisionable SOLO del programa base = USD 94.00
+OK    pantalla: comisión del programa USD 16.00 (base USD 320.00) + participación USD 1.76 sobre la ganancia de los servicios USD 3.52 (otra base)
+OK    pantalla: comisión TOTAL USD 17.76
+OK    pantalla: total exigible USD 412.24
+FALLO el envío no llegó al contrato; mensaje: Esta conversión tiene costos con proveedores en USD: ingresa la TRM de costos (pesos por dólar) para congelar su equivalente en pesos. Es distinta de la TRM de cobro.
+--- log del servidor (cola) ---
+ion_ms=10 resultado=ok
+[medicion] flujo=reservar_programa flujo_id=09b251db-ee92-4c9c-bbd9-004369b23db9 etapa=contexto duracion_ms=56 resultado=ok
+[medicion] flujo=reservar_programa flujo_id=09b251db-ee92-4c9c-bbd9-004369b23db9 etapa=validacion_programa duracion_ms=64 resultado=rechazado
+[medicion] flujo=reservar_programa flujo_id=35a4fa2b-bba6-4654-b863-36a3fef8964d etapa=contexto_auth_getUser duracion_ms=51 resultado=ok
+[medicion] flujo=reservar_programa flujo_id=35a4fa2b-bba6-4654-b863-36a3fef8964d etapa=contexto_perfil_query duracion_ms=11 resultado=ok
+[medicion] flujo=reservar_programa flujo_id=35a4fa2b-bba6-4654-b863-36a3fef8964d etapa=contexto duracion_ms=62 resultado=ok
+[medicion] flujo=reservar_programa flujo_id=35a4fa2b-bba6-4654-b863-36a3fef8964d etapa=validacion_programa duracion_ms=62 resultado=ok
+[medicion] flujo=reservar_programa flujo_id=35a4fa2b-bba6-4654-b863-36a3fef8964d etapa=numero_contrato duracion_ms=27 resultado=ok
+[medicion] flujo=reservar_programa flujo_id=35a4fa2b-bba6-4654-b863-36a3fef8964d etapa=insert_venta duracion_ms=27 resultado=ok
+[medicion] flujo=reservar_programa flujo_id=35a4fa2b-bba6-4654-b863-36a3fef8964d etapa=insert_hijas duracion_ms=113 resultado=ok
+[medicion] flujo=reservar_programa flujo_id=35a4fa2b-bba6-4654-b863-36a3fef8964d etapa=cxp_programa duracion_ms=28 resultado=ok
+[medicion] flujo=reservar_programa flujo_id=35a4fa2b-bba6-4654-b863-36a3fef8964d etapa=total duracion_ms=410 resultado=ok
+[medicion] flujo=reservar_programa flujo_id=00e697b2-e517-493b-bf09-3f735be944f2 etapa=contexto_auth_getUser duracion_ms=44 resultado=ok
+[medicion] flujo=reservar_programa flujo_id=00e697b2-e517-493b-bf09-3f735be944f2 etapa=contexto_perfil_query duracion_ms=10 resultado=ok
+[medicion] flujo=reservar_programa flujo_id=00e697b2-e517-493b-bf09-3f735be944f2 etapa=contexto duracion_ms=54 resultado=ok
+[medicion] flujo=reservar_programa flujo_id=00e697b2-e517-493b-bf09-3f735be944f2 etapa=validacion_programa duracion_ms=80 resultado=rechazado
+
+
+### Envío real · B3 SALIDA USD · freelance · PVP · se cobra 430 y 17,76 quedan pendientes
+OK    pantalla: el total incluye los servicios (USD 430.00)
+OK    pantalla: base comisionable SOLO del programa base = $ 320 (USD $320)
+OK    pantalla: monto no comisionable SOLO del programa base = USD 94.00
+OK    pantalla: comisión del programa USD 16.00 (base USD 320.00) + participación USD 1.76 sobre la ganancia de los servicios USD 3.52 (otra base)
+OK    pantalla: comisión TOTAL USD 17.76
+OK    pantalla: total exigible USD 430.00
+FALLO el envío no llegó al contrato; mensaje: Esta conversión tiene costos con proveedores en USD: ingresa la TRM de costos (pesos por dólar) para congelar su equivalente en pesos. Es distinta de la TRM de cobro.
+--- log del servidor (cola) ---
+ion_ms=11 resultado=ok
+[medicion] flujo=reservar_programa flujo_id=35a4fa2b-bba6-4654-b863-36a3fef8964d etapa=contexto duracion_ms=62 resultado=ok
+[medicion] flujo=reservar_programa flujo_id=35a4fa2b-bba6-4654-b863-36a3fef8964d etapa=validacion_programa duracion_ms=62 resultado=ok
+[medicion] flujo=reservar_programa flujo_id=35a4fa2b-bba6-4654-b863-36a3fef8964d etapa=numero_contrato duracion_ms=27 resultado=ok
+[medicion] flujo=reservar_programa flujo_id=35a4fa2b-bba6-4654-b863-36a3fef8964d etapa=insert_venta duracion_ms=27 resultado=ok
+[medicion] flujo=reservar_programa flujo_id=35a4fa2b-bba6-4654-b863-36a3fef8964d etapa=insert_hijas duracion_ms=113 resultado=ok
+[medicion] flujo=reservar_programa flujo_id=35a4fa2b-bba6-4654-b863-36a3fef8964d etapa=cxp_programa duracion_ms=28 resultado=ok
+[medicion] flujo=reservar_programa flujo_id=35a4fa2b-bba6-4654-b863-36a3fef8964d etapa=total duracion_ms=410 resultado=ok
+[medicion] flujo=reservar_programa flujo_id=00e697b2-e517-493b-bf09-3f735be944f2 etapa=contexto_auth_getUser duracion_ms=44 resultado=ok
+[medicion] flujo=reservar_programa flujo_id=00e697b2-e517-493b-bf09-3f735be944f2 etapa=contexto_perfil_query duracion_ms=10 resultado=ok
+[medicion] flujo=reservar_programa flujo_id=00e697b2-e517-493b-bf09-3f735be944f2 etapa=contexto duracion_ms=54 resultado=ok
+[medicion] flujo=reservar_programa flujo_id=00e697b2-e517-493b-bf09-3f735be944f2 etapa=validacion_programa duracion_ms=80 resultado=rechazado
+[medicion] flujo=reservar_programa flujo_id=7fd67cd4-abc1-4c2d-8695-2fbd7e255ee2 etapa=contexto_auth_getUser duracion_ms=45 resultado=ok
+[medicion] flujo=reservar_programa flujo_id=7fd67cd4-abc1-4c2d-8695-2fbd7e255ee2 etapa=contexto_perfil_query duracion_ms=10 resultado=ok
+[medicion] flujo=reservar_programa flujo_id=7fd67cd4-abc1-4c2d-8695-2fbd7e255ee2 etapa=contexto duracion_ms=56 resultado=ok
+[medicion] flujo=reservar_programa flujo_id=7fd67cd4-abc1-4c2d-8695-2fbd7e255ee2 etapa=validacion_programa duracion_ms=68 resultado=rechazado
+
+
+### Envío real · B4 SALIDA USD · 2 adultos + 1 NIÑO (paga y está cubierto): base 518 + asistencia 3 personas = 18 → 24 · total 542
+OK    pantalla: el total incluye los servicios (USD 542.00)
+FALLO el envío no llegó al contrato; mensaje: Esta conversión tiene costos con proveedores en USD: ingresa la TRM de costos (pesos por dólar) para congelar su equivalente en pesos. Es distinta de la TRM de cobro.
+--- log del servidor (cola) ---
+ion_ms=11 resultado=ok
+[medicion] flujo=reservar_programa flujo_id=35a4fa2b-bba6-4654-b863-36a3fef8964d etapa=contexto duracion_ms=62 resultado=ok
+[medicion] flujo=reservar_programa flujo_id=35a4fa2b-bba6-4654-b863-36a3fef8964d etapa=validacion_programa duracion_ms=62 resultado=ok
+[medicion] flujo=reservar_programa flujo_id=35a4fa2b-bba6-4654-b863-36a3fef8964d etapa=numero_contrato duracion_ms=27 resultado=ok
+[medicion] flujo=reservar_programa flujo_id=35a4fa2b-bba6-4654-b863-36a3fef8964d etapa=insert_venta duracion_ms=27 resultado=ok
+[medicion] flujo=reservar_programa flujo_id=35a4fa2b-bba6-4654-b863-36a3fef8964d etapa=insert_hijas duracion_ms=113 resultado=ok
+[medicion] flujo=reservar_programa flujo_id=35a4fa2b-bba6-4654-b863-36a3fef8964d etapa=cxp_programa duracion_ms=28 resultado=ok
+[medicion] flujo=reservar_programa flujo_id=35a4fa2b-bba6-4654-b863-36a3fef8964d etapa=total duracion_ms=410 resultado=ok
+[medicion] flujo=reservar_programa flujo_id=00e697b2-e517-493b-bf09-3f735be944f2 etapa=contexto_auth_getUser duracion_ms=44 resultado=ok
+[medicion] flujo=reservar_programa flujo_id=00e697b2-e517-493b-bf09-3f735be944f2 etapa=contexto_perfil_query duracion_ms=10 resultado=ok
+[medicion] flujo=reservar_programa flujo_id=00e697b2-e517-493b-bf09-3f735be944f2 etapa=contexto duracion_ms=54 resultado=ok
+[medicion] flujo=reservar_programa flujo_id=00e697b2-e517-493b-bf09-3f735be944f2 etapa=validacion_programa duracion_ms=80 resultado=rechazado
+[medicion] flujo=reservar_programa flujo_id=7fd67cd4-abc1-4c2d-8695-2fbd7e255ee2 etapa=contexto_auth_getUser duracion_ms=45 resultado=ok
+[medicion] flujo=reservar_programa flujo_id=7fd67cd4-abc1-4c2d-8695-2fbd7e255ee2 etapa=contexto_perfil_query duracion_ms=10 resultado=ok
+[medicion] flujo=reservar_programa flujo_id=7fd67cd4-abc1-4c2d-8695-2fbd7e255ee2 etapa=contexto duracion_ms=56 resultado=ok
+[medicion] flujo=reservar_programa flujo_id=7fd67cd4-abc1-4c2d-8695-2fbd7e255ee2 etapa=validacion_programa duracion_ms=68 resultado=rechazado
+
+
+### Envío real · C1 HOTEL USD (noche por PERSONA) · fee 3 % + asistencia · sin noches adicionales · 430
+OK    pantalla: el total incluye los servicios (USD 430.00)
+OK    se creó UN contrato (DTM-0003)
+OK    ventas: precio USD 430.00 · comisión B2B USD 0.00 (430.00 · 0 · 12.00 · 368.00 · 2 · USD)
+OK    costos del contrato: asistencia USD 12.00 (su propia columna) · receptivo/programa USD 368.00 (12.00 · 368.00)
+OK    obligaciones (cada servicio con SU proveedor y servicio_id): asistencia|12| ; programa|368|  (esperado asistencia|12| ; programa|368|)
+OK    USD: cada obligación en USD con su equivalente en COP a la TRM de costos 4.100 (49200, 1508800)
+OK    ítems «Servicio · …»: 1 (venta de los servicios 16.00)
+OK    la suma de los ítems = PVP total USD 430.00 (430.00)
+  recursos: 11209 ms
+OK    [contrato · escritorio] C1 HOTEL USD (noche por PERSONA) · fee 3 % + asistencia · sin noches adicionales · 430: UNA fila «Paquete Turístico» con 2 adultos y 0 niño (["Paquete Turístico Destino sintético 461","2","0","—","—","USD $430"])
+OK    [contrato · escritorio] tarifas por persona y total exactos (— · — · USD $430)
+OK    [contrato · escritorio] sin filas técnicas, sin líneas de noches y sin precios de noches ni de servicios
+OK    [contrato · escritorio] sin desborde horizontal (0 px)
+OK    [contrato · escritorio] «Asistencia Médica» del resumen = Sí (documento: Sí)
+OK    [contrato · escritorio] el resumen no dice «No» mientras «Servicios incluidos» lista una asistencia
+  MEDIDA [contrato · escritorio] condiciones de pago: contenedor 672px · contenido 672px · tabla 672px · columnas recortadas sin desplazar: []
+OK    [contrato · escritorio] «Condiciones de pago»: TODAS las columnas visibles sin desplazarse (6 celdas, contenedor 672px, contenido 672px)
+OK    [enlace · escritorio] C1 HOTEL USD (noche por PERSONA) · fee 3 % + asistencia · sin noches adicionales · 430: UNA fila «Paquete Turístico» con 2 adultos y 0 niño (["Paquete Turístico Destino sintético 461","2","0","—","—","USD $430"])
+OK    [enlace · escritorio] tarifas por persona y total exactos (— · — · USD $430)
+OK    [enlace · escritorio] sin filas técnicas, sin líneas de noches y sin precios de noches ni de servicios
+OK    [enlace · escritorio] sin desborde horizontal (0 px)
+OK    [enlace · escritorio] «Asistencia Médica» del resumen = Sí (documento: Sí)
+OK    [enlace · escritorio] el resumen no dice «No» mientras «Servicios incluidos» lista una asistencia
+  MEDIDA [enlace · escritorio] condiciones de pago: contenedor 672px · contenido 672px · tabla 672px · columnas recortadas sin desplazar: []
+OK    [enlace · escritorio] «Condiciones de pago»: TODAS las columnas visibles sin desplazarse (6 celdas, contenedor 672px, contenido 672px)
+OK    documento del cliente: los servicios adicionales se describen como incluidos
+OK    documento del cliente: sin tabla de servicios con precio
+
+### Envío real · C2 HOTEL USD (por PERSONA) · 1 noche adicional: asistencia 4 días = 16 → 21 · total 519 · obligación de la noche 73,6
+OK    pantalla: el total incluye los servicios (USD 519.00)
+OK    se creó UN contrato (DTM-0004)
+OK    ventas: precio USD 519.00 · comisión B2B USD 0.00 (519.00 · 0 · 16.00 · 441.60 · 2 · USD)
+OK    costos del contrato: asistencia USD 16.00 (su propia columna) · receptivo/programa USD 441.60 (16.00 · 441.60)
+FALLO obligaciones (cada servicio con SU proveedor y servicio_id): asistencia|16| ; programa|441.6|  (esperado asistencia|16| ; programa|368| ; programa|73.6|)
+OK    USD: cada obligación en USD con su equivalente en COP a la TRM de costos 4.100 (65600, 1810560)
+OK    ítems «Servicio · …»: 1 (venta de los servicios 21.00)
+OK    la suma de los ítems = PVP total USD 519.00 (519.00)
+  recursos: 11191 ms
+OK    [contrato · escritorio] C2 HOTEL USD (por PERSONA) · 1 noche adicional: asistencia 4 días = 16 → 21 · total 519 · obligación de la noche 73,6: UNA fila «Paquete Turístico» con 2 adultos y 0 niño (["Paquete Turístico Destino sintético 461","2","0","—","—","USD $519"])
+OK    [contrato · escritorio] tarifas por persona y total exactos (— · — · USD $519)
+OK    [contrato · escritorio] sin filas técnicas, sin líneas de noches y sin precios de noches ni de servicios
+OK    [contrato · escritorio] sin desborde horizontal (0 px)
+OK    [contrato · escritorio] «Asistencia Médica» del resumen = Sí (documento: Sí)
+OK    [contrato · escritorio] el resumen no dice «No» mientras «Servicios incluidos» lista una asistencia
+  MEDIDA [contrato · escritorio] condiciones de pago: contenedor 672px · contenido 672px · tabla 672px · columnas recortadas sin desplazar: []
+OK    [contrato · escritorio] «Condiciones de pago»: TODAS las columnas visibles sin desplazarse (6 celdas, contenedor 672px, contenido 672px)
+OK    [enlace · escritorio] C2 HOTEL USD (por PERSONA) · 1 noche adicional: asistencia 4 días = 16 → 21 · total 519 · obligación de la noche 73,6: UNA fila «Paquete Turístico» con 2 adultos y 0 niño (["Paquete Turístico Destino sintético 461","2","0","—","—","USD $519"])
+OK    [enlace · escritorio] tarifas por persona y total exactos (— · — · USD $519)
+OK    [enlace · escritorio] sin filas técnicas, sin líneas de noches y sin precios de noches ni de servicios
+OK    [enlace · escritorio] sin desborde horizontal (0 px)
+OK    [enlace · escritorio] «Asistencia Médica» del resumen = Sí (documento: Sí)
+OK    [enlace · escritorio] el resumen no dice «No» mientras «Servicios incluidos» lista una asistencia
+  MEDIDA [enlace · escritorio] condiciones de pago: contenedor 672px · contenido 672px · tabla 672px · columnas recortadas sin desplazar: []
+OK    [enlace · escritorio] «Condiciones de pago»: TODAS las columnas visibles sin desplazarse (6 celdas, contenedor 672px, contenido 672px)
+OK    documento del cliente: los servicios adicionales se describen como incluidos
+OK    documento del cliente: sin tabla de servicios con precio
+
+### Envío real · C3 HOTEL USD (por PERSONA) · 2 noches adicionales · agencia · NETO: asistencia 5 días = 20 → 26 · 608 − 25,01 = 582,99
+OK    pantalla: el total incluye los servicios (USD 608.00)
+OK    pantalla: base comisionable SOLO del programa base = $ 448 (USD $448)
+OK    pantalla: monto no comisionable SOLO del programa base = USD 134.00
+OK    pantalla: comisión del programa USD 22.40 (base USD 448.00) + participación USD 2.61 sobre la ganancia de los servicios USD 5.22 (otra base)
+OK    pantalla: comisión TOTAL USD 25.01
+OK    pantalla: total exigible USD 582.99
+OK    se creó UN contrato (DTM-0005)
+OK    ventas: precio USD 582.99 · comisión B2B USD 25.01 (582.99 · 25.01 · 20.00 · 515.20 · 2 · USD)
+OK    costos del contrato: asistencia USD 20.00 (su propia columna) · receptivo/programa USD 515.20 (20.00 · 515.20)
+OK    aliados_b2b: base comisionable del PROGRAMA USD 448.00 (sin servicios) · comisión total USD 25.01 (448.00 · 25.01 · 22.40 · 5.22 · 0.500000 · 2.61 · pagada)
+OK    aliados_b2b: componentes con SUS DOS bases — programa USD 22.40 (base USD 448.00) + servicios USD 2.61 (50 % de la ganancia USD 5.22) = total
+OK    estado de la comisión: pagada (NETO: ya descontada del precio)
+FALLO obligaciones (cada servicio con SU proveedor y servicio_id): asistencia|20| ; programa|515.2|  (esperado asistencia|20| ; programa|147.2| ; programa|368|)
+OK    USD: cada obligación en USD con su equivalente en COP a la TRM de costos 4.100 (82000, 2112320)
+OK    ítems «Servicio · …»: 1 (venta de los servicios 26.00)
+OK    la suma de los ítems = PVP total USD 608.00 (608.00)
+  recursos: 12979 ms
+OK    [contrato · escritorio] C3 HOTEL USD (por PERSONA) · 2 noches adicionales · agencia · NETO: asistencia 5 días = 20 → 26 · 608 − 25,01 = 582,99: UNA fila «Paquete Turístico» con 2 adultos y 0 niño (["Paquete Turístico Destino sintético 461","2","0","—","—","USD $582.99"])
+OK    [contrato · escritorio] tarifas por persona y total exactos (— · — · USD $582.99)
+OK    [contrato · escritorio] sin filas técnicas, sin líneas de noches y sin precios de noches ni de servicios
+OK    [contrato · escritorio] sin desborde horizontal (0 px)
+OK    [contrato · escritorio] «Asistencia Médica» del resumen = Sí (documento: Sí)
+OK    [contrato · escritorio] el resumen no dice «No» mientras «Servicios incluidos» lista una asistencia
+  MEDIDA [contrato · escritorio] condiciones de pago: contenedor 672px · contenido 672px · tabla 672px · columnas recortadas sin desplazar: []
+OK    [contrato · escritorio] «Condiciones de pago»: TODAS las columnas visibles sin desplazarse (6 celdas, contenedor 672px, contenido 672px)
+OK    [enlace · escritorio] C3 HOTEL USD (por PERSONA) · 2 noches adicionales · agencia · NETO: asistencia 5 días = 20 → 26 · 608 − 25,01 = 582,99: UNA fila «Paquete Turístico» con 2 adultos y 0 niño (["Paquete Turístico Destino sintético 461","2","0","—","—","USD $582.99"])
+OK    [enlace · escritorio] tarifas por persona y total exactos (— · — · USD $582.99)
+OK    [enlace · escritorio] sin filas técnicas, sin líneas de noches y sin precios de noches ni de servicios
+OK    [enlace · escritorio] sin desborde horizontal (0 px)
+OK    [enlace · escritorio] «Asistencia Médica» del resumen = Sí (documento: Sí)
+OK    [enlace · escritorio] el resumen no dice «No» mientras «Servicios incluidos» lista una asistencia
+  MEDIDA [enlace · escritorio] condiciones de pago: contenedor 672px · contenido 672px · tabla 672px · columnas recortadas sin desplazar: []
+OK    [enlace · escritorio] «Condiciones de pago»: TODAS las columnas visibles sin desplazarse (6 celdas, contenedor 672px, contenido 672px)
+OK    documento del cliente: los servicios adicionales se describen como incluidos
+OK    documento del cliente: sin tabla de servicios con precio
+
+### Envío real · D1 HOTEL COP (noche por HABITACIÓN) · 1 noche adicional: base 2.062.000 + noche 310.000 + asistencia 80.000 → 104.000 = 2.476.000
+OK    pantalla: el total incluye los servicios ($ 2.476.000)
+OK    se creó UN contrato (DTM-0006)
+OK    ventas: precio $ 2.476.000 · comisión B2B $ 0 (2476000.00 · 0 · 80000.00 · 2116000.00 · 2 · COP)
+OK    costos del contrato: asistencia $ 80.000 (su propia columna) · receptivo/programa $ 2.116.000 (80000.00 · 2116000.00)
+FALLO obligaciones (cada servicio con SU proveedor y servicio_id): asistencia|80000| ; programa|2116000|  (esperado asistencia|80000| ; programa|1840000| ; programa|276000|)
+OK    ítems «Servicio · …»: 1 (venta de los servicios 104000.00)
+OK    la suma de los ítems = PVP total $ 2.476.000 (2476000.00)
+  recursos: 10910 ms
+OK    [contrato · escritorio] D1 HOTEL COP (noche por HABITACIÓN) · 1 noche adicional: base 2.062.000 + noche 310.000 + asistencia 80.000 → 104.000 = 2.476.000: UNA fila «Paquete Turístico» con 2 adultos y 0 niño (["Paquete Turístico Destino sintético 461","2","0","—","—","$ 2.476.000"])
+OK    [contrato · escritorio] tarifas por persona y total exactos (— · — · $ 2.476.000)
+OK    [contrato · escritorio] sin filas técnicas, sin líneas de noches y sin precios de noches ni de servicios
+OK    [contrato · escritorio] sin desborde horizontal (0 px)
+OK    [contrato · escritorio] «Asistencia Médica» del resumen = Sí (documento: Sí)
+OK    [contrato · escritorio] el resumen no dice «No» mientras «Servicios incluidos» lista una asistencia
+  MEDIDA [contrato · escritorio] condiciones de pago: contenedor 672px · contenido 672px · tabla 672px · columnas recortadas sin desplazar: []
+OK    [contrato · escritorio] «Condiciones de pago»: TODAS las columnas visibles sin desplazarse (6 celdas, contenedor 672px, contenido 672px)
+OK    [enlace · escritorio] D1 HOTEL COP (noche por HABITACIÓN) · 1 noche adicional: base 2.062.000 + noche 310.000 + asistencia 80.000 → 104.000 = 2.476.000: UNA fila «Paquete Turístico» con 2 adultos y 0 niño (["Paquete Turístico Destino sintético 461","2","0","—","—","$ 2.476.000"])
+OK    [enlace · escritorio] tarifas por persona y total exactos (— · — · $ 2.476.000)
+OK    [enlace · escritorio] sin filas técnicas, sin líneas de noches y sin precios de noches ni de servicios
+OK    [enlace · escritorio] sin desborde horizontal (0 px)
+OK    [enlace · escritorio] «Asistencia Médica» del resumen = Sí (documento: Sí)
+OK    [enlace · escritorio] el resumen no dice «No» mientras «Servicios incluidos» lista una asistencia
+  MEDIDA [enlace · escritorio] condiciones de pago: contenedor 672px · contenido 672px · tabla 672px · columnas recortadas sin desplazar: []
+OK    [enlace · escritorio] «Condiciones de pago»: TODAS las columnas visibles sin desplazarse (6 celdas, contenedor 672px, contenido 672px)
+OK    documento del cliente: los servicios adicionales se describen como incluidos
+OK    documento del cliente: sin tabla de servicios con precio
+
+### Envío real · E1 SALIDA USD · asistencia YA INCLUIDA en el precio base (configuración guardada): la de por día NO se suma → 414
+OK    pantalla: el total incluye los servicios (USD 414.00)
+OK    pantalla: avisa que la asistencia por día NO se suma (ya está incluida en el precio base)
+OK    se creó UN contrato (DTM-0007)
+OK    ventas: precio USD 414.00 · comisión B2B USD 0.00 (414.00 · 0 · 0.00 · 368.00 · 2 · USD)
+OK    costos del contrato: asistencia USD 0.00 (su propia columna) · receptivo/programa USD 368.00 (0.00 · 368.00)
+OK    obligaciones (cada servicio con SU proveedor y servicio_id): programa|368|  (esperado programa|368|)
+FALLO USD: cada obligación en USD con su equivalente en COP a la TRM de costos 4.100 ()
+OK    ítems «Servicio · …»: 0 (venta de los servicios 0)
+OK    la suma de los ítems = PVP total USD 414.00 (414.00)
+  recursos: 12924 ms
+OK    [contrato · escritorio] E1 SALIDA USD · asistencia YA INCLUIDA en el precio base (configuración guardada): la de por día NO se suma → 414: UNA fila «Paquete Turístico» con 2 adultos y 0 niño (["Paquete Turístico Destino sintético 461","2","0","USD $207","USD $0","USD $414"])
+OK    [contrato · escritorio] tarifas por persona y total exactos (USD $207 · USD $0 · USD $414)
+OK    [contrato · escritorio] sin filas técnicas, sin líneas de noches y sin precios de noches ni de servicios
+OK    [contrato · escritorio] sin desborde horizontal (0 px)
+OK    [contrato · escritorio] «Asistencia Médica» del resumen = Sí (documento: Sí)
+OK    [contrato · escritorio] el resumen no dice «No» mientras «Servicios incluidos» lista una asistencia
+  MEDIDA [contrato · escritorio] condiciones de pago: contenedor 672px · contenido 672px · tabla 672px · columnas recortadas sin desplazar: []
+OK    [contrato · escritorio] «Condiciones de pago»: TODAS las columnas visibles sin desplazarse (6 celdas, contenedor 672px, contenido 672px)
+OK    [enlace · escritorio] E1 SALIDA USD · asistencia YA INCLUIDA en el precio base (configuración guardada): la de por día NO se suma → 414: UNA fila «Paquete Turístico» con 2 adultos y 0 niño (["Paquete Turístico Destino sintético 461","2","0","USD $207","USD $0","USD $414"])
+OK    [enlace · escritorio] tarifas por persona y total exactos (USD $207 · USD $0 · USD $414)
+OK    [enlace · escritorio] sin filas técnicas, sin líneas de noches y sin precios de noches ni de servicios
+OK    [enlace · escritorio] sin desborde horizontal (0 px)
+OK    [enlace · escritorio] «Asistencia Médica» del resumen = Sí (documento: Sí)
+OK    [enlace · escritorio] el resumen no dice «No» mientras «Servicios incluidos» lista una asistencia
+  MEDIDA [enlace · escritorio] condiciones de pago: contenedor 672px · contenido 672px · tabla 672px · columnas recortadas sin desplazar: []
+OK    [enlace · escritorio] «Condiciones de pago»: TODAS las columnas visibles sin desplazarse (6 celdas, contenedor 672px, contenido 672px)
+OK    documento del cliente: los servicios adicionales se describen como incluidos
+OK    documento del cliente: sin tabla de servicios con precio
+OK    se marca el servicio adicional «[461] Asistencia médica»
+OK    asistencia ya incluida en el precio base (doble cobro): la pantalla lo explica (ya está incluida en el precio base)
+OK    asistencia ya incluida en el precio base (doble cobro): no se creó contrato, obligación ni ítem
+OK    se marca el servicio adicional «[461] Asistencia médica»
+OK    servicio en COP en un programa en USD: la pantalla lo explica (no hay una regla de conversión definida)
+OK    servicio en COP en un programa en USD: no se creó contrato, obligación ni ítem
+
+### S8 · asistencia ya incluida en el precio base + TOUR (la asistencia NO se cobra)
+OK    se marca el servicio adicional «[461] Tour a las islas»
+OK    la pantalla informa «ya incluido en el precio base (no se cobra aparte)»
+OK    se creó UN contrato (DTM-0008)
+OK    S8: 2.500.000 + tour 300.000 = 2.800.000 y SIN costo de asistencia (2800000.00 · 0.00)
+OK    S8: ninguna obligación de asistencia
+
+### Falla de lectura · la configuración (programa_servicios) no se puede LEER (permiso)
+OK    la acción NO llega a un contrato; mensaje: No se pudo leer la configuración de servicios adicionales del programa. Por seguridad no se reserva sin ella: inténtalo de nuevo; si el prob
+OK    el mensaje explica que no se reserva sin leer los servicios
+OK    ninguna venta nueva
+OK    la numeración NO se consumió (secuencia 8/true)
+OK    ningún registro financiero, ítem, pasajero ni comisión escrito (ventas=10 aliados_b2b=4 cuentas_por_pagar=0 contrato_obligaciones_previstas=13 contrato_items=17 contrato_pasajeros=17)
+
+### Falla de lectura · la tabla programa_servicios NO EXISTE para PostgREST (PGRST205: lo que antes se tomaba por «sin servicios»)
+OK    la acción NO llega a un contrato; mensaje: No se pudo leer la configuración de servicios adicionales del programa. Por seguridad no se reserva sin ella: inténtalo de nuevo; si el prob
+OK    el mensaje explica que no se reserva sin leer los servicios
+OK    ninguna venta nueva
+OK    la numeración NO se consumió (secuencia 8/true)
+OK    ningún registro financiero, ítem, pasajero ni comisión escrito (ventas=10 aliados_b2b=4 cuentas_por_pagar=0 contrato_obligaciones_previstas=13 contrato_items=17 contrato_pasajeros=17)
+
+### Falla de lectura · el catálogo de servicios (servicios_adicionales) no se puede leer
+OK    la acción NO llega a un contrato; mensaje: No se pudo leer la configuración de servicios adicionales del programa. Por seguridad no se reserva sin ella: inténtalo de nuevo; si el prob
+OK    el mensaje explica que no se reserva sin leer los servicios
+OK    ninguna venta nueva
+OK    la numeración NO se consumió (secuencia 8/true)
+OK    ningún registro financiero, ítem, pasajero ni comisión escrito (ventas=10 aliados_b2b=4 cuentas_por_pagar=0 contrato_obligaciones_previstas=13 contrato_items=17 contrato_pasajeros=17)
+
+### Falla de lectura · las tarifas por grupo (servicio_tarifa_pax) no se pueden leer
+OK    la acción NO llega a un contrato; mensaje: No se pudo leer la configuración de servicios adicionales del programa. Por seguridad no se reserva sin ella: inténtalo de nuevo; si el prob
+OK    el mensaje explica que no se reserva sin leer los servicios
+OK    ninguna venta nueva
+OK    la numeración NO se consumió (secuencia 8/true)
+OK    ningún registro financiero, ítem, pasajero ni comisión escrito (ventas=10 aliados_b2b=4 cuentas_por_pagar=0 contrato_obligaciones_previstas=13 contrato_items=17 contrato_pasajeros=17)
+
+### Falla de lectura · las vigencias del servicio (servicio_temporadas) no se pueden leer
+OK    la acción NO llega a un contrato; mensaje: No se pudo leer la configuración de servicios adicionales del programa. Por seguridad no se reserva sin ella: inténtalo de nuevo; si el prob
+OK    el mensaje explica que no se reserva sin leer los servicios
+OK    ninguna venta nueva
+OK    la numeración NO se consumió (secuencia 8/true)
+OK    ningún registro financiero, ítem, pasajero ni comisión escrito (ventas=10 aliados_b2b=4 cuentas_por_pagar=0 contrato_obligaciones_previstas=13 contrato_items=17 contrato_pasajeros=17)
+
+### Control · todo restaurado: la misma pantalla reserva y el servicio obligatorio se cobra
+OK    se creó UN contrato (DTM-0009)
+OK    el tour OBLIGATORIO se cobró (2.800.000) y tiene su obligación (240.000, servicio 46132)
+
+### Páginas con la lectura rota (el usuario autenticado no puede leer programa_servicios)
+OK    la página de reserva muestra el aviso y NO ofrece el formulario
+OK    pestaña «Servicios adicionales»
+OK    el editor muestra el aviso y NO permite guardar (no se escribe una lista vacía encima)
+
+### Editor: guardado atómico sin margen por servicio, margen provisional conservado y falla inyectada entre la escritura y el borrado
+OK    el editor NO tiene campo de margen por servicio y avisa que el margen provisional anterior se conserva pero no se usa
+OK    se cambia el origen de la asistencia a «Obligatorio»
+OK    se pulsa «Guardar»
+OK    tras guardar: origen «obligatorio» y la fila CONSERVA su id
+OK    el margen provisional anterior (0,20 y 0,25) quedó INTACTO: sin pérdida de datos
+OK    tras recargar la pestaña muestra «obligatorio»
+OK    se vuelve a «Opcional» (se escribirá) …
+OK    … y se QUITA el último servicio (se borrará)
+OK    se pulsa «Guardar»
+OK    la pantalla informa el error: FALLO INYECTADO 461: borrado de servicios
+OK    la configuración anterior (TODAS las filas, incluidos los márgenes provisionales) quedó IDÉNTICA byte a byte (hash 00f044c0ef6fc216c245ea20ec0162e1)
+
+### Editor · fee GUARDADO 3 %: General y calculadora
+OK    General muestra el fee guardado: 3 (3)
+OK    la calculadora muestra el MISMO fee: 3 %
+OK    total de la calculadora = 519 (414 base + 84 noche + 21 asistencia)
+OK    la calculadora incluye la VENTA de la asistencia: 21
+OK    desglose conciliado con el total 519 (Desglose conciliado del total (solo personal autorizado) Precio de venta del proveedor (estancia y noches) USD $480 Fee bancario sobre el precio del proveedor (3%) USD $15 Redondeo del precio con fee USD $3 Asistencia médica: costo (personas × días × valor por)
+
+### Editor · cambiar el fee a 5 % en General, GUARDAR y calcular SIN recargar, y después recargando
+OK    se escribe 5 en «Fee bancario %»
+OK    se pulsa «Guardar cabecera»
+OK    guardado en la base: pct_fee_tarjeta = 0.0500
+OK    SIN recargar, la calculadora ya usa el fee guardado: 5 %
+OK    total con fee 5 % = 530 (422 + 86 + 22)
+OK    tras RECARGAR: mismo fee 5 % y mismo total 530
+OK    tras recargar, General muestra 5 (5)
+
+### Reserva con el fee 5 % guardado: debe cobrar 530
+OK    la pantalla de reserva muestra el total 530 con el fee guardado
+RED DEL NAVEGADOR: 2146 peticiones, 3125 KiB, 0 fallidas; pasarela (Auth+REST): 3075 peticiones
+pasarela por ruta (top): GET /rest/v1/usuarios×636 · GET /auth/v1/user×554 · GET /rest/v1/programas×87 · GET /rest/v1/ventas×81 · GET /rest/v1/programa_servicios×77 · GET /rest/v1/programa_blackouts×59 · GET /rest/v1/programa_salidas×57 · GET /rest/v1/programa_dias×56
+=== 274 comprobaciones, 10 fallo(s)

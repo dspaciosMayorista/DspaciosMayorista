@@ -14,6 +14,7 @@ import { desgloseNetoB2B } from "@/lib/finanzas/netoB2B";
 import { terminosNetoAjusteDeContrato } from "@/lib/contrato/netoContrato.server";
 import { cobroDeVenta } from "@/lib/finanzas/cobro";
 import { cargarAcuerdoMinimo } from "@/lib/contrato/acuerdoMinimo";
+import { cargarEvidenciaNetoPrograma } from "@/lib/contrato/evidenciaNetoPrograma.server";
 
 export const dynamic = "force-dynamic";
 
@@ -66,6 +67,7 @@ export default async function ContratoPublicoPage({
     { data: planes },
     { data: contratoCondiciones },
     { data: overridesCondiciones },
+    { data: estancia },
     habitacionesBernalo,
     resumenContrato,
     terminosNetoAjuste,
@@ -78,6 +80,8 @@ export default async function ContratoPublicoPage({
     sb.from("planes_alimentacion").select("codigo, nombre, nota_especial"),
     sb.from("contrato_condiciones").select("*").eq("numero_contrato", numero).order("orden"),
     sb.from("restriccion_overrides").select("*").eq("numero_contrato", numero).order("creado_en"),
+    // #88/#461: foto de la estancia (hotel + vigencia con noches adicionales; sin netos). El documento la usa para presentar las noches dentro del ÚNICO ítem «Paquete Turístico …».
+    sb.from("contrato_programa_estancia").select("*").eq("numero_contrato", numero).maybeSingle(),
     // Fase 3F-4B: la autorización aquí es el `share_token` secreto — ya
     // verificado arriba (regla 19).
     habitacionesBernaloDeContrato(numero),
@@ -96,6 +100,8 @@ export default async function ContratoPublicoPage({
     ...h, condiciones_tarifa: condicionesTarifaParaRender(h.condiciones_tarifa),
   }));
   const acuerdoMinimo = await cargarAcuerdoMinimo(venta.numero_contrato);
+  // #461: lo guardado al reservar (base comisionable, comisión y regla) para repartir el NETO por clase; sin eso el documento NETO muestra solo el total exigible.
+  const evidenciaNetoPrograma = await cargarEvidenciaNetoPrograma(venta.numero_contrato);
   const condicionesResueltas = resolverCondicionesContrato(
     (contratoCondiciones ?? []) as unknown as Parameters<typeof resolverCondicionesContrato>[0],
     (overridesCondiciones ?? []) as unknown as Parameters<typeof resolverCondicionesContrato>[1],
@@ -121,6 +127,8 @@ export default async function ContratoPublicoPage({
             agencia={agencia}
             condiciones={condicionesResueltas}
             habitacionesBernalo={habitacionesBernalo}
+            estancia={estancia}
+            evidenciaNetoPrograma={evidenciaNetoPrograma}
             resumenPrecios={resumenContrato}
             netoTotalExigible={desgloseNetoB2B(venta)?.totalExigible ?? null}
             terminosNetoAjuste={terminosNetoAjuste}

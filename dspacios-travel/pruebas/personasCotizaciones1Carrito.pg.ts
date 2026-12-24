@@ -1,6 +1,7 @@
 // #1 — el carrito público del Tarifario (checkout) deja a su titular consultable en el CRM sin contrato: visitante anónimo, personal interno y aliado B2B,
 // con reintento por la misma clave de envío. Recorrido REAL de crearSolicitudReserva contra PostgreSQL + PostgREST locales; solo el PRECIO del hotel se simula
 // (igual que cotizacionAsistidaB2B102.pg.ts: el precio no es lo que se prueba). Lo lanza supabase/scripts/test_1_personas_cotizaciones.sh.
+import { exigirUrlLocalDesechable } from "./support/exigirPostgrestLocalDesechable.mjs";
 import { test, describe, mock, before } from "node:test";
 import assert from "node:assert/strict";
 import { createHmac, randomUUID } from "node:crypto";
@@ -13,6 +14,7 @@ const DB = process.env.PG902_BASE ?? "";
 const PGRST = process.env.PG902_POSTGREST ?? "";
 const SECRETO = process.env.PG902_JWT_SECRET ?? "";
 if (!CT || !DB || DB === "postgres" || !PGRST || !SECRETO) throw new Error("Faltan PG902_*: usa supabase/scripts/test_1_personas_cotizaciones.sh.");
+await exigirUrlLocalDesechable(PGRST, { prefijoVar: "PGRST", secreto: SECRETO });
 
 type ResolveHook = (specifier: string, context: unknown, nextResolve: (specifier: string, context: unknown) => unknown) => unknown;
 const { registerHooks } = nodeModule as unknown as { registerHooks: (hooks: { resolve: ResolveHook }) => void };
