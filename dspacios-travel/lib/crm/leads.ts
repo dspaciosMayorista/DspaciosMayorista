@@ -1,3 +1,5 @@
+import { aMayusculasNombre } from "@/lib/texto/mayusculas";
+
 export const CRM_LEAD_CANALES = ["whatsapp", "instagram", "otro"] as const;
 export type CrmLeadCanal = (typeof CRM_LEAD_CANALES)[number];
 
@@ -191,7 +193,7 @@ export function validarEntradaLead(
     else return { ok: false, error: `El campo ${campo} debe ser texto.` };
   }
 
-  datos.nombre = datos.nombre.trim();
+  datos.nombre = aMayusculasNombre(datos.nombre);
   if (!datos.nombre) return { ok: false, error: "El nombre es obligatorio; usa 'Desconocido' si aun no lo tienes." };
   if (!esCanalLead(datos.canal)) return { ok: false, error: "Canal invalido." };
   const doc = validarDocumentoLead(datos.tipoDoc, datos.documento);

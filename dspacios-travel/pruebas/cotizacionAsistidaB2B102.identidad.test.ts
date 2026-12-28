@@ -26,36 +26,36 @@ describe("identidad fiscal del aliado y titular", () => {
   test("NETO: cliente = aliado (catálogo) y el titular queda aparte con todos sus datos", () => {
     const c = camposClienteVenta({ modo: "neta", fiscal: ALIADO, titular: TITULAR });
     assert.deepEqual(c, {
-      cliente: "Viajes Aurora", cliente_documento: "900123456-7", cliente_telefono: "604", cliente_email: "a@x.test", cliente_direccion: "Calle 10",
+      cliente: "VIAJES AURORA", cliente_documento: "900123456-7", cliente_telefono: "604", cliente_email: "a@x.test", cliente_direccion: "Calle 10",
       cliente_tipo_documento: "NIT", titular_tipo_documento: "CE",
-      titular_nombre: "Ana Pérez", titular_documento: "123", titular_telefono: "300", titular_email: "ana@x.test",
+      titular_nombre: "ANA PÉREZ", titular_documento: "123", titular_telefono: "300", titular_email: "ana@x.test",
     });
   });
 
   test("PVP con comisión, B2C y modalidad ausente: cliente = persona, sin titular aparte", () => {
     for (const modo of ["comisionable", null, undefined] as const) {
       const c = camposClienteVenta({ modo, fiscal: ALIADO, titular: TITULAR });
-      assert.deepEqual([c.cliente, c.cliente_documento, c.cliente_telefono, c.cliente_email, c.cliente_direccion], ["Ana Pérez", "123", "300", "ana@x.test", null], String(modo));
+      assert.deepEqual([c.cliente, c.cliente_documento, c.cliente_telefono, c.cliente_email, c.cliente_direccion], ["ANA PÉREZ", "123", "300", "ana@x.test", null], String(modo));
       assert.deepEqual([c.titular_nombre, c.titular_documento, c.titular_telefono, c.titular_email], [null, null, null, null]);
       assert.deepEqual([c.cliente_tipo_documento, c.titular_tipo_documento], ["CE", null]);
     }
   });
 
   test("NETO sin identidad de aliado legible no inventa un cliente: cae a la persona", () => {
-    assert.equal(camposClienteVenta({ modo: "neta", fiscal: fiscalDeFilaAliado({ nombre: "  " }), titular: TITULAR }).cliente, "Ana Pérez");
+    assert.equal(camposClienteVenta({ modo: "neta", fiscal: fiscalDeFilaAliado({ nombre: "  " }), titular: TITULAR }).cliente, "ANA PÉREZ");
     assert.equal(camposClienteVenta({ modo: "neta", fiscal: null, titular: TITULAR }).titular_nombre, null);
   });
 
   test("el vendedor sale del aliado según su tipo; sin nombre no se inventa", () => {
-    assert.deepEqual(camposVendedorAliado({ nombre: "Viajes Aurora", tipo: "agencia" }), { tipo_asesor: "agencia", agencia_nombre: "Viajes Aurora", freelance_nombre: null });
-    assert.deepEqual(camposVendedorAliado({ nombre: "Lucía", tipo: "freelance" }), { tipo_asesor: "freelance", agencia_nombre: null, freelance_nombre: "Lucía" });
+    assert.deepEqual(camposVendedorAliado({ nombre: "Viajes Aurora", tipo: "agencia" }), { tipo_asesor: "agencia", agencia_nombre: "VIAJES AURORA", freelance_nombre: null });
+    assert.deepEqual(camposVendedorAliado({ nombre: "Lucía", tipo: "freelance" }), { tipo_asesor: "freelance", agencia_nombre: null, freelance_nombre: "LUCÍA" });
     assert.equal(camposVendedorAliado({ nombre: "  ", tipo: "agencia" }), null);
     assert.equal(camposVendedorAliado(null), null);
   });
 
   test("quien elabora: el asesor elegido; si no, el usuario autenticado; si ninguno, null", () => {
-    assert.equal(nombreQuienElabora(" Marta ", "Pedro"), "Marta");
-    assert.equal(nombreQuienElabora("", "Pedro"), "Pedro");
+    assert.equal(nombreQuienElabora(" Marta ", "Pedro"), "MARTA");
+    assert.equal(nombreQuienElabora("", "Pedro"), "PEDRO");
     assert.equal(nombreQuienElabora(null, "  "), null);
     assert.equal(nombreQuienElabora(undefined, undefined), null);
   });
@@ -164,7 +164,7 @@ describe("firmas desde la sesión", () => {
   test("un usuario interno activo firma con su nombre (también control_vuelo)", async () => {
     for (const rol of ["superadmin", "gerencia", "administracion", "operaciones", "venta", "control_vuelo"]) {
       const { sb } = sesion({ perfil: { rol, activo: true, nombre: " Marta Ruiz " } });
-      assert.deepEqual(await resolverFirmasSesion(sb), { elabora: "Marta Ruiz", aliado: null }, rol);
+      assert.deepEqual(await resolverFirmasSesion(sb), { elabora: "MARTA RUIZ", aliado: null }, rol);
     }
   });
 
@@ -177,7 +177,7 @@ describe("firmas desde la sesión", () => {
 
   test("un aliado B2B logueado vende a nombre de SU aliado del catálogo (no firma como asesor interno)", async () => {
     const { sb } = sesion({ perfil: { rol: "agencia", activo: true, nombre: "Usuario", aliado_id: 7 }, aliado: { nombre: "Viajes Aurora", tipo: "agencia" } });
-    assert.deepEqual(await resolverFirmasSesion(sb), { elabora: null, aliado: { nombre: "Viajes Aurora", tipo: "agencia" } });
+    assert.deepEqual(await resolverFirmasSesion(sb), { elabora: null, aliado: { nombre: "VIAJES AURORA", tipo: "agencia" } });
   });
 });
 
@@ -258,7 +258,7 @@ describe("identidad fiscal del aliado congelada en el plan (NETO)", () => {
   const plan = armar("neta", { documento: "900123456-7", tipoDocumento: "NIT" });
 
   test("el plan congela nombre, documento y tipo, y sobrevive a la relectura del payload", () => {
-    assert.deepEqual([plan.aliado_nombre, plan.aliado_documento, plan.aliado_tipo_documento], ["Viajes Aurora", "900123456-7", "NIT"]);
+    assert.deepEqual([plan.aliado_nombre, plan.aliado_documento, plan.aliado_tipo_documento], ["VIAJES AURORA", "900123456-7", "NIT"]);
     const leido = leerPlanB2BDePayload({ b2bAsistido: JSON.parse(JSON.stringify(plan)) });
     assert.ok(leido.ok && leido.plan);
     assert.deepEqual(leido.ok && [leido.plan!.aliado_documento, leido.plan!.aliado_tipo_documento], ["900123456-7", "NIT"]);

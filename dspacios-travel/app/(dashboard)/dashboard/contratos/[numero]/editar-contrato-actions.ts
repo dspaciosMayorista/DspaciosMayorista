@@ -5,6 +5,7 @@ import { parseIdentidad, mensajeSiIdentidad, type IdentidadContrato } from "@/li
 import { revalidatePath } from "next/cache";
 import { calcularEdad } from "@/lib/utils";
 import { payloadGuardarPasajeros } from "@/lib/reservar/pasajerosEdicion";
+import { aMayusculasONulo } from "@/lib/texto/mayusculas";
 
 type Result = { ok: true } | { ok: false; error: string };
 
@@ -22,7 +23,7 @@ export async function actualizarAsesorContrato(numero: string, asesorNombre: str
   if (!["superadmin", "gerencia", "administracion", "operaciones"].includes(r ?? "")) {
     return { ok: false, error: "No tienes permiso para cambiar el asesor." };
   }
-  const nombre = asesorNombre.trim() || null;
+  const nombre = aMayusculasONulo(asesorNombre);
   const { error } = await sb.from("ventas").update({ asesor_firma_nombre: nombre, asesor: nombre }).eq("numero_contrato", numero);
   if (error) return { ok: false, error: mensajeSiIdentidad(error) ?? error.message };
   revalidatePath(`/dashboard/contratos/${numero}`);

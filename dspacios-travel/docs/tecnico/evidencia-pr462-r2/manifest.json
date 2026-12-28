@@ -1,0 +1,152 @@
+{
+  "pr": 462,
+  "round": "R462 correction round 1 (Codex audit codex-review-462-r1-2026-12-23)",
+  "date": "2026-12-23",
+  "base": "origin/main 13b66e1c9a5763a024cf6954f2cebd04a0b22e6d (PR #461 included) + PR #462 diff applied unstaged",
+  "sourceFingerprint": "07f4b54241906739f76dc3b8bef6462aec1d9047f83623b10bb6b932d8e3021e",
+  "sourceFingerprintDefinition": "sha256 of 09_source_files_sha256.tsv (path<TAB>sha256 of every modified or new file vs origin/main, sorted)",
+  "buildId": "szETBPfsH5DWkowxgXFuv",
+  "evidenceRoot": "C:/Users/Usuario/Documents/DspaciosEvidencia/PR462/ronda2 (outside Git; copy the folder to move it to another PC)",
+  "artifacts": [
+    {
+      "file": "01_before_pr462_state_fails.txt",
+      "sha256": "5b8f89a28b8ac2b13a3909af03190ae41b4f21dd7f13f04ccb3c7ca824366db9",
+      "bytes": 2305
+    },
+    {
+      "file": "02_after_new_and_touched_tests.txt",
+      "sha256": "91d5b1ccecb3619e91fde74e201a3d7297477b7b79fde5ccc1b8f077ba57dc6e",
+      "bytes": 11800
+    },
+    {
+      "file": "03_test_unit_full.log",
+      "sha256": "05e73ea58ed9529fe8dcbc7799706f6824c54325c14819e33a630c59c23950f8",
+      "bytes": 2685784
+    },
+    {
+      "file": "03b_unit_fail_names_head.txt",
+      "sha256": "243f6cfc2308e746053b4a646a420ac724da3a16b8286bbaa19b5a2fe703db70",
+      "bytes": 2695
+    },
+    {
+      "file": "04_test_react_related.log",
+      "sha256": "d156bbc5f573900c6a9a37c1066a1ebdbe3431fbed3b8577ab3b4d86c10a2762",
+      "bytes": 271895
+    },
+    {
+      "file": "04b_react_fail_names_head.txt",
+      "sha256": "d4c53e839fddc1aaab585b36789ed4a2d0afae33eb32dc5550d9cfdb450b0acf",
+      "bytes": 2859
+    },
+    {
+      "file": "05_main_baseline_unit_related.log",
+      "sha256": "e3f3c4b983b9f5af8b1b0cf54e16117119099ed1873a454e594329c587964f52",
+      "bytes": 610425
+    },
+    {
+      "file": "05b_main_baseline_react_related.log",
+      "sha256": "0f4f3931ae1fbca731e144493f2dcaa052f7cece3250268694241f315b448f7e",
+      "bytes": 171654
+    },
+    {
+      "file": "05c_main_baseline_react_checkout.log",
+      "sha256": "cda22f30fc47cb66364ffd57c22ba2c0c70fcd462390a160ff642b59ee2bd4f8",
+      "bytes": 104660
+    },
+    {
+      "file": "06_pr462_state_react_headonly_failures_before_test_updates.log",
+      "sha256": "0f2d498b9ce3356a040b32a8850e2baa32810d6258d47c657551ba60b6aeec5e",
+      "bytes": 172113
+    },
+    {
+      "file": "07_migration_356_pglite_cycle.txt",
+      "sha256": "da8cbe102f9e091db2a91e400797dd5291002e45a58be4a5fa1377c78d6752da",
+      "bytes": 2061
+    },
+    {
+      "file": "08_next_build.log",
+      "sha256": "d695d000e7f7de37cb6188289c6560153386c4b483a80b9af659ee4a705310cf",
+      "bytes": 4780
+    },
+    {
+      "file": "09_source_files_sha256.tsv",
+      "sha256": "07f4b54241906739f76dc3b8bef6462aec1d9047f83623b10bb6b932d8e3021e",
+      "bytes": 3936
+    },
+    {
+      "file": "09_source_fingerprint.txt",
+      "sha256": "291850f105cf8fd18057e5278ac34364351b11631f8f59c48d1124de3344cd0a",
+      "bytes": 65
+    },
+    {
+      "file": "10_final_diff_vs_origin_main.patch",
+      "sha256": "1030b988d97ae7e5a4f14ef61ff3cca086713fc0a61a643f9bdb889885fa6455",
+      "bytes": 127742
+    },
+    {
+      "file": "cotizacion-programa-agencia.html",
+      "sha256": "567c1ec56aa874fe9fcfc27f338d407f08ed86c39520c5fff588ad1187fd9ad9",
+      "bytes": 194046
+    },
+    {
+      "file": "cotizacion-programa-agencia.pdf",
+      "sha256": "164c99ac312107d959d898e91c57a493691877bf3ca8b36d22d38109b159e90d",
+      "bytes": 74120
+    },
+    {
+      "file": "cotizacion-programa-agencia.persistido.json",
+      "sha256": "5adc93480d2290c6b0f74abaf9207ca723784bcac7be7f56dd4e6f23e2c937b1",
+      "bytes": 229
+    },
+    {
+      "file": "cotizacion-programa-anonimo.html",
+      "sha256": "567c1ec56aa874fe9fcfc27f338d407f08ed86c39520c5fff588ad1187fd9ad9",
+      "bytes": 194046
+    },
+    {
+      "file": "cotizacion-programa-anonimo.pdf",
+      "sha256": "c26db7abc15efedc9b28dc626dee9fc12518803631a25ea583f43bb596ccf18c",
+      "bytes": 74120
+    },
+    {
+      "file": "cotizacion-programa-anonimo.persistido.json",
+      "sha256": "95bf821e2b06c022bb469d65413c12afbb3c08d0832883002898bdc085832395",
+      "bytes": 229
+    },
+    {
+      "file": "cotizacion-programa-anonimo.png",
+      "sha256": "a5e63911ccbe6b9d7cfbd8e5a35182e00ed6db799736e651f10e89126056c80d",
+      "bytes": 64188
+    },
+    {
+      "file": "cotizacion-programa-freelance.html",
+      "sha256": "567c1ec56aa874fe9fcfc27f338d407f08ed86c39520c5fff588ad1187fd9ad9",
+      "bytes": 194046
+    },
+    {
+      "file": "cotizacion-programa-freelance.pdf",
+      "sha256": "50c6d7c96cd18c985ebac00c052839332b91d70dced350c9f6b80bbd22244214",
+      "bytes": 74122
+    },
+    {
+      "file": "cotizacion-programa-freelance.persistido.json",
+      "sha256": "79513349c12ecc2341274c4791ca3a992bb27424c9be6a295a39439c69eaf89f",
+      "bytes": 231
+    },
+    {
+      "file": "cotizacion-programa-interno.html",
+      "sha256": "567c1ec56aa874fe9fcfc27f338d407f08ed86c39520c5fff588ad1187fd9ad9",
+      "bytes": 194046
+    },
+    {
+      "file": "cotizacion-programa-interno.pdf",
+      "sha256": "e171245ac5c730be28007256da95751e68e844e8ae7bb1f2d45759b2be046b97",
+      "bytes": 74120
+    },
+    {
+      "file": "cotizacion-programa-interno.persistido.json",
+      "sha256": "2faf1e2e36c35e6d6cf23acffcf71e64df0860328901751ee3acd7cc5fe9b2c2",
+      "bytes": 229
+    }
+  ]
+}

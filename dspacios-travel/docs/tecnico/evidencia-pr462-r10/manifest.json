@@ -1,0 +1,178 @@
+{
+  "pr": 462,
+  "round": "R9 (migration 382: REVOKE TRUNCATE on cuenta_cobro_aceptaciones from anon/authenticated; refreshed release delta)",
+  "generated_utc": "2026-12-28T16:16:47.238Z",
+  "base_commit": "aabe7e99ceeaeb210f4488fd0fa4c2e22670e4fc",
+  "origin_main": "13b66e1c9a5763a024cf6954f2cebd04a0b22e6d",
+  "note": "pending delta is relative to HEAD; nothing staged or committed; no remote SQL executed; production NOT corrected (TEST was corrected manually by the owner)",
+  "source_fingerprint_sha256": "dd8ed992aefe99c93a2dbc83d90e3fe227b84a22e792b5229f60dc99004cd3f1",
+  "source_files": 32,
+  "source_list": "15_source_files_sha256.tsv (sha256, bytes, path; sorted; evidence manifests excluded to avoid circularity)",
+  "application_source_changed": false,
+  "rebuild_required": false,
+  "results": {
+    "truncate382_docker": "69/69",
+    "negative_controls": "solo_anon 13 failures, todo_truncate 8 failures, sin_revoke 13 failures (mutantes/*.log)",
+    "secuencia380_381_382": "63/63 (02_secuencia380_381_382.log)",
+    "static_382": "5/5",
+    "static_381": "12/12"
+  },
+  "unchanged_since_round_8_by_sha256": [
+    "migrations 380, 381",
+    "preflight/postcheck/rollback 380 and 381",
+    "purge, verify_firmas, seed_381_*",
+    "ciclo381_docker.mjs",
+    "rollback381_proteccion_docker.mjs",
+    "escenarios_historico_381.mjs",
+    "test_318_concurrencia.sh",
+    "politica-nombres-mayusculas.md"
+  ],
+  "evidence_dir": "C:/Users/Usuario/Documents/DspaciosEvidencia/PR462/ronda10 (outside Git)",
+  "artifacts": [
+    {
+      "path": "01_truncate382.log",
+      "bytes": 6099,
+      "sha256": "215b83d1f3b93264a05db26285e60e89814a2d479fe1d9ef880afff76850e496"
+    },
+    {
+      "path": "02_secuencia380_381_382.log",
+      "bytes": 5562,
+      "sha256": "9c7e1718f052a178e867422f8847d6496c67886576d26740e1fd88bcbc811bc3"
+    },
+    {
+      "path": "15_source_files_sha256.tsv",
+      "bytes": 4558,
+      "sha256": "dd8ed992aefe99c93a2dbc83d90e3fe227b84a22e792b5229f60dc99004cd3f1"
+    },
+    {
+      "path": "15_source_fingerprint.txt",
+      "bytes": 268,
+      "sha256": "d96899beb9717441fea9725226f6bddc591c011c6a6e2f40e5a8bc7207d5ce11"
+    },
+    {
+      "path": "16_pending_delta_vs_head.patch",
+      "bytes": 420683,
+      "sha256": "105f1b2867ac43678ba2e7b34b32149bf600831039f2512b15069fa7be121999"
+    },
+    {
+      "path": "40_static_381_382.log",
+      "bytes": 4255,
+      "sha256": "4644b238fd35c3886a550109f2583dff91a5f5932306ad6c829b6c0fd76a293a"
+    },
+    {
+      "path": "99_resultado_truncate382.json",
+      "bytes": 19742,
+      "sha256": "0f45f3808ec5ff52efdea0dbd14eefdcee4adc19cf7c57f678d1b54b72ba277f"
+    },
+    {
+      "path": "mutantes/sin_revoke.log",
+      "bytes": 1934,
+      "sha256": "4a817a06b0e22ab541407db6a26a0154a0f182e8d75b38f8925b7f68e668711a"
+    },
+    {
+      "path": "mutantes/sin_revoke/99_resultado_truncate382.json",
+      "bytes": 21223,
+      "sha256": "c60e9e86f8b1ceb16a3eb77f12820092b0c631755e276d334f4555b1a137c94c"
+    },
+    {
+      "path": "mutantes/sin_revoke/S1_postcheck_after.json",
+      "bytes": 3226,
+      "sha256": "7f050bc3e2595fbc08d2ad51244cf16a22067be5d99271fba64a16a0e6106d4a"
+    },
+    {
+      "path": "mutantes/sin_revoke/S1_postcheck_before.json",
+      "bytes": 3226,
+      "sha256": "7f050bc3e2595fbc08d2ad51244cf16a22067be5d99271fba64a16a0e6106d4a"
+    },
+    {
+      "path": "mutantes/sin_revoke/S1_preflight_before.json",
+      "bytes": 3263,
+      "sha256": "8f8c375f3f67ee89b72588ee54bcf9968039048ace1df99f545e0bcf3021680a"
+    },
+    {
+      "path": "mutantes/solo_anon.log",
+      "bytes": 2004,
+      "sha256": "c2678d47192bbab1de43701ff605ccfcf90291a3ad2c1aee1e8a219aefe73ec5"
+    },
+    {
+      "path": "mutantes/solo_anon/99_resultado_truncate382.json",
+      "bytes": 21294,
+      "sha256": "c05bc3bef93546aafb2e6f605e3a11b3d64bd3407c85ff9e2505d1368d4aaf4e"
+    },
+    {
+      "path": "mutantes/solo_anon/S1_postcheck_after.json",
+      "bytes": 3226,
+      "sha256": "7f050bc3e2595fbc08d2ad51244cf16a22067be5d99271fba64a16a0e6106d4a"
+    },
+    {
+      "path": "mutantes/solo_anon/S1_postcheck_before.json",
+      "bytes": 3226,
+      "sha256": "7f050bc3e2595fbc08d2ad51244cf16a22067be5d99271fba64a16a0e6106d4a"
+    },
+    {
+      "path": "mutantes/solo_anon/S1_preflight_before.json",
+      "bytes": 3263,
+      "sha256": "8f8c375f3f67ee89b72588ee54bcf9968039048ace1df99f545e0bcf3021680a"
+    },
+    {
+      "path": "mutantes/todo_truncate.log",
+      "bytes": 1340,
+      "sha256": "46b05e3e697206bcb54292a015843ff34ee8beb089c311296d6000cd618e8f14"
+    },
+    {
+      "path": "mutantes/todo_truncate/99_resultado_truncate382.json",
+      "bytes": 20190,
+      "sha256": "4ebb815459740f51eb4a47e200f7df0716f21c52a196d3049ee36f656012a711"
+    },
+    {
+      "path": "mutantes/todo_truncate/S1_postcheck_after.json",
+      "bytes": 3164,
+      "sha256": "b3d4b5a8eedffe3ffc792a09432bde77497c18f3b5655a1eb86542af112d85a1"
+    },
+    {
+      "path": "mutantes/todo_truncate/S1_postcheck_before.json",
+      "bytes": 3226,
+      "sha256": "7f050bc3e2595fbc08d2ad51244cf16a22067be5d99271fba64a16a0e6106d4a"
+    },
+    {
+      "path": "mutantes/todo_truncate/S1_preflight_before.json",
+      "bytes": 3263,
+      "sha256": "8f8c375f3f67ee89b72588ee54bcf9968039048ace1df99f545e0bcf3021680a"
+    },
+    {
+      "path": "S1_postcheck_after.json",
+      "bytes": 3193,
+      "sha256": "6981f9ad48e93db839aa17741afdd9e3578648e8591e71edc0040cd87c98209b"
+    },
+    {
+      "path": "S1_postcheck_before.json",
+      "bytes": 3226,
+      "sha256": "7f050bc3e2595fbc08d2ad51244cf16a22067be5d99271fba64a16a0e6106d4a"
+    },
+    {
+      "path": "S1_preflight_before.json",
+      "bytes": 3263,
+      "sha256": "8f8c375f3f67ee89b72588ee54bcf9968039048ace1df99f545e0bcf3021680a"
+    },
+    {
+      "path": "secuencia/99_resultado_secuencia380_381.json",
+      "bytes": 21862,
+      "sha256": "7fa6024d1448fa3ec2c0ad7cab318c7c857225fcad4d68ef70a9ecd850fff0a3"
+    },
+    {
+      "path": "secuencia/A_cola_ordenada.log",
+      "bytes": 271,
+      "sha256": "e0417212b06c8801311b5d8d8d63b50bc84f396e565b19ac8e4f71fd202c4910"
+    },
+    {
+      "path": "secuencia/B_postcheck_380.json",
+      "bytes": 6420,
+      "sha256": "6c3449ef4c808e369bd414ace2c00a24178fc8dff9f4538dbadb41c9e46cf716"
+    },
+    {
+      "path": "secuencia/B_preflight_380.json",
+      "bytes": 4855,
+      "sha256": "6ef37336ca5f46217c8d8c313e170d2d2a11c39bdaf5c569f177310c859228af"
+    }
+  ]
+}

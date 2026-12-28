@@ -103,7 +103,7 @@ describe("#35: la acción crearComparativaManual exige aliado verificable en com
     assert.equal(crea.length, 1);
     assert.equal(crea[0].args.p_aliado_id, 7);
     const cab = JSON.stringify(crea[0].args.p_cabecera);
-    assert.match(cab, /Viajes Sol SAS/, "el nombre sale del catálogo");
+    assert.match(cab, /VIAJES SOL SAS/, "el nombre sale del catálogo");
     assert.doesNotMatch(cab, /Nombre falso/, "el texto libre no sobrevive");
   });
 

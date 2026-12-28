@@ -6,6 +6,7 @@ import { revalidatePath } from "next/cache";
 import type { Database } from "@/types/database";
 import { enviarEmail, type EmailConfig } from "@/lib/crm/email";
 import { renderEmailHtml } from "@/lib/crm/plantilla-email";
+import { aMayusculasNombre, aMayusculasONulo } from "@/lib/texto/mayusculas";
 
 type CrmInsert = Database["public"]["Tables"]["crm_contactos"]["Insert"];
 type Result = { ok: true } | { ok: false; error: string };
@@ -57,10 +58,11 @@ export async function crearContacto(input: ContactoInput): Promise<Result> {
   // Agencia ACTIVA (superadmin: la del selector; los demás: la suya). La RLS
   // rechaza una agencia que el usuario no pueda ver.
   const tenant = await getTenant();
+  const categoria = normCategoria(input.categoria);
   const { error } = await sb.from("crm_contactos").insert({
     tenant,
-    categoria: normCategoria(input.categoria),
-    nombre: input.nombre.trim(),
+    categoria,
+    nombre: aMayusculasNombre(input.nombre),
     tipo_doc: oNull(input.tipoDoc),
     documento: oNull(input.documento),
     email: oNull(input.email),
@@ -86,9 +88,10 @@ export async function crearContacto(input: ContactoInput): Promise<Result> {
 export async function actualizarContacto(id: number, input: ContactoInput): Promise<Result> {
   if (!input.nombre.trim()) return { ok: false, error: "El nombre es obligatorio." };
   const sb = await createClient();
+  const categoria = normCategoria(input.categoria);
   const { data, error } = await sb.from("crm_contactos").update({
-    categoria: normCategoria(input.categoria),
-    nombre: input.nombre.trim(),
+    categoria,
+    nombre: aMayusculasNombre(input.nombre),
     tipo_doc: oNull(input.tipoDoc),
     documento: oNull(input.documento),
     email: oNull(input.email),
@@ -149,10 +152,11 @@ export async function cargarContactosMasivo(
     if (email && vistosEmail.has(email)) { errores.push(`Fila ${linea} (${nombre}): email repetido en el archivo.`); continue; }
     if (tel && vistosTel.has(tel)) { errores.push(`Fila ${linea} (${nombre}): teléfono repetido en el archivo.`); continue; }
 
+    const categoria = normCategoria(r.categoria);
     const fila: CrmInsert = {
       tenant,
-      categoria: normCategoria(r.categoria),
-      nombre,
+      categoria,
+      nombre: aMayusculasNombre(nombre),
       tipo_doc: oNull(r.tipo_doc || ""),
       documento: oNull(r.documento || ""),
       email: oNull(r.email || ""),
@@ -205,7 +209,8 @@ export async function guardarEmailConfig(input: EmailConfigInput): Promise<Resul
     id: 1,
     proveedor: input.proveedor,
     remitente_email: oNull(input.remitenteEmail),
-    remitente_nombre: oNull(input.remitenteNombre),
+    // #462: the sender display name is a person/business name → uppercase; sender e-mail, reply-to, key and signature HTML stay exactly as typed.
+    remitente_nombre: aMayusculasONulo(input.remitenteNombre),
     responder_a: oNull(input.responderA),
     api_key: oNull(input.apiKey),
     firma_html: oNull(input.firmaHtml),

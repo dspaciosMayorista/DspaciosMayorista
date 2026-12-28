@@ -218,7 +218,7 @@ describe("incluido POR PERSONA: OZ HOTEL CARTAGENA, paquete 34, asistencia médi
     assert.equal(totalVisibleContratoItems(items as never), 600_000, "total del documento del contrato");
     const asist = cxp.filter((c) => c.tipo_proveedor === "asistencia");
     assert.equal(asist.length, 1, "exactamente una CxP de asistencia");
-    assert.deepEqual([asist[0].servicio_id, asist[0].valor_total, asist[0].proveedor], [9, 40_000, "Asistencias SA"]);
+    assert.deepEqual([asist[0].servicio_id, asist[0].valor_total, asist[0].proveedor], [9, 40_000, "ASISTENCIAS SA"]);
     assert.equal(cxp.filter((c) => c.servicio_id === 9).length, 1, "ni duplicada como otro tipo");
   });
 });
@@ -237,7 +237,7 @@ describe("incluido POR GRUPO: se cobra una vez con el pax real", () => {
     assert.equal(venta.tours_traslados, "TRASLADO GRUPAL");
     const traslado = cxp.filter((c) => c.servicio_id === 12);
     assert.equal(traslado.length, 1, "una sola CxP del incluido por grupo");
-    assert.deepEqual([traslado[0].tipo_proveedor, traslado[0].valor_total, traslado[0].proveedor], ["receptivo", 70_000, "Traslados Caribe"]);
+    assert.deepEqual([traslado[0].tipo_proveedor, traslado[0].valor_total, traslado[0].proveedor], ["receptivo", 70_000, "TRASLADOS CARIBE"]);
   });
 });
 
@@ -368,7 +368,7 @@ describe("conversión de cotizaciones ANTERIORES (payload con costoNeto, sin hue
     const r = await convertir();
     assert.equal(r.ok, true, r.error);
     assert.equal(db.ventas[0].asistencia_medica, true);
-    assert.deepEqual(financieros[0].cxp.filter((c) => c.servicio_id === 9).map((c) => [c.valor_total, c.proveedor]), [[40_000, "Asistencias SA"]]);
+    assert.deepEqual(financieros[0].cxp.filter((c) => c.servicio_id === 9).map((c) => [c.valor_total, c.proveedor]), [[40_000, "ASISTENCIAS SA"]]);
   });
 
   test("sin costo con qué comparar, o sin el incluido (cotización B2B afectada por el defecto): falla cerrado", async () => {

@@ -3,6 +3,8 @@
 import { createClient } from "@/lib/supabase/server";
 import { revalidatePath } from "next/cache";
 import { miRol, puedeEscribir } from "@/lib/roles";
+import { createAdminClient } from "@/lib/supabase/admin";
+import { aMayusculasNombre, contactoEnMayusculas } from "@/lib/texto/mayusculas";
 
 type Result = { ok: true } | { ok: false; error: string };
 
@@ -57,6 +59,19 @@ export async function aprobarSolicitudB2B(
   }
 
   const sb = await createClient();
+  // Política universal de nombres: crear la ficha NUEVA del aliado es una escritura nueva. Una solicitud registrada antes de esta política puede traer el nombre/contacto
+  // en minúsculas; se normalizan en la solicitud (solo estos dos campos, solo la que se aprueba) para que la RPC copie la forma correcta. Aprobar enlazando una ficha existente no escribe nombres.
+  if (modo === "nueva" && process.env.SUPABASE_SERVICE_ROLE_KEY) {
+    const admin = createAdminClient();
+    const { data: sol } = await admin.from("b2b_solicitudes").select("nombre, contacto").eq("id", id).maybeSingle();
+    if (sol) {
+      const nombre = aMayusculasNombre(sol.nombre), contacto = contactoEnMayusculas(sol.contacto) ?? "";
+      if (nombre !== (sol.nombre ?? "") || contacto !== (sol.contacto ?? "")) {
+        const { error: eN } = await admin.from("b2b_solicitudes").update({ nombre, contacto: contacto || null }).eq("id", id);
+        if (eN) return { ok: false, error: "No se pudo normalizar el nombre de la solicitud. No se aprobó nada; inténtalo de nuevo." };
+      }
+    }
+  }
   const { error } = await sb.rpc("aprobar_solicitud_b2b", {
     p_id: id,
     p_modo: modo,

@@ -113,7 +113,7 @@ describe("asistencia médica de la estancia completa", () => {
     const cxp = bd.filas("cuentas_por_pagar");
     const asistencia = cxp.filter((c) => c.tipo_proveedor === "asistencia");
     assert.equal(asistencia.length, 1, "una sola CxP de asistencia");
-    assert.equal(asistencia[0].proveedor, "Asistencia Global");
+    assert.equal(asistencia[0].proveedor, "ASISTENCIA GLOBAL");
     assert.equal(asistencia[0].valor_total, 56);
     assert.equal(cxp.filter((c) => c.tipo_proveedor === "programa").reduce((s, c) => s + Number(c.valor_total), 0), 1880, "el programa y el hotel no incluyen la asistencia");
     assert.equal(suma(cxp, "valor_total"), Number(venta.costo_receptivo) + Number(venta.costo_asistencia), "la suma de las CxP es el costo del contrato");

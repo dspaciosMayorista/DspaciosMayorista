@@ -162,7 +162,7 @@ beforeEach(() => {
 function verificarPasajeros(args: Record<string, unknown>, contexto: string) {
   const pax = args.p_pasajeros as { nombre: string; responsableOrden?: number }[];
   assert.equal(pax.length, 4, `${contexto}: los 4 pasajeros viajan en el payload (el infante también, para su registro)`);
-  assert.deepEqual(pax.map((p) => p.nombre), ["Ana Ruiz", "Luis Gómez", "Mateo Ruiz", "Bebé Ruiz"], `${contexto}: los nombres reales, en el orden real — nunca alterados`);
+  assert.deepEqual(pax.map((p) => p.nombre), ["ANA RUIZ", "LUIS GÓMEZ", "MATEO RUIZ", "BEBÉ RUIZ"], `${contexto}: los nombres reales (en mayúsculas desde 356), en el orden real — ninguno se pierde ni se reordena`);
   const infante = pax[3];
   assert.equal(infante.responsableOrden, 1, `${contexto}: el infante queda vinculado a SU responsable (Adulto1, posición 1) — nunca suelto ni como adulto más`);
   assert.equal(pax[0].responsableOrden, undefined, `${contexto}: los adultos y el niño no llevan responsableOrden`);
@@ -176,6 +176,26 @@ function verificarBNC(numero: string, contexto: string) {
 }
 
 describe("BNC/sillas — 2 adultos + 1 niño con silla + 1 infante sin silla", () => {
+  test("R462-R2: crearCotizacion guarda titular y pasajeros en mayúsculas en la fila, el payload y el snapshot del documento (lo que se convierte después es lo mismo)", async () => {
+    const entrada = {
+      paqueteId: 7, bloqueoId: null, empaquetadoId: null, salidaId: null, modulo: "servicios" as const, hotelId: 1,
+      categoria: "Estandar", regimen: "PAM", habitaciones: {}, ninos: 1, ninos2: 0, infantes: 1, mascotas: 0, paxServicios: 4,
+      cliente: { nombres: "ana-maría", apellidos: "muñoz d'ávila", tipoDoc: "CC", numeroDoc: "1010", telefono: "300", email: "Ana@Example.test" },
+      tipoAsesor: "interno" as const, asesorInterno: "Asesor", agenciaNombre: "", agenciaAsesor: "", freelanceNombre: "",
+      aliadoId: null, modoCompra: null, plazo: "2030-01-01", pasajeros: PASAJEROS, servicios: [],
+    };
+    const rc = await crearCotizacion(entrada as never);
+    assert.equal(rc.ok, true, JSON.stringify(rc));
+    const f = db.cotizaciones[0] as { cliente: string; payload: { cliente: Record<string, string>; pasajeros: { nombres: string; apellidos: string }[] }; detalle: { venta: { cliente: string }; pasajeros: { nombre: string }[] } };
+    assert.equal(f.cliente, "ANA-MARÍA MUÑOZ D'ÁVILA");
+    assert.equal(f.detalle.venta.cliente, "ANA-MARÍA MUÑOZ D'ÁVILA");
+    assert.equal(f.payload.cliente.nombres, "ANA-MARÍA");
+    assert.equal(f.payload.cliente.apellidos, "MUÑOZ D'ÁVILA");
+    assert.equal(f.payload.cliente.email, "Ana@Example.test");
+    assert.deepEqual(f.payload.pasajeros.map((p) => `${p.nombres} ${p.apellidos}`), ["ANA RUIZ", "LUIS GÓMEZ", "MATEO RUIZ", "BEBÉ RUIZ"]);
+    assert.deepEqual(f.detalle.pasajeros.map((p) => p.nombre), ["ANA RUIZ", "LUIS GÓMEZ", "MATEO RUIZ", "BEBÉ RUIZ"]);
+  });
+
   test("INDIVIDUAL (crearCotizacion → convertirCotizacion → reservarDesdeTarifarioInterno): 3 sillas, 4 nombres reales, infante vinculado a su responsable", async () => {
     const entrada = {
       paqueteId: 7, bloqueoId: null, empaquetadoId: null, salidaId: null, modulo: "servicios" as const, hotelId: 1,

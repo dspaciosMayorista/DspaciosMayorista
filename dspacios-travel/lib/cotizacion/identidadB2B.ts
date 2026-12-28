@@ -5,6 +5,7 @@
 // en `payload.cliente`). En PVP con comisión y en B2C el cliente sigue siendo la persona, como siempre.
 import type { ModoCompra } from "@/lib/reservar/comisionReserva";
 import { tipoDocumentoParaVenta } from "../personas/tiposDocumento.ts";
+import { aMayusculasNombre } from "@/lib/texto/mayusculas";
 
 const limpio = (v: unknown): string | null => {
   if (typeof v !== "string") return null;
@@ -45,7 +46,7 @@ export type TitularReserva = { nombre: string; documento: string | null; tipoDoc
 
 export function titularDeCliente(c: ClienteCaptura | null | undefined): TitularReserva {
   return {
-    nombre: `${limpio(c?.nombres) ?? ""} ${limpio(c?.apellidos) ?? ""}`.trim(),
+    nombre: aMayusculasNombre(`${limpio(c?.nombres) ?? ""} ${limpio(c?.apellidos) ?? ""}`),
     documento: limpio(c?.numeroDoc),
     tipoDocumento: tipoDocumentoParaVenta(c?.tipoDoc, c?.numeroDoc),
     telefono: limpio(c?.telefono),
@@ -77,7 +78,7 @@ export function camposClienteVenta(args: { modo: ModoCompra | null | undefined; 
   const { modo, fiscal, titular } = args;
   if (modo === "neta" && fiscal && fiscal.nombre) {
     return {
-      cliente: fiscal.nombre,
+      cliente: aMayusculasNombre(fiscal.nombre), // política universal: el nombre fiscal del aliado también se guarda en mayúsculas
       cliente_documento: fiscal.documento,
       cliente_tipo_documento: tipoDocumentoParaVenta(fiscal.tipoDocumento, fiscal.documento),
       cliente_telefono: fiscal.telefono,
@@ -104,9 +105,14 @@ export function camposClienteVenta(args: { modo: ModoCompra | null | undefined; 
 /** Nombre del aliado según su tipo, en las columnas que leen las firmas del documento. */
 export function camposVendedorAliado(aliado: { nombre: string; tipo: "agencia" | "freelance" } | null | undefined):
   { tipo_asesor: "agencia" | "freelance"; agencia_nombre: string | null; freelance_nombre: string | null } | null {
-  const nombre = limpio(aliado?.nombre);
+  const nombre = limpio(aliado?.nombre) ? aMayusculasNombre(aliado?.nombre) : null;
   if (!aliado || !nombre) return null;
   return { tipo_asesor: aliado.tipo, agencia_nombre: aliado.tipo === "agencia" ? nombre : null, freelance_nombre: aliado.tipo === "freelance" ? nombre : null };
+}
+
+/** SOLO elige (sin cambiar mayúsculas): lo usa el DOCUMENTO para mostrar lo ya guardado tal cual; nunca reescribe un registro histórico al renderizarlo. */
+export function elegirQuienElabora(elegido: string | null | undefined, usuarioSesion: string | null | undefined): string | null {
+  return limpio(elegido) ?? limpio(usuarioSesion);
 }
 
 /**
@@ -114,7 +120,8 @@ export function camposVendedorAliado(aliado: { nombre: string; tipo: "agencia" |
  * devuelve null (el documento muestra «—»).
  */
 export function nombreQuienElabora(elegido: string | null | undefined, usuarioSesion: string | null | undefined): string | null {
-  return limpio(elegido) ?? limpio(usuarioSesion);
+  const n = elegirQuienElabora(elegido, usuarioSesion);
+  return n ? aMayusculasNombre(n) : null; // escritura nueva: política universal de nombres
 }
 
 // ── Listado de cotizaciones ──────────────────────────────────────────────────

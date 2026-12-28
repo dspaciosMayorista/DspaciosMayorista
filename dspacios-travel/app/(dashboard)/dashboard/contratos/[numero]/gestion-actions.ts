@@ -8,6 +8,7 @@ import { autorizarCuentasPorPagarContrato, mensajeCxpDenegado } from "@/lib/cont
 import { postearAsientoCxP, eliminarAsientoCxP } from "@/lib/contabilidad/asientos";
 import { fechaNegocio } from "@/lib/fechaNegocio";
 import { ROLES_ALTA_COMISION, ROLES_GESTION_COMISION, autorizarComisionB2B, esComisionDescontada } from "@/lib/finanzas/comisionB2B";
+import { aMayusculasNombre, aMayusculasONulo } from "@/lib/texto/mayusculas";
 
 type Result = { ok: true } | { ok: false; error: string };
 
@@ -103,7 +104,7 @@ export async function crearCuentaPorPagar(input: {
   const { data: nueva, error } = await sb.from("cuentas_por_pagar").insert({
     numero_contrato: input.numeroContrato,
     tenant: venta?.tenant ?? "mayorista",
-    proveedor: input.proveedor || null,
+    proveedor: aMayusculasONulo(input.proveedor),
     tipo_proveedor: input.tipoProveedor || null,
     servicio: input.servicio || null,
     valor_total: input.valorTotal,
@@ -116,7 +117,7 @@ export async function crearCuentaPorPagar(input: {
   if (error) return { ok: false, error: mensajeSiIdentidad(error) ?? error.message };
   if (nueva) {
     await postearAsientoCxP({
-      cuentaId: nueva.id, numeroContrato: input.numeroContrato, tipoProveedor: input.tipoProveedor, proveedor: input.proveedor,
+      cuentaId: nueva.id, numeroContrato: input.numeroContrato, tipoProveedor: input.tipoProveedor, proveedor: aMayusculasONulo(input.proveedor),
       servicio: input.servicio, valorTotal: input.valorTotal, fecha: fechaNegocio(),
     });
   }
@@ -234,7 +235,7 @@ export async function crearComisionB2B(input: {
   try {
     ({ error } = await sb.rpc("registrar_comision_b2b_manual", {
     p_numero: input.numeroContrato,
-    p_aliado: input.aliado,
+    p_aliado: aMayusculasNombre(input.aliado),
     p_nit: input.nit,
     p_tipo_aliado: input.tipoAliado ?? "",
     p_aliado_id: input.aliadoId ?? null,
@@ -303,7 +304,7 @@ export async function crearFactura(input: {
       numero_contrato: input.numeroContrato,
       numero_factura: input.numeroFactura || null,
       fecha_factura: input.fechaFactura || null,
-      cliente: input.cliente || null,
+      cliente: aMayusculasONulo(input.cliente), // razón social / nombre del cliente facturado (política universal de nombres)
       nit_cliente: input.nitCliente || null,
       descripcion,
       base_gravable: baseGravable,

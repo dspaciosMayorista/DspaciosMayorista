@@ -1,0 +1,82 @@
+{
+  "pr": 462,
+  "round": "R4 (CMS testimonial author + CRM email sender name)",
+  "generated_utc": "2026-12-24T21:05:55.664Z",
+  "base_commit": "13b66e1c9a5763a024cf6954f2cebd04a0b22e6d",
+  "source_fingerprint_sha256": "7a969085943117130e6be88a7d85ffeccb0b2388858e7d1dbbd8d5ce6fa525ca",
+  "source_files": 100,
+  "build_id": "rri_Nlcff3UxwsjyjbK8w",
+  "evidence_dir": "C:/Users/Usuario/Documents/DspaciosEvidencia/PR462/ronda5 (outside Git)",
+  "artifacts": [
+    {
+      "path": "01_antes_cms_crm.log",
+      "bytes": 1356,
+      "sha256": "c0ce23b650fcc3dd845be7d83214d90fbbb1e96fc9d5489456cb9b260398d41d"
+    },
+    {
+      "path": "02_despues_cms_crm.log",
+      "bytes": 839,
+      "sha256": "cd1681ca1e1e6be7fb670cb217687d2189e6a80f944d2c7d7f8c0349dc1982f7"
+    },
+    {
+      "path": "03_afectados.log",
+      "bytes": 116,
+      "sha256": "61f74b253f5b461defbd749f99c659391f9bf851457479d8b7d0f1f36e74a541"
+    },
+    {
+      "path": "04_build.log",
+      "bytes": 160,
+      "sha256": "f0c83c62c7a9542fa24fbb7c66144d9511df586997ad2e40808cacea489ae5f4"
+    },
+    {
+      "path": "05_pila_subir.log",
+      "bytes": 67,
+      "sha256": "dd13ee235e43f8836625bccc739c936fe0c45437400be769a57c3530ebd41a15"
+    },
+    {
+      "path": "06_next_start.log",
+      "bytes": 156,
+      "sha256": "7ad4409959121a25bc6716f8a3e055f99322f3be81740cb51eb3c1a326210c21"
+    },
+    {
+      "path": "07_escenarios_cms_crm.log",
+      "bytes": 599,
+      "sha256": "0a3179229d48a7c06325ee49e3aacfd10850f080637da88a92a973298c65a92c"
+    },
+    {
+      "path": "08_recursos.log",
+      "bytes": 201,
+      "sha256": "4f8573d72b8f3b48118f1a72e845fe4a4eb0d2ed02b85eda8277f4f2f06a27c2"
+    },
+    {
+      "path": "15_source_files_sha256.tsv",
+      "bytes": 13049,
+      "sha256": "7a969085943117130e6be88a7d85ffeccb0b2388858e7d1dbbd8d5ce6fa525ca"
+    },
+    {
+      "path": "15_source_fingerprint.txt",
+      "bytes": 249,
+      "sha256": "9e9a4c0ee869f555ab2ec4236c33a6b379e8c7e7c35e9856f983fafa9eba82ca"
+    },
+    {
+      "path": "16_final_diff_vs_origin_main.patch",
+      "bytes": 440318,
+      "sha256": "8424e9808d94e4ee22dfedc6ec8331bd3d280b608fe4b8f3291e374fd0a3cc03"
+    },
+    {
+      "path": "escenarios/cms-testimonios.png",
+      "bytes": 63952,
+      "sha256": "8a95168d2a2279606f990e7587a6fadcc278bee6567ff32bcfefda38a23eb546"
+    },
+    {
+      "path": "escenarios/crm-email-config.png",
+      "bytes": 333623,
+      "sha256": "818df6cb0e7582c742996a057173afc5f7d723670d0fe623e264b8f8037080fd"
+    },
+    {
+      "path": "escenarios/resultados_cms_crm_462.json",
+      "bytes": 2424,
+      "sha256": "56733487b352ca50e2051daa05c0430a69c8a1bbbda981a4e14f6f2a99b2eabf"
+    }
+  ]
+}

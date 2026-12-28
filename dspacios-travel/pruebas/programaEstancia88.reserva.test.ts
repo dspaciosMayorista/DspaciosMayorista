@@ -161,9 +161,9 @@ test("OTRO proveedor para el hotel: las noches van en su propia obligación y la
   assert.equal(bd.filas("cuentas_por_pagar").length, 3, "programa + noches con otro proveedor + asistencia");
   assert.equal(cxp.length, 2);
   const [prog, noches] = cxp;
-  assert.equal(prog.proveedor, "Operador Andes");
+  assert.equal(prog.proveedor, "OPERADOR ANDES");
   assert.equal(prog.valor_total, 1200);
-  assert.equal(noches.proveedor, "Hoteles Playa SAS");
+  assert.equal(noches.proveedor, "HOTELES PLAYA SAS");
   assert.equal(noches.valor_total, 680);
   assert.equal(noches.aplica_retencion, true);
   assert.match(String(noches.servicio), /Noches adicionales · Hotel Centro/);
@@ -171,7 +171,7 @@ test("OTRO proveedor para el hotel: las noches van en su propia obligación y la
   assert.equal(asientos(bd, "cxp").length, 3, "un asiento por obligación");
   const [costo] = bd.filas("contrato_programa_estancia_costo");
   assert.equal(costo.proveedor_noches_id, 77);
-  assert.equal(bd.filas("contrato_hoteles")[0].proveedor, "Hoteles Playa SAS");
+  assert.equal(bd.filas("contrato_hoteles")[0].proveedor, "HOTELES PLAYA SAS");
 });
 
 test("0 noches con otro proveedor de hotel: no se crea obligación vacía", async () => {

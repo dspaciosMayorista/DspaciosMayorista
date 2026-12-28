@@ -165,7 +165,7 @@ test("cambiar el nombre de la ficha exige confirmación explícita (cuenta de co
   assert.equal(sin.ok, false); assert.match((sin as { error: string }).error, /cuenta de cobro/); assert.equal(escrituras.length, 0);
   const con = await guardarPerfilServidor(admin, ses("ua"), { seccion: "ficha", nombre: "Viajes Alfa Internacional SAS", confirmaNombreFicha: true });
   assert.deepEqual(con, { ok: true, cambios: ["nombre"] });
-  assert.equal(ficha(db, 1).nombre, "Viajes Alfa Internacional SAS");
+  assert.equal(ficha(db, 1).nombre, "VIAJES ALFA INTERNACIONAL SAS");
   // sin cambio de nombre no se pide confirmación
   assert.equal((await guardarPerfilServidor(admin, ses("ua"), { seccion: "ficha", telefono: "3005556677" })).ok, true);
 });

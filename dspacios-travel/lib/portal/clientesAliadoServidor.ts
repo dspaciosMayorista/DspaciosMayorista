@@ -7,6 +7,7 @@
  * Lecturas completas y paginadas (`leerTodoConConteo`): ante cualquier anomalía devuelven `ok:false` y NINGÚN cliente (la pantalla avisa en vez de decir «no tienes»).
  */
 import { leerTodoConConteo, PAGINA_FILAS, type PaginaConConteo } from "@/lib/auth/fichaComisionManual";
+import { aMayusculasNombre } from "@/lib/texto/mayusculas";
 import {
   combinarClientes, validarCliente, type ClienteGuardado, type ClienteVista, type ContratoCliente, type CotizacionCliente, type EntradaCliente,
 } from "@/lib/portal/clientesAliado";
@@ -94,7 +95,7 @@ export async function guardarClienteAliado(
   if (s.aliadoId == null || s.agenciaId) return { ok: false, error: NO_AUTORIZADO };
   const v = validarCliente(entrada);
   if (!v.ok) return v;
-  const base = { ...v.valor, autorizacion_datos: true, actualizado_por: s.userId, actualizado_en: new Date().toISOString() };
+  const base = { ...v.valor, nombre: aMayusculasNombre(v.valor.nombre), autorizacion_datos: true, actualizado_por: s.userId, actualizado_en: new Date().toISOString() };
   try {
     if (entrada.id === undefined || entrada.id === null) {
       const r = await admin.from("aliado_clientes")

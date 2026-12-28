@@ -12,6 +12,7 @@
  */
 import { leerTodoConConteo, PAGINA_FILAS, type PaginaConConteo } from "@/lib/auth/fichaComisionManual";
 import { normalizarNombre } from "@/lib/portal/perfilEdicion";
+import { aMayusculasNombre } from "@/lib/texto/mayusculas";
 import { cambiosCorreccion, ETIQUETA_CAMPO, normalizarDocumento, type CampoCorreccion, type EntradaCorreccion } from "@/lib/aliados/correccion";
 
 // Sintaxis de método (bivariante): acepta el cliente tipado de Supabase.
@@ -68,7 +69,8 @@ export async function corregirFichaAliado(deps: DepsCorreccion, actor: ActorCorr
   }
 
   const parche: Record<string, string | null> = {};
-  for (const campo of campos) parche[COLUMNA[campo]] = cambios[campo] ?? null;
+  // Política universal de nombres: un nombre de aliado corregido a mano se guarda en mayúsculas (los demás campos tal cual).
+  for (const campo of campos) parche[COLUMNA[campo]] = campo === "nombre" && typeof cambios[campo] === "string" ? aMayusculasNombre(cambios[campo] as string) : cambios[campo] ?? null;
   let q = deps.sb.from("aliados").update(parche).eq("id", id);
   for (const campo of campos) {
     const antes = esperado[campo] ?? null;

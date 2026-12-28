@@ -290,7 +290,7 @@ describe("Checkout: Tipo de venta para el personal que asiste", () => {
     assert.equal(v.container.querySelector('[data-testid="terminos-b2b-previa"]'), null);
     assert.equal(enviar(v.container).disabled, true);
     await act(async () => { pendientes[1](); await espera(); });
-    assert.equal(sinEspacios(v.container.querySelector('[data-testid="b2b-aliado"]')?.textContent ?? ""), "Lucía Gómez · Freelance");
+    assert.equal(sinEspacios(v.container.querySelector('[data-testid="b2b-aliado"]')?.textContent ?? ""), "LUCÍA GÓMEZ · Freelance");
     assert.equal(enviar(v.container).disabled, false);
     v.desmontar();
   });
@@ -439,7 +439,7 @@ describe("Checkout: Tipo de venta para el personal que asiste", () => {
     const panel = v.container.querySelector('[data-testid="terminos-b2b-asistido"]');
     assert.ok(panel, "aparece el panel de términos");
     const t = sinEspacios(panel!.textContent ?? "");
-    assert.match(t, /Viajes Aurora · Agencia/);
+    assert.match(t, /VIAJES AURORA · Agencia/);
     assert.match(t, /NETO/);
     v.desmontar();
   });
@@ -457,7 +457,7 @@ describe("TerminosB2BAsistido: lo que se congela", () => {
 
   test("PVP con comisión: PVP, impuesto, base, % y su origen, comisión pendiente y total exigible = PVP", async () => {
     const r = await renderPlan("comisionable");
-    assert.match(r.dato("b2b-aliado"), /Viajes Aurora · Agencia/);
+    assert.match(r.dato("b2b-aliado"), /VIAJES AURORA · Agencia/);
     assert.equal(r.dato("b2b-modalidad"), "PVP con comisión");
     assert.match(r.dato("b2b-pvp"), /\$\s?1\.000\.000/);
     assert.match(r.dato("b2b-impuesto"), /\$\s?200\.000/);
@@ -534,7 +534,7 @@ describe("ConvertirCarritoBtn con una venta B2B asistida", () => {
   test("avisa que los contratos nacen B2B del aliado con su modalidad y previsualiza el EXIGIBLE de cada contrato (NETO)", async () => {
     const m = await montar({ b2b: { plan: planDos("neta"), clavesUnidades: ["item-0", "item-1"] } });
     const aviso = sinEspacios(m.c.querySelector('[data-testid="convertir-b2b-aviso"]')!.textContent ?? "");
-    assert.match(aviso, /contratos se generan como B2B para Viajes Aurora \(agencia\), modalidad NETO/);
+    assert.match(aviso, /contratos se generan como B2B para VIAJES AURORA \(agencia\), modalidad NETO/);
     assert.match(aviso, /Se cobra el PVP menos la comisión, que queda descontada\./);
     await abrir(m.c);
     await elegirMoneda(m.c, "COP");

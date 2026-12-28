@@ -626,3 +626,52 @@ describe("#75 crearComparativaCarrito — presentación de cada opción congelad
     assert.equal(pl.detalle.items[0].descripcion, "Plan Caribe · Hotel Almirante");
   });
 });
+
+// PR #462 · R2 — el titular PERSONA de una comparativa nueva queda en MAYÚSCULAS en la fila, el payload y el snapshot del documento (madre e hijas),
+// y también en lo que la base copia al elegir una opción o en la solicitud de contacto. Acentos, Ñ, apóstrofes y guiones se conservan.
+describe("R462-R2 · nombres de persona en mayúsculas en las escrituras del checkout de comparativa", () => {
+  const MIXTO = { nombres: "Ana-María", apellidos: "Muñoz D'Ávila", numeroDoc: "123456", telefono: "3001112233", email: "Ana@Example.test" };
+  const EN_MAYUSCULAS = "ANA-MARÍA MUÑOZ D'ÁVILA";
+  test("crearComparativaCarrito: fila, payload, documento y plantillas de las hijas", async () => {
+    const r = await crear([hotel("hA", 1), hotel("hB", 2)], [], { cliente: MIXTO });
+    assert.equal(r.ok, true, r.ok ? "" : r.error);
+    const a = llamadas("crear_cotizacion_comparativa")[0].args;
+    const cab = a.p_cabecera as { cliente: string; cliente_documento: string; payload: { cliente: Record<string, string> }; detalle: { venta: { cliente: string } } };
+    assert.equal(cab.cliente, EN_MAYUSCULAS);
+    assert.equal(cab.detalle.venta.cliente, EN_MAYUSCULAS);
+    assert.equal(cab.payload.cliente.nombres, "ANA-MARÍA");
+    assert.equal(cab.payload.cliente.apellidos, "MUÑOZ D'ÁVILA");
+    assert.equal(cab.payload.cliente.email, "Ana@Example.test", "el correo no se normaliza");
+    assert.equal(cab.cliente_documento, "123456");
+    const ops = a.p_opciones as { plantilla_hija: { cliente: string; payload: { cliente: Record<string, string> }; detalle: { venta?: { cliente?: string } } } }[];
+    assert.equal(ops.length, 2);
+    for (const o of ops) {
+      assert.equal(o.plantilla_hija.cliente, EN_MAYUSCULAS);
+      assert.equal(o.plantilla_hija.payload.cliente.nombres, "ANA-MARÍA");
+      assert.equal(o.plantilla_hija.payload.cliente.apellidos, "MUÑOZ D'ÁVILA");
+      if (o.plantilla_hija.detalle.venta?.cliente != null) assert.equal(o.plantilla_hija.detalle.venta.cliente, EN_MAYUSCULAS);
+    }
+  });
+  test("elegirOpcionComparativa (visitante): los datos que la base copia a la hija van en mayúsculas", async () => {
+    await madreGuardada();
+    RESPUESTA_RPC = { registrar_validacion_comparativa: { data: "r-1" }, elegir_opcion_comparativa_publica: { data: 901 } };
+    TABLAS.cotizaciones.push({ id: 901, codigo: "C-0901", share_token: "tok-901" });
+    const r = await A.elegirOpcionComparativa({ ...ELEGIR, cliente: { ...MIXTO, email: "" } });
+    assert.equal(r.ok, true, r.ok ? "" : r.error);
+    const d = llamadas("registrar_validacion_comparativa")[0].args.p_datos_cliente as Record<string, string>;
+    assert.equal(d.nombres, "ANA-MARÍA");
+    assert.equal(d.apellidos, "MUÑOZ D'ÁVILA");
+    assert.equal(d.numeroDoc, "123456");
+    assert.equal(d.telefono, "3001112233");
+  });
+  test("solicitarOpcionComparativa: el nombre del prospecto va en mayúsculas; teléfono y correo intactos", async () => {
+    RESPUESTA_RPC = { registrar_solicitud_comparativa: { data: { id: 5, estado: "pendiente" } } };
+    const r = await A.solicitarOpcionComparativa({ token: TOKEN, opcionRef: "A", acomodacionRef: "doble", version: 1, clave: "clave-solicitud-9",
+      contacto: { nombre: "Beto Núñez-O'Brien", telefono: "3109998877", email: "beto@Example.test", nota: "Prefiero vista al mar" } });
+    assert.equal(r.ok, true);
+    const a = llamadas("registrar_solicitud_comparativa")[0].args;
+    assert.equal(a.p_nombre, "BETO NÚÑEZ-O'BRIEN");
+    assert.equal(a.p_email, "beto@Example.test");
+    assert.equal(a.p_nota, "Prefiero vista al mar", "la nota libre no se normaliza");
+  });
+});

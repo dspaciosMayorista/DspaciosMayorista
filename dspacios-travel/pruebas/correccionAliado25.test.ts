@@ -56,7 +56,7 @@ test("C25-1 superadmin corrige nombre, teléfono, correo y documento; cambia exa
   assert.equal(c.updates, 1);
   assert.deepEqual(
     { n: t.aliados[0].nombre, tel: t.aliados[0].telefono, e: t.aliados[0].email, td: t.aliados[0].tipo_documento, nit: t.aliados[0].nit },
-    { n: "Laura Gómez", tel: "+573009998888", e: "laura.g@x.test", td: "CC", nit: "52123456" },
+    { n: "LAURA GÓMEZ", tel: "+573009998888", e: "laura.g@x.test", td: "CC", nit: "52123456" },
   );
   // Lo que NO se corrige queda intacto, y la otra ficha no se toca.
   assert.equal(t.aliados[0].pct_comision, 0.11); assert.equal(t.aliados[0].numero_cuenta, "1234567890");

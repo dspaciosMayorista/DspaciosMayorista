@@ -35,8 +35,8 @@ test("crear llama a la RPC atomica con catalogo y sensibles y revalida", async (
   assert.equal(llamadas[0]?.nombre, "guardar_proveedor");
   assert.equal(llamadas[0]?.args.p_id, undefined);
   assert.deepEqual(llamadas[0]?.args.p_proveedor, {
-    tipo: "hotelero", nombre: "Hotel Beta", razon_social: "Beta SAS", nit: "123",
-    ciudad: "Bogotá", contacto: "Ana", banco: "Banco Uno", tipo_cuenta: "Ahorros",
+    tipo: "hotelero", nombre: "HOTEL BETA", razon_social: "BETA SAS", nit: "123",
+    ciudad: "Bogotá", contacto: "ANA", banco: "Banco Uno", tipo_cuenta: "Ahorros",
     numero_cuenta: "987", politica_reservas: "50% anticipo", voucher_contacto: "300123",
     aplica_retencion: true, pct_retencion: 0.025, clasificacion: "costo",
   });
@@ -63,7 +63,7 @@ test("CSV conserva el conteo parcial y envia cada fila valida por la RPC", async
   assert.equal(llamadas.length, 1);
   assert.equal(llamadas[0]?.nombre, "guardar_proveedor");
   assert.deepEqual(llamadas[0]?.args.p_proveedor, {
-    tipo: "hotelero", nombre: "Hotel CSV", razon_social: null, nit: "111",
+    tipo: "hotelero", nombre: "HOTEL CSV", razon_social: null, nit: "111",
     ciudad: null, contacto: null, banco: "Banco CSV", tipo_cuenta: null,
     numero_cuenta: null, politica_reservas: null, aplica_retencion: true,
     pct_retencion: 0.025,

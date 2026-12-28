@@ -73,3 +73,4 @@ queda pendiente es lo que se vaya descubriendo/tocando de aquí en adelante:
 
 Si vas a investigar algo a fondo que no esté cubierto arriba, considera dejar la hoja técnica
 escrita antes de cerrar — así la próxima vez no hay que volver a investigar lo mismo.
+- [politica-nombres-mayusculas.md](politica-nombres-mayusculas.md) — universal uppercase-name policy (PR #462): rule, historical boundary, coverage matrix, uncovered paths. Round reports: pr462-correcciones-r1/r2/r3.

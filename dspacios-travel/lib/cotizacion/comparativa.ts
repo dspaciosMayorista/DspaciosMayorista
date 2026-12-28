@@ -26,6 +26,7 @@ import { marcar } from "@/lib/calc/paquetes";
 import { parseHora } from "@/lib/calc/trasladoFranjas";
 import { formatHora24 } from "@/lib/utils";
 import { sugerirIncluye } from "@/lib/cotizacion/incluye";
+import { aMayusculasONulo, entradaCotizacionEnMayusculas } from "@/lib/texto/mayusculas";
 import { repartoPorPersona, type RepartoTarifa } from "@/lib/contrato/repartoTarifa";
 import { etiquetaIata } from "@/lib/iata";
 import { notaVueloManual, tramosVueloManual, validarServicioManual } from "@/lib/cart/servicioManual";
@@ -335,6 +336,8 @@ export function construirComparativaManual(
   if (tipoAsesor !== "interno" && input.aliadoId == null) {
     return { ok: false, error: "Elige el aliado del catálogo (no se admite texto libre en una comparativa)." };
   }
+  // Frontera de escritura: el titular persona se guarda en mayúsculas en la fila, los payloads (madre e hijas) y el documento; todo lo de abajo lee de este `input` ya normalizado.
+  input = entradaCotizacionEnMayusculas(input);
   const asesor = tipoAsesor === "interno" ? input.asesorInterno : tipoAsesor === "agencia" ? input.agenciaNombre : input.freelanceNombre;
   const canal = tipoAsesor === "interno" ? "B2C" : "B2B";
   const clienteNombre = `${input.cliente.nombres ?? ""} ${input.cliente.apellidos ?? ""}`.trim();
@@ -345,9 +348,9 @@ export function construirComparativaManual(
     return {
       orden: i,
       tipo_servicio: s.tipo || "otro",
-      plataforma: (s.plataforma || "").trim() || null,
+      plataforma: aMayusculasONulo(s.plataforma),
       nombre_servicio: (s.nombre || "").trim() || null,
-      proveedor: (s.proveedor || "").trim() || null,
+      proveedor: aMayusculasONulo(s.proveedor),
       costo_neto: Number(s.costoNeto) || 0,
       modo,
       pct_markup: modo === "mk" ? (Number(s.pctMarkup) || 0) / 100 : 0,

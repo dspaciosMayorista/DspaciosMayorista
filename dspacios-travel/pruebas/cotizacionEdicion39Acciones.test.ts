@@ -151,7 +151,7 @@ describe("crearCotizacionManual → RPC con autor estable", () => {
     assert.deepEqual(reg.args.p_participantes, [{
       rol: "titular", tipo_doc: "CC", numero_doc: "1",
       observaciones: [
-        { campo: "nombres", valor: "Ana" }, { campo: "apellidos", valor: "Pérez" }, { campo: "telefono", valor: "3" },
+        { campo: "nombres", valor: "ANA" }, { campo: "apellidos", valor: "PÉREZ" }, { campo: "telefono", valor: "3" },
         { campo: "email", valor: "a@x.test" }, { campo: "fecha_nacimiento", valor: "1990-01-01" },
       ],
     }], "solo el titular, tal como se persistió (las cantidades de pax/niños no crean personas)");
@@ -272,7 +272,7 @@ describe("titular e incluye: solo sobre una cotización abierta", () => {
     assert.deepEqual(Object.keys(l.args).sort(), ["p_clave", "p_cotizacion_id", "p_titular", "p_usuario_id", "p_version_esperada"]);
     assert.deepEqual([l.args.p_cotizacion_id, l.args.p_usuario_id, l.args.p_version_esperada, l.args.p_clave], [77, "u-1", 1, CLAVE]);
     assert.deepEqual(l.args.p_titular, {
-      nombres: "Ana", apellidos: "Ruiz", tipo_doc: "CC", numero_doc: "9", fecha_nacimiento: "1990-01-01", telefono: null, email: null,
+      nombres: "ANA", apellidos: "RUIZ", tipo_doc: "CC", numero_doc: "9", fecha_nacimiento: "1990-01-01", telefono: null, email: null,
     });
     assert.equal(escrituras("cotizaciones").length, 0, "el titular ya no escribe directo en cotizaciones");
   });

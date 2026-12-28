@@ -4,6 +4,7 @@ import { createClient } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { getTenant } from "@/lib/tenant.server";
 import { revalidatePath } from "next/cache";
+import { aMayusculasNombre } from "@/lib/texto/mayusculas";
 
 const ROLES = ["superadmin", "gerencia", "administracion"];
 const oNull = (s?: string) => (s && s.trim() !== "" ? s.trim() : null);
@@ -34,7 +35,7 @@ export async function cargarAgenciasB2B(
   for (let i = 0; i < rows.length; i++) {
     const r = rows[i];
     const linea = i + 2;
-    const nombre = (r.nombre || "").trim();
+    const nombre = aMayusculasNombre(r.nombre);
     if (!nombre) { info.push(`Fila ${linea}: falta nombre.`); continue; }
     const tipo = (r.tipo || "").trim().toLowerCase().startsWith("free") ? "freelance" : "agencia";
     const pct = Number((r.pct_comision || "").replace(",", ".").replace(/[^\d.]/g, "")) || 0;

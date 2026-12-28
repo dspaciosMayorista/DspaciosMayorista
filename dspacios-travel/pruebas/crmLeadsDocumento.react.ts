@@ -342,14 +342,14 @@ test("acción: el formulario COMPLETO se acepta, cambia lo editado y conserva el
   assert.equal(llamadas()[0].nombre, "crm_lead_actualizar");
   const p = llamadas()[0].args.p_datos as Record<string, unknown>;
   assert.deepEqual(Object.keys(p).filter((k) => p[k] !== undefined).sort(), CLAVES_FORMULARIO, "las once claves");
-  assert.deepEqual(filaLead, { ...LEAD_PREVIO, interes: "San Andrés" });
+  assert.deepEqual(filaLead, { ...LEAD_PREVIO, nombre: "TITULAR", interes: "San Andrés" }); // el nombre del lead se guarda en mayúsculas (356)
 });
 
 test("acción: en el formulario completo, un campo PRESENTE y vacío sí limpia el dato", async () => {
   rpcQueReemplaza();
   const r = await actualizarLead(5, { ...FORMULARIO_COMPLETO, email: "", notas: null, tipoDoc: "", documento: "" });
   assert.equal(r.ok, true);
-  assert.deepEqual(filaLead, { ...LEAD_PREVIO, email: null, notas: null, tipo_doc: null, documento: null });
+  assert.deepEqual(filaLead, { ...LEAD_PREVIO, nombre: "TITULAR", email: null, notas: null, tipo_doc: null, documento: null });
 });
 
 test("acción: CREAR con los opcionales omitidos sigue funcionando y los completa vacíos", async () => {
@@ -360,7 +360,7 @@ test("acción: CREAR con los opcionales omitidos sigue funcionando y los complet
   for (const k of CLAVES_FORMULARIO.filter((c) => c !== "nombre" && c !== "canal")) {
     assert.equal(p[k], "", `${k} se completa vacío en el alta`);
   }
-  assert.equal(p.nombre, "Desconocido");
+  assert.equal(p.nombre, "DESCONOCIDO"); // mayúsculas (356)
   assert.equal(p.tenant, "mayorista");
 });
 
