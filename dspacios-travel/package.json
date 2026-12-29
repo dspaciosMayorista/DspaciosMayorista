@@ -21,7 +21,8 @@
     "test:react:462": "node --require ./pruebas/support/guardiaRedPruebasUnitarias.cjs --experimental-test-module-mocks --import ./pruebas/support/registrarProgramasRuta.mjs --experimental-loader ./pruebas/support/reactLoader.mjs --test pruebas/vuelosMayusculas462.react.ts pruebas/cotizacionProgramaDocumento462.react.ts pruebas/politicaNombres462Universal.react.ts pruebas/cmsCrmNombresMayusculas462.react.ts",
     "test:381:static": "node --experimental-strip-types --test pruebas/nombresHistorico381Consistencia.test.ts",
     "test:382:static": "node --experimental-strip-types --test pruebas/truncate382Consistencia.test.ts",
-    "test:react:all": "npm run test:calendar && npm run test:react && npm run test:react:o1o4 && npm run test:react:resto && npm run test:react:461 && npm run test:react:462",
+    "test:react:463": "node --require ./pruebas/support/guardiaRedPruebasUnitarias.cjs --experimental-test-module-mocks --import ./pruebas/support/registrarProgramasRuta.mjs --experimental-loader ./pruebas/support/reactLoader.mjs --test pruebas/soportesAceptar463.react.ts pruebas/soportesRechazo345.rev2.react.ts",
+    "test:react:all": "npm run test:calendar && npm run test:react && npm run test:react:o1o4 && npm run test:react:resto && npm run test:react:461 && npm run test:react:462 && npm run test:react:463",
     "test": "npm run test:unit && npm run test:react:all"
   },
   "dependencies": {

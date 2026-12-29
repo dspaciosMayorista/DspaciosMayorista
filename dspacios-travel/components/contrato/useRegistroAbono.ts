@@ -10,8 +10,8 @@ import type { DatosExcedente } from "@/lib/finanzas/excedenteAbono";
 //    respuesta —, así lo confirmado es exactamente el abono que se le mostró a quien confirma.
 //  · Cada envío lleva su clave de operación; una doble pulsación no sale mientras hay uno en curso y, si saliera, la
 //    base devuelve el mismo abono. Tras registrar, el formulario solo se limpia si NO cambió desde el envío.
-export type EnvioAbono = { valor: number; forma: string; ref: string; trm?: number; fecha: string; operacion: string; monedaPago?: "COP" | "USD" };
-export type CamposAbono = { valor: string; forma: string; ref: string; trm: string; fecha: string; monedaPago?: "COP" | "USD" };
+export type EnvioAbono = { valor: number; forma: string; ref: string; trm?: number; fecha: string; operacion: string; monedaPago?: "COP" | "USD"; /** 354: soporte del aliado aceptado como evidencia de ESTE abono; viaja en el envío congelado (misma operación = mismo soporte en cada reintento). */ soporteId?: number };
+export type CamposAbono = { valor: string; forma: string; ref: string; trm: string; fecha: string; monedaPago?: "COP" | "USD"; soporteId?: number };
 type Respuesta = { ok: boolean; error?: string; confirmacion?: DatosExcedente; confirmacionPendiente?: boolean };
 
 export function useRegistroAbono({ campos, esUSD, registrar, reiniciar }: {
@@ -33,7 +33,7 @@ export function useRegistroAbono({ campos, esUSD, registrar, reiniciar }: {
 
   const sinCambios = (e: EnvioAbono) => {
     const c = vivo.current;
-    return Number(c.valor) === e.valor && c.forma === e.forma && c.ref === e.ref && c.fecha === e.fecha && (!esUSD || (trmNormalizada(c.trm) === e.trm && c.monedaPago === e.monedaPago));   // misma TRM normalizada que la del envío (F1 de Codex)
+    return Number(c.valor) === e.valor && c.forma === e.forma && c.ref === e.ref && c.fecha === e.fecha && c.soporteId === e.soporteId && (!esUSD || (trmNormalizada(c.trm) === e.trm && c.monedaPago === e.monedaPago));   // misma TRM normalizada que la del envío (F1 de Codex)
   };
   function registrado(e: EnvioAbono) {
     operacion.current = crypto.randomUUID(); // la operación quedó consumida: lo que se escriba ahora es otro abono
@@ -50,7 +50,7 @@ export function useRegistroAbono({ campos, esUSD, registrar, reiniciar }: {
     if (!v || v <= 0) { setError("Ingresa un valor mayor a 0."); return; }
     if (enVuelo.current) return;
     enVuelo.current = true;
-    const envio: EnvioAbono = { valor: v, forma: campos.forma, ref: campos.ref, trm: trmEnvio?.ok ? trmEnvio.trm : undefined, fecha: campos.fecha, operacion: operacion.current, ...(esUSD && campos.monedaPago ? { monedaPago: campos.monedaPago } : {}) };
+    const envio: EnvioAbono = { valor: v, forma: campos.forma, ref: campos.ref, trm: trmEnvio?.ok ? trmEnvio.trm : undefined, fecha: campos.fecha, operacion: operacion.current, ...(esUSD && campos.monedaPago ? { monedaPago: campos.monedaPago } : {}), ...(campos.soporteId ? { soporteId: campos.soporteId } : {}) };
     start(async () => {
       try {
         const r = await registrar(envio, false);

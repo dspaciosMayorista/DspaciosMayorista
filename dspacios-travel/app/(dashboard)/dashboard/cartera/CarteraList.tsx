@@ -15,6 +15,8 @@ import { AnularAbonoBoton } from "@/components/contrato/AnularAbonoBoton";
 import { ConfirmarExcedenteAbono } from "@/components/contrato/ConfirmarExcedenteAbono";
 import { useRegistroAbono } from "@/components/contrato/useRegistroAbono";
 import { ConfirmacionPendienteAbono } from "@/components/contrato/ConfirmacionPendienteAbono";
+import { SelectorSoporteAbono } from "@/components/contrato/SelectorSoporteAbono";
+import type { SoporteAceptable } from "@/lib/soportes/aceptar";
 import { ResponsiveTableShell } from "@/components/ui/ResponsiveTableShell";
 
 export type CarteraRow = {
@@ -29,6 +31,8 @@ export type CarteraRow = {
   moneda: string;
   pagado: number;
   saldo: number;
+  /** 354: soportes VIGENTES del aliado aún sin abono, que se pueden aceptar como evidencia del abono que se registre (la base vuelve a validar). */
+  soportesAceptables?: SoporteAceptable[];
   abonos: {
     id: number;
     fecha_abono: string;
@@ -275,7 +279,7 @@ function EstadoCuenta({ row, formasPago }: { row: CarteraRow; formasPago: string
             Este contrato está totalmente pagado.
           </p>
         ) : (
-          <AbonoInline identidad={row.identidad} numeroContrato={row.numero_contrato} formasPago={formasPago} saldo={row.saldo} moneda={row.moneda} />
+          <AbonoInline identidad={row.identidad} numeroContrato={row.numero_contrato} formasPago={formasPago} saldo={row.saldo} moneda={row.moneda} soportesAceptables={row.soportesAceptables} />
         )}
       </div>
     </div>
@@ -362,26 +366,29 @@ function AbonoInline({
   formasPago,
   saldo,
   moneda,
+  soportesAceptables = [],
 }: {
   identidad: IdentidadContrato;
   numeroContrato: string;
   formasPago: string[];
   saldo: number;
   moneda: string;
+  soportesAceptables?: SoporteAceptable[];
 }) {
   const [valor, setValor] = useState("");
   const [forma, setForma] = useState("");
   const [ref, setRef] = useState("");
   const [trm, setTrm] = useState("");
   const [fecha, setFecha] = useState(() => fechaNegocio());
+  const [soporteId, setSoporteId] = useState<number | undefined>(undefined);
   const esUSD = (moneda ?? "COP").toUpperCase() === "USD";
   const [modo, setModo] = useState<ModoPagoUsd>("cop");
   const valorEnviado = esUSD ? valorCopDelPago(modo, valor, trm) : valor;
   const reg = useRegistroAbono({
-    campos: { valor: valorEnviado, forma, ref, trm, fecha, monedaPago: esUSD ? (modo === "usd" ? "USD" : "COP") : undefined },
+    campos: { valor: valorEnviado, forma, ref, trm, fecha, soporteId, monedaPago: esUSD ? (modo === "usd" ? "USD" : "COP") : undefined },
     esUSD,
-    registrar: (e, confirmar) => registrarAbonoCartera(numeroContrato, e.valor, e.forma, e.ref, e.trm, e.fecha, confirmar, e.operacion, identidad, e.monedaPago),
-    reiniciar: () => { setValor(""); setForma(""); setRef(""); setTrm(""); setFecha(fechaNegocio()); },
+    registrar: (e, confirmar) => registrarAbonoCartera(numeroContrato, e.valor, e.forma, e.ref, e.trm, e.fecha, confirmar, e.operacion, identidad, e.monedaPago, e.soporteId),
+    reiniciar: () => { setValor(""); setForma(""); setRef(""); setTrm(""); setFecha(fechaNegocio()); setSoporteId(undefined); },
   });
   const { pending, error } = reg;
 
@@ -422,6 +429,7 @@ function AbonoInline({
             className="w-44"
           />
         </div>
+        <SelectorSoporteAbono opciones={soportesAceptables} valor={soporteId} onCambio={setSoporteId} />
         <div>
           <label className="mb-1 block text-xs font-medium text-gray-600">Fecha del abono</label>
           <DateInput aria-label="Fecha del abono" type="date" value={fecha} onValueChange={(dateValue) => setFecha(dateValue)} className="w-40" />
