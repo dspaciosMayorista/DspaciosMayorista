@@ -158,7 +158,8 @@ export function CampanaAvisos({ className = "" }: { className?: string }) {
       </button>
       <span className="sr-only" aria-live="polite">{n > 0 ? `${n} avisos sin leer` : ""}</span>
       {abierto && (
-        <div role="region" aria-label="Avisos" className="absolute right-0 z-50 mt-2 w-80 max-w-[calc(100vw-2rem)] rounded-xl border border-gray-200 bg-white p-3 text-left shadow-lg">
+        // 385: en pantallas angostas el panel se ancla a los bordes de la pantalla (la campana del portal móvil queda a la izquierda y el panel se salía por ese lado); desde `sm` conserva su posición de siempre.
+        <div role="region" aria-label="Avisos" className="fixed inset-x-4 top-24 z-50 max-h-[80vh] overflow-y-auto rounded-xl border border-gray-200 bg-white p-3 text-left shadow-lg sm:absolute sm:inset-x-auto sm:right-0 sm:top-auto sm:mt-2 sm:max-h-none sm:w-80 sm:max-w-[calc(100vw-2rem)] sm:overflow-visible">
           <div className="mb-2 flex items-center justify-between gap-2">
             <p className="text-sm font-semibold text-gray-700">Avisos</p>
             {n > 0 && (

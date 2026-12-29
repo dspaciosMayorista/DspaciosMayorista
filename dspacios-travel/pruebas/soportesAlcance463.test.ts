@@ -15,7 +15,7 @@ describe("alcance · migraciones", () => {
     const heredadas = [327, 328, 329, 330, 331, 332, 333, 334, 335, 336, 337, 338, 340, 341, 342, 343, 344, 346, 347, 348, 349, 383, 384];
     for (const n of heredadas) assert.equal(MIG.filter((f) => num(f) === n).length, 0, `la ${n} no va en este PR`);
     for (const n of [339, 345, 354]) assert.equal(MIG.filter((f) => num(f) === n).length, 1, `existe una sola ${n}`);
-    assert.equal(MIG.filter((f) => num(f) > 382).length, 0, "no se añade ninguna migración por encima de la 382 de main (ni se reutilizan números aplicados en TEST)");
+    assert.deepEqual(MIG.filter((f) => num(f) > 382).map(num), [385], "por encima de la 382 de main solo la 385 (aviso de campana); 383/384 no se reutilizan");
   });
   test("ninguna migración de soportes toca objetos de otras líneas de trabajo", () => {
     for (const n of [339, 345, 354]) {

@@ -341,7 +341,7 @@ describe("345 · cupo y corrección: rechazar libera el cupo; la cadena rechazad
     assert.match(otra.ok ? "" : otra.error, RE_LIMITE, "sin atajos: con la corrección vigente el contrato vuelve a estar lleno");
     // el equipo es avisado de la corrección (aviso interno ya existente) y el actor no se avisa a sí mismo
     assert.equal(Number(sql(`select count(*) from public.avisos where usuario_id = '${U.GER}' and numero_contrato = '${num}' and tipo = 'soporte_pago_reemplazado'`)), 1);
-    assert.equal(Number(sql(`select count(*) from public.avisos where usuario_id = '${U.A}' and numero_contrato = '${num}'`)), 0);
+    assert.equal(Number(sql(`select count(*) from public.avisos where usuario_id = '${U.A}' and numero_contrato = '${num}' and tipo <> 'soporte_pago_rechazado'`)), 0);   // 385: el aliado sí recibe SU aviso de rechazo; lo que no recibe son los avisos internos de soportes
   });
 
   test("el MISMO archivo rechazado no sirve como corrección; un rechazo se corrige una sola vez", async () => {

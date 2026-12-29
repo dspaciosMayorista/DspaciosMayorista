@@ -80,7 +80,7 @@ function TarjetaContrato({ c, maximo }: { c: ContratoSoportes; maximo: number })
   }
 
   return (
-    <article className="rounded-xl border border-gray-200 bg-white/80 p-3 sm:p-4">
+    <article id={`contrato-${c.numero}`} className="scroll-mt-4 rounded-xl border border-gray-200 bg-white/80 p-3 sm:p-4">   {/* 385: destino del aviso de la campana (#contrato-<número>) */}
       <header className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1">
         <div className="min-w-0">
           <h3 className="font-mono text-sm font-semibold text-[#1D7C9A]">{numeroVisible(c.numero)}</h3>

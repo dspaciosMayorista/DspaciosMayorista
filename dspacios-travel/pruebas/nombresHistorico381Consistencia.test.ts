@@ -99,10 +99,11 @@ describe("R462 — migration 381 (historical uppercase names): static consistenc
     }
   });
 
-  test("R381 delivery: numeric order installs the guard (380) BEFORE the historical conversion (381); nothing in the migration folder is numbered above 382 (382 = TRUNCATE revoke, independent of both) and no number repeats", () => {
+  test("R381 delivery: numeric order installs the guard (380) BEFORE the historical conversion (381); nothing in the migration folder is numbered above 385 (382 = TRUNCATE revoke, independent of both; 385 = PR #463 bell notice for rejected payment supports, touches only avisos/soporte_rechazo_aviso — none of the 379–382 objects) and no number repeats", () => {
     const todas = fs.readdirSync(path.join(RAIZ, "supabase/migrations")).filter((x) => x.endsWith(".sql")).sort();
     const cola = todas.filter((x) => Number(x.slice(11, 14)) >= 379);
-    assert.deepEqual(cola.map((x) => x.slice(0, 14)), ["20260601000379", "20260601000380", "20260601000381", "20260601000382"]);
+    assert.deepEqual(cola.map((x) => x.slice(0, 14)), ["20260601000379", "20260601000380", "20260601000381", "20260601000382", "20260601000385"]);
+    assert.doesNotMatch(leer(`supabase/migrations/${cola[4]}`).replace(/^--.*$/gm, ""), /cuenta_cobro|nombres_mayusculas|p381_priv|p380|truncate/i, "385 (PR #463) is independent of the 379–382 delivery");
     assert.match(cola[1], /cuenta_cobro_nombres_vigentes/);
     assert.match(cola[2], /nombres_mayusculas_historico/);
     assert.equal(new Set(todas.map((x) => x.slice(0, 14))).size, todas.length, "no duplicated migration number");

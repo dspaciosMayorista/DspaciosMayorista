@@ -54,5 +54,7 @@ await cargar("portal:soportes", aliado.page, `${APP}/portal/b2b/cartera?vista=so
 await reposo("reposo:portal-soportes", aliado.page, Number(REPOSO));
 await cargar("interno:ficha-contrato", interno.page, `${APP}/dashboard/contratos/DTM-9601?tab=cartera`);
 await reposo("reposo:ficha-interna", interno.page, Number(REPOSO));
+await cargar("portal:inicio", aliado.page, `${APP}/portal/b2b`);
+await reposo("reposo:portal-inicio", aliado.page, Number(REPOSO));
 await browser.close();
 fs.writeFileSync(SALIDA, JSON.stringify({ etiqueta: ETIQUETA, puerto: PUERTO, nota: "pila local; sin carga concurrente; no es una medición del alojamiento real", medida }, null, 2));
