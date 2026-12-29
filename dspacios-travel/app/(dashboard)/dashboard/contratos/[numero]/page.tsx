@@ -32,7 +32,8 @@ import { contratosPagadosCompletos } from "@/lib/voucher/pagoCompleto";
 import { MinimoConfirmacionPanel, type DetalleMinimo } from "./MinimoConfirmacionPanel";
 import { resolverCondicionesContrato } from "@/lib/contrato/condicionesContrato";
 import { OverrideRestriccionForm } from "./OverrideRestriccionForm";
-import { SoportesPagoInterno, type SoporteInterno } from "./SoportesPagoInterno";
+import { SoportesPagoInterno, type SoporteInterno, type AvisoRechazo } from "./SoportesPagoInterno";
+import { soportesAceptables } from "@/lib/soportes/aceptar";
 import { EvidenciaAliadoPanel } from "@/components/cotizacion/EvidenciaAliadoPanel";
 import { cargarEvidenciaAliado, cotizacionesDeContrato } from "@/lib/cotizacion/evidenciaAliadoServidor";
 import { desgloseNetoB2B, esVentaNetoDescontada } from "@/lib/finanzas/netoB2B";
@@ -235,9 +236,29 @@ export default async function ContratoDetallePage({
   // Soportes de pago del aliado (#86). La RLS de la tabla (migración 281) decide qué filas ve cada persona; no se deduce nada por rol aquí.
   const soportesPago = puedeEditar
     ? ((await sb.from("contrato_soportes_pago")
-        .select("id, nombre_original, mime, size_bytes, subido_en, vigente, motivo_retiro, retirado_en, nota_retiro, reemplaza_id")
+        .select("id, nombre_original, mime, size_bytes, subido_en, vigente, motivo_retiro, retirado_en, retirado_por, nota_retiro, reemplaza_id, corrige_id, abono_id")
         .eq("numero_contrato", numero).is("archivado_en", null).order("id", { ascending: false })).data ?? []) as SoporteInterno[]
     : [];
+  // S339-02 (345) / 354: estado del correo al aliado por cada rechazo (la RLS lo deja ver solo a quien puede rechazar) y nombre de quien rechazó.
+  // 354: se lee por `contrato_uid` (NUNCA por `numero_contrato_al_rechazar`, que es solo una etiqueta histórica y se puede reutilizar #75/287)
+  // para que el aviso siga siendo visible/reintentable aunque el aliado ya haya eliminado el soporte rechazado (soporte_id queda en NULL), y
+  // para que un contrato NUEVO que reutilice este mismo DTM nunca muestre el aviso de rechazo de un contrato VIEJO y distinto. Sin
+  // `contrato_uid` propio (venta muy vieja, previa a la 284) no se puede filtrar con seguridad — se muestra vacío en vez de adivinar por texto.
+  const avisosRechazo: Record<number, AvisoRechazo> = {};
+  const avisosHuerfanos: AvisoRechazo[] = [];
+  const nombresRechazo: Record<string, string> = {};
+  if (puedeEditar && venta.contrato_uid) {
+    const { data: av } = await sb.from("soporte_rechazo_aviso").select("id, soporte_id, estado, intentos, error, nombre_original, motivo, creado_en").eq("contrato_uid", venta.contrato_uid);
+    for (const a of av ?? []) {
+      const fila: AvisoRechazo = { avisoId: a.id, estado: a.estado, intentos: a.intentos, error: a.error, nombreOriginal: a.nombre_original, motivo: a.motivo, creadoEn: a.creado_en };
+      if (a.soporte_id != null) avisosRechazo[a.soporte_id] = fila; else avisosHuerfanos.push(fila);
+    }
+    const quienes = [...new Set(soportesPago.filter((s) => s.motivo_retiro === "rechazo" && s.retirado_por).map((s) => s.retirado_por as string))];
+    if (verFinanzas && quienes.length > 0) {
+      const { data: us } = await createAdminClient().from("usuarios").select("id, nombre").in("id", quienes); // identidad:n/a — solo lectura de nombres
+      for (const u of us ?? []) nombresRechazo[u.id] = u.nombre ?? "";
+    }
+  }
   // O-3: evidencia que el aliado adjuntó a la COTIZACIÓN de origen, para verla ANTES de registrar un abono (no es un pago). La RLS de `cotizacion_evidencias` decide quién la ve.
   const evidenciaPrevia = puedeEditar ? await cargarEvidenciaAliado(sb, await cotizacionesDeContrato(sb, numero)) : { evidencias: [], codigos: {} };
   const fin = verFinanzas
@@ -513,6 +534,7 @@ export default async function ContratoDetallePage({
         asesorPct={asesorPct}
         fiscal={fiscal}
         verFinanzas={verFinanzas}
+        soportesAceptables={verFinanzas ? soportesAceptables(soportesPago) : []}
         costos={{
           costo_hotel: fin?.costo_hotel ?? 0,
           costo_aereo: fin?.costo_aereo ?? 0,
@@ -542,7 +564,7 @@ export default async function ContratoDetallePage({
 
       <AdjuntosContrato identidad={identidad} numeroContrato={numero} adjuntos={(adjuntos ?? []) as Adjunto[]} puedeEditar={puedeEditar} />
 
-      <SoportesPagoInterno soportes={soportesPago} abonos={(abonos ?? []).length} />
+      <SoportesPagoInterno soportes={soportesPago} abonos={(abonos ?? []).length} identidad={identidad} puedeRechazar={verFinanzas} avisos={avisosRechazo} avisosHuerfanos={avisosHuerfanos} nombres={nombresRechazo} />
 
       <EditarAsesorPasajeros
         identidad={identidad}

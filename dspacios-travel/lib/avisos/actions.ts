@@ -24,6 +24,8 @@ async function personaActiva(): Promise<{ id: string; externo: boolean } | null>
 }
 
 const hrefDe = (externo: boolean, numero: string, tipo?: string, cotizacionId?: number | null) =>
+  // 385: el aliado cae en la tarjeta de SU contrato dentro de «Soportes de pago», donde ve el rechazo con su motivo.
+  externo && tipo === "soporte_pago_rechazado" ? `/portal/b2b/cartera?vista=soportes#contrato-${encodeURIComponent(numero)}` :
   tipo != null && TIPOS_AVISO_DE_COTIZACION.includes(tipo) ? (cotizacionId != null ? `/dashboard/cotizaciones/${cotizacionId}` : "/dashboard/cotizaciones") :
   externo ? "/portal/b2b/cartera?vista=soportes" : `/dashboard/contratos/${encodeURIComponent(numero)}`;
 

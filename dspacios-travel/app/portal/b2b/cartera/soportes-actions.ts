@@ -7,13 +7,18 @@ import { randomUUID } from "node:crypto";
 import { revalidatePath } from "next/cache";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { parseIdentidad, uidDeclarado, MENSAJE_IDENTIDAD, type IdentidadContrato } from "@/lib/contrato/identidad";
-import { aliadoActual, contratosPropios, contarAbonos, contarVigentes, confirmarRuta, soporteVigenteConHash, sucesorDe, BUCKET_SOPORTES } from "@/lib/soportes/servidor";
+import { aliadoActual, contratosPropios, contarAbonos, contarVigentes, confirmarRuta, soporteVigenteConHash, sucesorDe, correccionDe, BUCKET_SOPORTES } from "@/lib/soportes/servidor";
 import { cabeUnoNuevo, maxBytesSoporte, nombreSeguro, rutaSoporte, validarArchivo } from "@/lib/soportes/archivo";
 import { mensajeDeBase, precomprobarIdentidad, subirYVincular, type Validado } from "@/lib/soportes/operaciones";
+import { eliminarSoporteRechazado as eliminarOrquestado } from "@/lib/soportes/eliminar";
+import { clasificarVerificacion, type FilaVerificacion, type ResultadoVerificacion } from "@/lib/soportes/verificar";
 
 export type ResultadoSoporte = { ok: true } | { ok: false; error: string };
 const SIN_ACCESO = { ok: false, error: "No tienes acceso a ese contrato." } as const;
 const RUTA = "/portal/b2b/cartera";
+// 463: si la RESPUESTA de un cierre exitoso se pierde, el reintento ya no encuentra la fila. Se responde con el mismo texto que para un soporte ajeno (no revela si existe) y se refresca la vista:
+// si la eliminación sí se completó, el soporte ya no aparece; si no era tuyo, nada cambia.
+const SOPORTE_YA_NO_DISPONIBLE = "Ese soporte ya no está disponible. Si acabas de eliminarlo, la eliminación ya quedó completa: actualiza la página.";
 
 type Fila = { numero_contrato: string; vigente: boolean; path: string; sha256: string };
 /** Un soporte ARCHIVADO pertenecía a un contrato que ya no existe (su número pudo reutilizarse): para cualquier aliado es como si no existiera. */
@@ -131,6 +136,44 @@ export async function reemplazarSoporte(fd: FormData, identidad: IdentidadContra
   return { ok: true };
 }
 
+/**
+ * Corregir un soporte RECHAZADO por el equipo (S339-02): sube el archivo correcto, ligado al rechazado. Cuenta como un soporte nuevo contra el tope (vigentes ≤ pagos + 1): rechazar liberó el
+ * cupo del rechazado, así que la cadena rechazado → corregido ocupa uno solo. No registra ni aprueba ningún pago. Si el contrato ya llenó el cupo con otros soportes, la base responde SOPORTE_LIMITE
+ * y el aliado puede reemplazar uno de ellos.
+ */
+export async function corregirSoporte(fd: FormData, identidad: IdentidadContrato): Promise<ResultadoSoporte> {
+  const s = await soporteDelAliado(fd.get("id"), identidad);
+  if (!s.ok) return s;
+  const l = await leerArchivo(fd);
+  if (!l.ok) return l;
+  const idRechazado = Number(fd.get("id"));
+  const id = parseIdentidad(identidad);
+  if (s.fila.vigente) return { ok: false, error: mensajeDeBase({ message: "SOPORTE_CORRECCION" }) };
+  // Reintento tras una respuesta perdida: si el rechazo ya tiene su corrección con ESTE contenido, no se duplica nada.
+  const c = await correccionDe(idRechazado);
+  if (c.estado === "error") return { ok: false, error: "No se pudo comprobar el estado del soporte. Inténtalo de nuevo." };
+  if (c.estado === "existe") {
+    if (c.sha256 === l.archivo.sha256) { revalidatePath(RUTA); return { ok: true }; }
+    return { ok: false, error: mensajeDeBase({ message: "SOPORTE_YA_CORREGIDO" }) };
+  }
+  const previa = await precomprobar(s.fila.numero_contrato, id);
+  if (previa) return previa;
+  const [abonos, vigentes] = await Promise.all([contarAbonos(s.fila.numero_contrato), contarVigentes(s.fila.numero_contrato)]);
+  if (abonos !== null && vigentes !== null && !cabeUnoNuevo(vigentes, abonos)) return { ok: false, error: mensajeDeBase({ message: "SOPORTE_LIMITE" }) };
+  const admin = createAdminClient(id);
+  const path = rutaSoporte(s.fila.numero_contrato, randomUUID(), l.archivo.ext);
+  const r = await subirYVincular(
+    {
+      ...depsStorage(),
+      registrar: async (p) => admin.rpc("soporte_corregir", { p_id: idRechazado, p_actor: s.actor, p_path: p, p_nombre: l.nombre, p_mime: l.archivo.mime, p_size: l.archivo.size, p_sha: l.archivo.sha256 }),
+    },
+    { path, archivo: l.archivo, bytes: l.bytes }
+  );
+  if (!r.ok) return { ok: false, error: r.error };
+  revalidatePath(RUTA);
+  return { ok: true };
+}
+
 export async function retirarSoporte(id: number, nota: string | undefined, identidad: IdentidadContrato): Promise<ResultadoSoporte> {
   const s = await soporteDelAliado(id, identidad);
   if (!s.ok) return s;
@@ -139,6 +182,80 @@ export async function retirarSoporte(id: number, nota: string | undefined, ident
   if (error) return { ok: false, error: mensajeDeBase(error) };
   revalidatePath(RUTA);
   return { ok: true };
+}
+
+/**
+ * Eliminar un soporte RECHAZADO (354): borra el archivo de Storage y la fila. Solo el aliado dueño del contrato, solo
+ * si está rechazado, sin corrección propia y sin estar aceptado (vinculado a un abono) — todo lo valida la base,
+ * en dos pasos (reservar en base → Storage → confirmar) porque Storage no comparte transacción con Postgres.
+ * Reintentable: si falla el borrado del archivo, la reserva queda puesta y el siguiente intento repite desde ahí.
+ */
+export async function eliminarSoporteRechazado(id: number, identidad: IdentidadContrato): Promise<ResultadoSoporte> {
+  const s = await soporteDelAliado(id, identidad);
+  if (!s.ok) {
+    if (s.error !== SIN_ACCESO.error) return s;
+    revalidatePath(RUTA);
+    return { ok: false, error: SOPORTE_YA_NO_DISPONIBLE };
+  }
+  const admin = createAdminClient(parseIdentidad(identidad));
+  const bucket = createAdminClient() /* identidad:n/a — Storage, sin tablas de contrato */.storage.from(BUCKET_SOPORTES);
+  const r = await eliminarOrquestado(Number(id), s.actor, {
+    reclamar: async (idSoporte, actor) => {
+      const { data, error } = await admin.rpc("soporte_eliminar_reclamar", { p_id: idSoporte, p_actor: actor });
+      return { data: (data as { id: number; numero_contrato: string; path: string } | null) ?? null, error: error ? { message: error.message } : null };
+    },
+    borrarStorage: async (path) => {
+      const { error } = await bucket.remove([path]);
+      // "No encontrado" = éxito: un intento anterior ya lo borró (reintento tras un fallo al confirmar).
+      if (error && /not.?found/i.test(error.message)) return { error: null };
+      return { error: error ? { message: error.message } : null };
+    },
+    cerrar: async (idSoporte, actor) => {
+      const { error } = await admin.rpc("soporte_eliminar_cerrar", { p_id: idSoporte, p_actor: actor });
+      return { error: error ? { message: error.message } : null };
+    },
+  });
+  if (!r.ok) {
+    if (r.reintentable) revalidatePath(RUTA);   // el estado real pudo cambiar (reserva hecha o fila ya borrada): la vista debe mostrarlo
+    return { ok: false, error: r.error };
+  }
+  revalidatePath(RUTA);
+  return { ok: true };
+}
+
+/**
+ * 463: verificación AUTORITATIVA, de SOLO LECTURA y por id del resultado de «Eliminar soporte» (se usa cuando la respuesta de la acción se perdió).
+ * Cualquier fallo de lectura/sesión es `ok: false` (resultado desconocido) — nunca se traduce a «eliminado» ni a «no eliminado». Fila ausente = eliminado (los soportes solo se borran
+ * por el cierre autorizado de la 354); fila presente = su estado real. Sin efectos: no borra, no reintenta, no revalida.
+ */
+export async function verificarSoporteRechazado(id: number, identidad: IdentidadContrato): Promise<ResultadoVerificacion> {
+  try {
+    const ctx = await aliadoActual();
+    if (!ctx) return { ok: false, error: "Inicia sesión para continuar." };
+    const n = Number(id);
+    if (!Number.isInteger(n) || n <= 0) return { ok: false, error: "Identificador de soporte no válido." };
+    const admin = createAdminClient(); // identidad:n/a — solo lectura (verificación de estado por id)
+    const { data: fila, error } = await admin.from("contrato_soportes_pago") /* identidad:n/a — solo lectura */.select("numero_contrato, vigente, motivo_retiro, abono_id, archivado_en").eq("id", n).maybeSingle();
+    if (error) return { ok: false, error: "No se pudo comprobar el estado del soporte." };
+    let tieneCorreccion = false, esPropio = false, eraSuyo = false;
+    if (!fila) {
+      // Sin fila: solo se afirma «eliminado» con prueba de que ese id era de ESTA cuenta (su aviso de campana por soporte_id, que no se borra con el soporte).
+      const { data: mio, error: e3 } = await admin.from("avisos") /* identidad:n/a — solo lectura */.select("id").eq("usuario_id", ctx.userId).eq("tipo", "soporte_pago_rechazado").eq("soporte_id", n).limit(1);
+      if (e3) return { ok: false, error: "No se pudo comprobar el estado del soporte." };
+      eraSuyo = (mio ?? []).length > 0;
+    } else {
+      const { data: corr, error: e2 } = await admin.from("contrato_soportes_pago") /* identidad:n/a — solo lectura */.select("id").eq("corrige_id", n).limit(1);
+      if (e2) return { ok: false, error: "No se pudo comprobar el estado del soporte." };
+      tieneCorreccion = (corr ?? []).length > 0;
+      const propios = await contratosPropios(ctx);
+      esPropio = propios.has(fila.numero_contrato);
+      const uid = propios.get(fila.numero_contrato);
+      if (esPropio && uid && uidDeclarado(identidad, fila.numero_contrato) !== uid) return { ok: false, error: MENSAJE_IDENTIDAD };
+    }
+    return { ok: true, estado: clasificarVerificacion(fila as FilaVerificacion | null, tieneCorreccion, esPropio, eraSuyo) };
+  } catch {
+    return { ok: false, error: "No se pudo comprobar el estado del soporte." };
+  }
 }
 
 /** URL firmada de 2 min para abrir un soporte VIGENTE de un contrato propio. */

@@ -18,9 +18,10 @@ export async function registrarAbonoCartera(
   operacionId: string | undefined,         // idempotencia del registro (una por intento de formulario)
   identidad: IdentidadContrato,
   monedaPago?: "COP" | "USD",              // #126: moneda en que llegó el dinero (solo contratos cobrados en USD); opcional, después de la identidad
+  soporteId?: number,                      // 354: soporte del aliado aceptado como evidencia de ESTE abono (misma transacción); opcional y al final
 ): Promise<ResultadoAbono> {
   if (!(valor > 0)) return { ok: false, error: "El valor debe ser mayor a 0" };
-  const r = await registrarAbono(numeroContrato, valor, formaPago, referencia, trm, fecha, confirmarExcedente, operacionId, identidad, monedaPago);
+  const r = await registrarAbono(numeroContrato, valor, formaPago, referencia, trm, fecha, confirmarExcedente, operacionId, identidad, monedaPago, soporteId);
   if (!r.ok) return r;
   revalidatePath("/dashboard/cartera");
   return { ok: true };

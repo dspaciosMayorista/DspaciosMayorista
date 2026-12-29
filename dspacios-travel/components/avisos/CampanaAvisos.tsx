@@ -9,7 +9,7 @@
 // AudioContext NO sobrevive a una recarga y el navegador solo deja crearlo/reanudarlo DENTRO de un gesto de la persona (política de autoplay).
 // Por eso, tras recargar el sonido queda «en espera»: se arma con el primer clic o tecla en la página (listener de una sola vez) o con el botón.
 // Mientras no esté en marcha NO se promete ni se intenta sonar: el aviso llega igual como notificación, contador y título.
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { Bell, BellRing, Check } from "lucide-react";
 import { sondearAvisos, marcarAvisosLeidos } from "@/lib/avisos/actions";
@@ -17,6 +17,7 @@ import { INTERVALO_SONDEO_MS, SONDEO_VACIO, debeReclamar, textoAviso, tituloPest
 import { numeroVisible } from "@/lib/tenant";
 
 const CLAVE_ACTIVADO = "avisos:navegador-activado";
+const MARGEN_PANEL = 8, ANCHO_PANEL = 320;
 type Permiso = NotificationPermission | "no-soportado";
 type Sonido = "listo" | "en-espera" | "no-disponible";
 
@@ -38,6 +39,8 @@ export function CampanaAvisos({ className = "" }: { className?: string }) {
   const [sonido, setSonido] = useState<Sonido>("en-espera");
   const [mensaje, setMensaje] = useState("");
   const raiz = useRef<HTMLDivElement>(null);
+  const boton = useRef<HTMLButtonElement>(null);
+  const panel = useRef<HTMLDivElement>(null);
   const enCurso = useRef(false);
   const audio = useRef<AudioContext | null>(null);   // empieza en null en CADA carga de página
   const permisoRef = useRef<Permiso>("default");
@@ -121,6 +124,34 @@ export function CampanaAvisos({ className = "" }: { className?: string }) {
     return () => { document.removeEventListener("mousedown", fuera); document.removeEventListener("keydown", esc); };
   }, [abierto]);
 
+  /** Panel SIEMPRE dentro de la ventana, a cualquier ancho y con la campana en cualquier lugar (la del portal queda junto al borde izquierdo): se mide la campana y se acota
+   *  `left`/`top`/ancho/alto a la ventana visible. `fixed` + medición también corrige un ancestro con transform/filter que cambie su referencia. */
+  const colocar = useCallback(() => {
+    const b = boton.current, p = panel.current;
+    if (!b || !p) return;
+    const vw = document.documentElement.clientWidth, vh = window.innerHeight;
+    if (vw <= 0 || vh <= 0) return;
+    const ancho = Math.min(ANCHO_PANEL, vw - 2 * MARGEN_PANEL);
+    const r = b.getBoundingClientRect();
+    const left = Math.min(Math.max(r.right - ancho, MARGEN_PANEL), vw - ancho - MARGEN_PANEL);
+    const top = Math.min(Math.max(r.bottom + MARGEN_PANEL, MARGEN_PANEL), Math.max(vh - 160, MARGEN_PANEL));
+    Object.assign(p.style, { left: `${left}px`, top: `${top}px`, width: `${ancho}px`, maxHeight: `${Math.max(vh - top - MARGEN_PANEL, 120)}px` });
+    const c = p.getBoundingClientRect();
+    if (Math.abs(c.left - left) > 0.5 || Math.abs(c.top - top) > 0.5) { p.style.left = `${left - (c.left - left)}px`; p.style.top = `${top - (c.top - top)}px`; }
+  }, []);
+
+  useLayoutEffect(() => { if (abierto) colocar(); }, [abierto, datos, colocar]);
+
+  // Con el panel abierto: al cambiar el tamaño de la ventana se recoloca; si esta instancia queda oculta por CSS (la del encabezado móvil al ensanchar, o la del
+  // escritorio al angostar) se cierra, para que no quede abierta e invisible y reaparezca sola al volver. El desplazamiento de la página también recoloca.
+  useEffect(() => {
+    if (!abierto) return;
+    const alCambiar = () => { if (estaOculto(raiz.current)) setAbierto(false); else colocar(); };
+    const vv = window.visualViewport;
+    window.addEventListener("resize", alCambiar); window.addEventListener("scroll", colocar, true); vv?.addEventListener("resize", alCambiar);
+    return () => { window.removeEventListener("resize", alCambiar); window.removeEventListener("scroll", colocar, true); vv?.removeEventListener("resize", alCambiar); };
+  }, [abierto, colocar]);
+
   async function activar() {
     setMensaje("");
     if (!("Notification" in window)) { setMensaje("Este navegador no admite notificaciones. El contador y el título siguen funcionando."); return; }
@@ -147,7 +178,7 @@ export function CampanaAvisos({ className = "" }: { className?: string }) {
   return (
     <div ref={raiz} className={`relative ${className}`}>
       <button
-        type="button" onClick={() => setAbierto((v) => !v)} aria-expanded={abierto} aria-haspopup="true"
+        ref={boton} type="button" onClick={() => setAbierto((v) => !v)} aria-expanded={abierto} aria-haspopup="true"
         aria-label={n > 0 ? `Avisos, ${n} sin leer` : "Avisos, sin pendientes"}
         className="relative inline-flex h-9 w-9 items-center justify-center rounded-lg border border-gray-200 bg-white/80 text-gray-600 hover:bg-white focus:outline-none focus-visible:ring-2 focus-visible:ring-[#26BBD9]"
       >
@@ -158,7 +189,8 @@ export function CampanaAvisos({ className = "" }: { className?: string }) {
       </button>
       <span className="sr-only" aria-live="polite">{n > 0 ? `${n} avisos sin leer` : ""}</span>
       {abierto && (
-        <div role="region" aria-label="Avisos" className="absolute right-0 z-50 mt-2 w-80 max-w-[calc(100vw-2rem)] rounded-xl border border-gray-200 bg-white p-3 text-left shadow-lg">
+        // Posición calculada en `colocar` (siempre dentro de la ventana); aquí solo la forma. Si la lista es larga, el panel entero se desplaza.
+        <div ref={panel} role="region" aria-label="Avisos" className="fixed z-50 overflow-y-auto rounded-xl border border-gray-200 bg-white p-3 text-left shadow-lg" style={{ left: MARGEN_PANEL, top: 72, width: `min(${ANCHO_PANEL}px, calc(100vw - ${2 * MARGEN_PANEL}px))` }}>
           <div className="mb-2 flex items-center justify-between gap-2">
             <p className="text-sm font-semibold text-gray-700">Avisos</p>
             {n > 0 && (

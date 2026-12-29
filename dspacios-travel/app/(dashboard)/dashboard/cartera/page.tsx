@@ -3,6 +3,8 @@ import { getTenant } from "@/lib/tenant.server";
 import { cobroDeVenta } from "@/lib/finanzas/cobro";
 import { identidadDe } from "@/lib/contrato/identidad";
 import { CarteraList, type CarteraRow } from "./CarteraList";
+import { leerTodoConConteo, PAGINA_FILAS, type PaginaConConteo } from "@/lib/auth/fichaComisionManual";
+import { soportesAceptables, type SoporteCandidato } from "@/lib/soportes/aceptar";
 
 export const dynamic = "force-dynamic";
 
@@ -59,6 +61,17 @@ export default async function CarteraPage() {
     abonosPorContrato.set(a.numero_contrato, arr);
   }
 
+  // 354: soportes del aliado que el equipo puede aceptar al registrar un abono (vigentes y sin abono). Con la sesión de quien mira: la RLS de la tabla (281) decide qué ve;
+  // si no se pueden leer TODOS, no se ofrece ninguno (nunca una lista parcial) y el abono se registra como siempre.
+  const soportes = await leerTodoConConteo<SoporteCandidato & { numero_contrato: string }>(
+    (d, h) => sb.from("contrato_soportes_pago").select("id, numero_contrato, nombre_original, subido_en, vigente, motivo_retiro, abono_id, archivado_en", { count: "exact" })
+      .eq("tenant", tenant).eq("vigente", true).is("abono_id", null).is("archivado_en", null).order("id", { ascending: true }).range(d, h) as unknown as PromiseLike<PaginaConConteo<SoporteCandidato & { numero_contrato: string }>>,
+    PAGINA_FILAS,
+  );
+  const aceptablesPor = new Map<string, ReturnType<typeof soportesAceptables>>();
+  if (soportes.completa) for (const s of soportes.filas) aceptablesPor.set(s.numero_contrato, [...(aceptablesPor.get(s.numero_contrato) ?? []), ...soportesAceptables([s])]);
+
+
   const rows: CarteraRow[] = (ventas ?? []).map((v) => {
     const ab = abonosPorContrato.get(v.numero_contrato) ?? [];
     const pagado = ab.reduce((s, x) => s + (x.valor_abono ?? 0), 0);
@@ -76,6 +89,7 @@ export default async function CarteraPage() {
       moneda: cobro.moneda,
       pagado,
       saldo,
+      soportesAceptables: aceptablesPor.get(v.numero_contrato) ?? [],
       abonos: ab,
     };
   });

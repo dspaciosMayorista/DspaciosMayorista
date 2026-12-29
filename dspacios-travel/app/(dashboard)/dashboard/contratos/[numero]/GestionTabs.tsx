@@ -15,6 +15,7 @@ import {
 import { calcularComisionFila, comisionParaRentabilidad, esComisionDescontada, esComisionEnContratoNeto, type FilaComisionB2B } from "@/lib/finanzas/comisionB2B";
 import type { IdentidadContrato } from "@/lib/contrato/identidad";
 import { AbonoForm } from "./AbonoForm";
+import type { SoporteAceptable } from "@/lib/soportes/aceptar";
 import { PlanCobroPanel, type CuotaRow } from "./PlanCobroPanel";
 import {
   guardarCostos,
@@ -77,6 +78,8 @@ export type GestionProps = {
   aliadoContratoId?: number | null;
   facturas: Factura[];
   formasPago: string[];
+  /** 354: soportes del aliado vigentes y sin abono, ofrecidos al registrar un abono (la base vuelve a validar). */
+  soportesAceptables?: SoporteAceptable[];
   moneda?: string;       // moneda del contrato (USD muestra el estado de cuenta en dólares)
   /** 235 (#90 F): moneda y total de COBRO (abonos, saldo y plan de cobro). Sin ellos se cobra en `moneda` por `precioVenta`. */
   monedaCobro?: string;
@@ -167,7 +170,7 @@ export function GestionTabs(p: GestionProps) {
           // `verFinanzas`, no `puedeEditar` — un asesor no registra pagos ni
           // siquiera en su propio contrato, y los botones que sí lo intentaban
           // fallaban en silencio.
-          <CarteraTab identidad={p.identidad} numero={p.numero} abonos={p.abonos} totalPagado={p.totalPagado} total={p.totalCobro ?? p.precioVenta} formasPago={p.formasPago} cuotas={p.cuotas} moneda={p.monedaCobro ?? p.moneda ?? "COP"} nota={p.notaCobro ?? null} puedeEditar={p.verFinanzas} puedeEditarPlan={p.puedeEditar !== false} />
+          <CarteraTab identidad={p.identidad} numero={p.numero} abonos={p.abonos} totalPagado={p.totalPagado} total={p.totalCobro ?? p.precioVenta} formasPago={p.formasPago} cuotas={p.cuotas} moneda={p.monedaCobro ?? p.moneda ?? "COP"} nota={p.notaCobro ?? null} puedeEditar={p.verFinanzas} puedeEditarPlan={p.puedeEditar !== false} soportesAceptables={p.soportesAceptables} />
         )}
         {p.verFinanzas && tab === "costos" && <CostosTab identidad={p.identidad} numero={p.numero} costos={p.costos} />}
         {p.verFinanzas && tab === "proveedores" && <ProveedoresTab identidad={p.identidad} numero={p.numero} filas={p.cuentasPorPagar} catalogo={p.proveedoresCatalogo ?? []} />}
@@ -237,7 +240,7 @@ function CostosTab({ identidad, numero, costos }: { identidad: IdentidadContrato
 }
 
 // ── CARTERA (abonos) ───────────────────────────────────────────────────
-function CarteraTab({ identidad, numero, abonos, totalPagado, total, formasPago, cuotas, moneda = "COP", nota = null, puedeEditar = true, puedeEditarPlan = true }: { identidad: IdentidadContrato; numero: string; abonos: Abono[]; totalPagado: number; total: number; formasPago: string[]; cuotas: CuotaRow[]; moneda?: string; nota?: string | null; puedeEditar?: boolean; puedeEditarPlan?: boolean }) {
+function CarteraTab({ identidad, numero, abonos, totalPagado, total, formasPago, cuotas, moneda = "COP", nota = null, puedeEditar = true, puedeEditarPlan = true, soportesAceptables = [] }: { identidad: IdentidadContrato; numero: string; abonos: Abono[]; totalPagado: number; total: number; formasPago: string[]; cuotas: CuotaRow[]; moneda?: string; nota?: string | null; puedeEditar?: boolean; puedeEditarPlan?: boolean; soportesAceptables?: SoporteAceptable[] }) {
   const saldo = Math.max(total - totalPagado, 0);
   const fmt = (n: number) => formatMoneda(n, moneda);
   const esUSD = (moneda ?? "COP").toUpperCase() === "USD";
@@ -254,7 +257,7 @@ function CarteraTab({ identidad, numero, abonos, totalPagado, total, formasPago,
       {puedeEditar && (
         <div className={card}>
           <p className={lbl}>Registrar abono</p>
-          <AbonoForm identidad={identidad} numeroContrato={numero} formasPago={formasPago} moneda={moneda} saldo={saldo} />
+          <AbonoForm identidad={identidad} numeroContrato={numero} formasPago={formasPago} moneda={moneda} saldo={saldo} soportesAceptables={soportesAceptables} />
         </div>
       )}
       {abonos.length > 0 && (
