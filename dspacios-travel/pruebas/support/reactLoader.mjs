@@ -323,7 +323,7 @@ export async function resolve(specifier, context, nextResolve) {
       // Edición de Mi perfil (#25, pruebas/portalPerfilEditor25.react.ts).
       context.parentURL?.endsWith("/perfil/PerfilEditor.tsx") ||
       // Firma del aliado y aceptación de la cuenta de cobro (#98, pruebas/cuentaCobro98.react.ts).
-      context.parentURL?.endsWith("/components/portal/AceptarCuenta.tsx") || context.parentURL?.endsWith("/components/portal/FirmaAliado.tsx") ||
+      context.parentURL?.endsWith("/components/portal/SoportesPago.tsx") || context.parentURL?.endsWith("/components/portal/AceptarCuenta.tsx") || context.parentURL?.endsWith("/components/portal/FirmaAliado.tsx") ||
       // Logo del aliado (#32): lo monta el catálogo interno de Aliados (pruebas/cotizacionAsistidaB2B102.documentos.react.ts) y el perfil del portal.
       context.parentURL?.endsWith("/components/portal/LogoAliado.tsx") ||
       // Aviso de contrato eliminado/reemplazado (#75, pruebas/avisoContratoCambio75.react.ts).

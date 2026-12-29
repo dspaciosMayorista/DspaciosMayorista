@@ -224,3 +224,39 @@ test("una instancia oculta por CSS (p. ej. el encabezado móvil en escritorio) n
   await sondeoAhora();
   assert.ok(llamadas > 0);
 });
+
+// 463 · el panel debe quedar DENTRO de la ventana a cualquier ancho y con la campana en cualquier lugar (la del portal queda junto al borde izquierdo). jsdom no calcula
+// diseño, así que se simula la ventana y la posición de la campana; el recorrido real en el navegador (390–1440 px, portal y panel interno) está en ui_campana_geometria_463.mjs.
+test("panel: queda dentro de la ventana a cualquier ancho con la campana junto al borde izquierdo, y se recoloca al cambiar el tamaño con el panel abierto", async () => {
+  const cuerpo = w.document.documentElement; let ancho = 1440; const alto = 800;
+  Object.defineProperty(cuerpo, "clientWidth", { configurable: true, get: () => ancho });
+  Object.defineProperty(w, "innerHeight", { configurable: true, get: () => alto });
+  const original = w.Element.prototype.getBoundingClientRect;
+  const p = await montar();
+  const campana = p.contenedor.querySelector('button[aria-haspopup="true"]') as HTMLElement;
+  w.Element.prototype.getBoundingClientRect = function (this: Element) {
+    if (this === campana) return { left: 25, right: 61, top: 20, bottom: 56, width: 36, height: 36, x: 25, y: 20, toJSON() {} } as DOMRect;
+    const s = (this as HTMLElement).style; const l = parseFloat(s.left || "0"), t = parseFloat(s.top || "0"), a = parseFloat(s.width || "0");
+    return { left: l, top: t, right: l + a, bottom: t + 300, width: a, height: 300, x: l, y: t, toJSON() {} } as DOMRect;
+  };
+  try {
+    const dentro = () => {
+      const r = p.contenedor.querySelector('[role="region"]') as HTMLElement;
+      const l = parseFloat(r.style.left), a = parseFloat(r.style.width), t = parseFloat(r.style.top);
+      assert.ok(l >= 8 && l + a <= ancho - 8, `ancho ${ancho}: izquierda=${l} derecha=${l + a}`);
+      assert.ok(a >= Math.min(256, ancho - 16) && a <= 320, `ancho del panel ${a}`);
+      assert.ok(t >= 8 && t < alto, `arriba=${t}`);
+    };
+    for (const a of [390, 640, 768, 820, 912, 1024, 1440]) {
+      ancho = a;
+      await abrirCampana(p); dentro();
+      await gesto(p.contenedor.querySelector('button[aria-haspopup="true"]')!);   // cerrar
+      assert.equal(p.contenedor.querySelector('[role="region"]'), null);
+    }
+    ancho = 1440; await abrirCampana(p); dentro();
+    for (const a of [1024, 640, 390, 820, 1440]) { ancho = a; await act(async () => { w.dispatchEvent(new w.Event("resize")); await tick(); }); dentro(); }
+  } finally {
+    w.Element.prototype.getBoundingClientRect = original;
+    delete (cuerpo as unknown as Record<string, unknown>).clientWidth; delete (w as unknown as Record<string, unknown>).innerHeight;
+  }
+});

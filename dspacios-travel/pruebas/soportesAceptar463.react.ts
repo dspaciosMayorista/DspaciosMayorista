@@ -34,7 +34,7 @@ mock.module(new URL("../app/(dashboard)/dashboard/cartera/actions.ts", import.me
 import * as nodeModule from "node:module";
 const portalLlamadas: unknown[][] = [];
 (globalThis as unknown as { __sa463: unknown[][] }).__sa463 = portalLlamadas;
-const stubAcciones = ["subirSoporte", "reemplazarSoporte", "retirarSoporte", "corregirSoporte", "urlSoporteAliado", "eliminarSoporteRechazado"]
+const stubAcciones = ["subirSoporte", "reemplazarSoporte", "retirarSoporte", "corregirSoporte", "urlSoporteAliado", "eliminarSoporteRechazado", "verificarSoporteRechazado"]
   .map((n) => `export async function ${n}(...a) { globalThis.__sa463.push(['${n}', ...a]); return { ok: false, error: 'doble de prueba' }; }`).join("\n");
 (nodeModule as unknown as { registerHooks: (h: { resolve: (s: string, c: unknown, n: (s: string, c: unknown) => unknown) => unknown }) => void }).registerHooks({
   resolve(specifier, context, nextResolve) {

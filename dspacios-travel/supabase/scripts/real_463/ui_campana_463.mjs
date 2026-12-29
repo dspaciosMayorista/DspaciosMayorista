@@ -90,7 +90,7 @@ try {
     const leidoTrasClic = await esperarEtiqueta(a.page, /sin pendientes/, 20000);
     verificar("C4", "tras abrirlo la campana queda sin pendientes y la base lo marca leído (solo para esa cuenta)", leidoTrasClic >= 0 && JSON.stringify(avisosDe(idDe(EMAIL.A), "DTM-9611")) === JSON.stringify(["soporte_pago_rechazado|DTM-9611|true|false"]), `${await etiqueta(a.page)} ${JSON.stringify(avisosDe(idDe(EMAIL.A)))}`);
     await foto(a.page, "02-aliado-rechazo-visible");
-    await campana(a.page).click(); verificar("C5", "sigue en la lista, ya leído (no en negrita)", !/font-semibold/.test((await a.page.locator('div[role="region"][aria-label="Avisos"]').getByRole("link", { name: /Rechazaron tu soporte/ }).getAttribute("class")) ?? ""), "");
+    await campana(a.page).click(); verificar("C5", "sigue en la lista, ya leído (no en negrita)", !/font-semibold/.test((await a.page.locator('div[role="region"][aria-label="Avisos"]').getByRole("link", { name: /Rechazaron tu soporte de pago del contrato DTM-9611/ }).getAttribute("class")) ?? ""), "");
     await a.page.keyboard.press("Escape");
     await b.page.reload(); await campana(b.page).click();
     verificar("C6", "el otro aliado abre su campana: «Sin avisos por ahora.» (nada de la ficha ajena)", await b.page.locator('div[role="region"][aria-label="Avisos"]').getByText("Sin avisos por ahora.").isVisible(), "");

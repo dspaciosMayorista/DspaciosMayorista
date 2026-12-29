@@ -15,7 +15,7 @@ registerHooks({
   resolve(specifier, context, nextResolve) {
     const padre = context.parentURL ?? "";
     if (specifier === "./soportes-actions" && /SoportesPagoInterno/.test(padre)) return { url: datos(stub(["urlSoporteInterno", "rechazarSoporte", "reintentarAvisoRechazo"])), shortCircuit: true };
-    if (specifier === "@/app/portal/b2b/cartera/soportes-actions") return { url: datos(stub(["subirSoporte", "reemplazarSoporte", "retirarSoporte", "corregirSoporte", "urlSoporteAliado", "eliminarSoporteRechazado"])), shortCircuit: true };
+    if (specifier === "@/app/portal/b2b/cartera/soportes-actions") return { url: datos(stub(["subirSoporte", "reemplazarSoporte", "retirarSoporte", "corregirSoporte", "urlSoporteAliado", "eliminarSoporteRechazado", "verificarSoporteRechazado"])), shortCircuit: true };
     return nextResolve(specifier, context);
   },
 });

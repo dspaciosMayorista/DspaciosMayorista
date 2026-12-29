@@ -4,11 +4,13 @@
 // Un soporte NO es un pago: no cambia abonos ni saldos. El límite (soportes vigentes ≤ pagos registrados + 1 adicional) lo impone la base de datos;
 // aquí solo se explica y se evitan clics inútiles. Reemplazar y retirar conservan el historial y el archivo anterior (visible para el equipo interno).
 import { useRef, useState, useTransition } from "react";
+import { useRouter } from "next/navigation";
 import { FileText, Image as ImagenIcono, Paperclip, RefreshCw, Trash2, ExternalLink, AlertTriangle, Bell, Lock } from "lucide-react";
-import { subirSoporte, reemplazarSoporte, retirarSoporte, corregirSoporte, eliminarSoporteRechazado, urlSoporteAliado } from "@/app/portal/b2b/cartera/soportes-actions";
+import { subirSoporte, reemplazarSoporte, retirarSoporte, corregirSoporte, eliminarSoporteRechazado, verificarSoporteRechazado, urlSoporteAliado } from "@/app/portal/b2b/cartera/soportes-actions";
 import { estaExcedido, cabeUnoNuevo, maximoSoportes } from "@/lib/soportes/archivo";
 import { numeroVisible } from "@/lib/tenant";
 import type { IdentidadContrato } from "@/lib/contrato/identidad";
+import type { ResultadoVerificacion } from "@/lib/soportes/verificar";
 
 export type SoporteVista = {
   id: number; nombre_original: string; mime: string; size_bytes: number; subido_en: string;
@@ -24,6 +26,7 @@ export type ContratoSoportes = {
   avisos?: AvisoRechazoVista[]; identidad: IdentidadContrato;
 };
 
+const SIN_RECHAZADOS: SoporteRechazadoVista[] = [];
 const kb = (b: number) => (b >= 1_000_000 ? `${(b / 1_000_000).toFixed(1)} MB` : `${Math.max(1, Math.round(b / 1000))} KB`);
 
 export function SoportesPago({ contratos, maximo, maximoTexto }: { contratos: ContratoSoportes[]; maximo: number; maximoTexto: string }) {
@@ -48,7 +51,16 @@ function TarjetaContrato({ c, maximo }: { c: ContratoSoportes; maximo: number })
   const [pend, iniciar] = useTransition();
   const inputNuevo = useRef<HTMLInputElement>(null);
   const vigentes = c.soportes.length;
-  const rechazados = c.rechazados ?? [];
+  const router = useRouter();
+  // 463: eliminar un rechazo. La tarjeta se identifica por el ID del soporte (nunca por el nombre del archivo: un aliado puede tener varios rechazos con el MISMO nombre).
+  // «eliminados» = ids cuyo borrado CONFIRMÓ el servidor (respuesta de la acción o verificación por id); «salidos» = ids que la verificación mostró NO borrados pero que ya no son un rechazo
+  // pendiente (corregidos u otra causa); «sinConfirmar» = ids cuya eliminación quedó DESCONOCIDA (respuesta perdida y/o verificación fallida) hasta que una verificación por id lo establezca;
+  // «avisoDe» = mensaje de cada tarjeta. Ni terminar un refresco ni la ausencia del id en las props prueban un borrado: otra acción pudo corregir ese soporte.
+  const [eliminados, setEliminados] = useState<ReadonlySet<number>>(new Set());
+  const [salidos, setSalidos] = useState<ReadonlySet<number>>(new Set());
+  const [sinConfirmar, setSinConfirmar] = useState<Readonly<Record<number, SoporteRechazadoVista>>>({});
+  const [avisoDe, setAvisoDe] = useState<Readonly<Record<number, string>>>({});
+  const rechazados = (c.rechazados ?? SIN_RECHAZADOS).filter((r) => !eliminados.has(r.id) && !salidos.has(r.id));
   const avisos = c.avisos ?? [];
   const excedido = estaExcedido(vigentes, c.abonos);
   const permitidos = maximoSoportes(c.abonos);
@@ -60,6 +72,73 @@ function TarjetaContrato({ c, maximo }: { c: ContratoSoportes; maximo: number })
       const r = await f();
       setMsg(r.ok ? { tipo: "ok", texto: ok } : { tipo: "error", texto: r.error ?? "No se pudo completar la acción." });
     });
+
+  const fechaHora = (iso: string) => new Date(iso).toLocaleString("es-CO", { dateStyle: "medium", timeStyle: "short" });
+  const quitarAviso = (id: number) => setAvisoDe((p) => { const resto = { ...p }; delete resto[id]; return resto; });
+
+  const sacar = (set: ReadonlySet<number>, id: number): ReadonlySet<number> => new Set(set).add(id);
+  const olvidarDudoso = (id: number) => setSinConfirmar((p) => { const resto = { ...p }; delete resto[id]; return resto; });
+
+  /** Verificación AUTORITATIVA por id (una sola consulta, sin reintentos ni sondeos). Si falla o no responde, el resultado sigue DESCONOCIDO: no se dice «eliminado» ni «no eliminado». */
+  async function comprobar(r: SoporteRechazadoVista) {
+    let v: ResultadoVerificacion;
+    try { v = await verificarSoporteRechazado(r.id, c.identidad); } catch { v = { ok: false, error: "sin respuesta" }; }
+    if (!v.ok) { setSinConfirmar((p) => ({ ...p, [r.id]: r })); return; }
+    olvidarDudoso(r.id);
+    if (v.estado === "eliminado") {
+      setEliminados((p) => sacar(p, r.id));
+      setMsg({ tipo: "ok", texto: `Confirmado con el servidor: el soporte «${r.nombre_original}» se eliminó.` });
+      router.refresh();
+    } else if (v.estado === "pendiente") {
+      setAvisoDe((p) => ({ ...p, [r.id]: "Verificado con el servidor: el soporte sigue en la lista; no se eliminó. Puedes volver a intentarlo." }));
+    } else if (v.estado === "corregido") {
+      setSalidos((p) => sacar(p, r.id));
+      setMsg({ tipo: "ok", texto: `Verificado con el servidor: el soporte «${r.nombre_original}» ya tiene su corrección; no se eliminó. Actualizamos la lista.` });
+      router.refresh();
+    } else {
+      setSalidos((p) => sacar(p, r.id));
+      setMsg({ tipo: "error", texto: `El soporte «${r.nombre_original}» ya no está disponible como rechazo pendiente; no se confirmó que se haya eliminado. Actualizamos la lista.` });
+      router.refresh();
+    }
+  }
+  const verificar = (r: SoporteRechazadoVista) => iniciar(async () => { setMsg(null); quitarAviso(r.id); await comprobar(r); });
+
+  /** Un solo clic = ese soporte (por id). Éxito: la tarjeta sale al instante y el mensaje dice cuántos rechazos QUEDAN. Fallo: la tarjeta se queda con su error y se puede reintentar.
+   *  Respuesta perdida (la petición falló sin saber si el servidor llegó a borrar): una verificación por id; si tampoco responde, queda «sin confirmar» y no se ofrece repetir el borrado. */
+  function eliminar(r: SoporteRechazadoVista) {
+    if (!window.confirm("¿Eliminar este soporte rechazado? Se borrará el archivo. Podrás subir el comprobante correcto después.")) return;
+    iniciar(async () => {
+      setMsg(null); quitarAviso(r.id); olvidarDudoso(r.id);
+      let res: { ok: boolean; error?: string };
+      try {
+        res = await eliminarSoporteRechazado(r.id, c.identidad);
+      } catch {
+        setSinConfirmar((p) => ({ ...p, [r.id]: r }));
+        await comprobar(r);
+        return;
+      }
+      if (res.ok) {
+        const quedan = rechazados.filter((x) => x.id !== r.id);
+        const mismoNombre = quedan.filter((x) => x.nombre_original === r.nombre_original).length;
+        setEliminados((p) => sacar(p, r.id));
+        setMsg({ tipo: "ok", texto: quedan.length === 0
+          ? "Soporte eliminado. Ya puedes subir el comprobante correcto."
+          : `Soporte eliminado: «${r.nombre_original}» (rechazado el ${fechaHora(r.rechazado_en)}). Todavía ${quedan.length === 1 ? "queda 1 soporte rechazado" : `quedan ${quedan.length} soportes rechazados`} en este contrato${mismoNombre > 0 ? ` (${mismoNombre === 1 ? "uno" : mismoNombre} con el mismo nombre)` : ""}: revisa su motivo y corrígelo o elimínalo.` });
+      } else {
+        setAvisoDe((p) => ({ ...p, [r.id]: res.error ?? "No se pudo eliminar el soporte. Inténtalo de nuevo." }));
+      }
+    });
+  }
+
+  /** Estado «sin confirmar»: el resultado es DESCONOCIDO (puede haberse eliminado o no). Solo se ofrece comprobarlo; no se repite la eliminación hasta saberlo. */
+  const bloqueSinConfirmar = (r: SoporteRechazadoVista) => (
+    <div data-testid={`sin-confirmar-${r.id}`} role={pend ? "status" : "alert"} className="mt-2 rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-900">
+      <p>{pend ? `Comprobando con el servidor el estado de «${r.nombre_original}»…` : `No pudimos confirmar el resultado de la eliminación de «${r.nombre_original}»: puede que se haya eliminado o que no. No la repitas hasta comprobarlo.`}</p>
+      <button type="button" disabled={pend} onClick={() => verificar(r)} className="mt-1.5 inline-flex items-center gap-1 rounded-lg border border-amber-400 px-2 py-1 font-semibold hover:bg-amber-100 disabled:opacity-50">
+        <RefreshCw size={12} aria-hidden /> Comprobar estado
+      </button>
+    </div>
+  );
 
   function alElegir(e: React.ChangeEvent<HTMLInputElement>, reemplazaId?: number, corrigeId?: number) {
     const f = e.target.files?.[0];
@@ -100,25 +179,27 @@ function TarjetaContrato({ c, maximo }: { c: ContratoSoportes; maximo: number })
 
       {rechazados.length > 0 && (
         <ul className="mt-3 space-y-2" aria-label="Soportes rechazados por el equipo">
-          {rechazados.map((r) => (
+          {rechazados.map((r, i) => (
             <li key={r.id} data-testid={`rechazado-${r.id}`} className="rounded-lg border border-red-200 bg-red-50 px-3 py-2">
-              <p className="flex items-center gap-1.5 text-sm font-semibold text-[#C0392B]"><AlertTriangle size={16} aria-hidden /> Soporte rechazado por el equipo</p>
-              <p className="mt-1 truncate text-sm text-gray-800" title={r.nombre_original}>{r.nombre_original} <span className="text-[11px] text-gray-500">· {new Date(r.rechazado_en).toLocaleDateString("es-CO", { dateStyle: "medium" })}</span></p>
+              <p className="flex items-center gap-1.5 text-sm font-semibold text-[#C0392B]"><AlertTriangle size={16} aria-hidden /> Soporte rechazado por el equipo{rechazados.length > 1 && <span className="text-[11px] font-normal text-gray-500">· rechazo {i + 1} de {rechazados.length}</span>}</p>
+              <p className="mt-1 truncate text-sm text-gray-800" title={r.nombre_original}>{r.nombre_original} <span className="text-[11px] text-gray-500">· {fechaHora(r.rechazado_en)}</span></p>
               <p className="mt-1 text-sm text-gray-800"><strong>Motivo:</strong> {r.motivo}</p>
               <p className="mt-1 text-[11px] text-gray-500">Puedes subir el archivo correcto corrigiendo este rechazo, o eliminarlo y subir uno nuevo. Corregir o eliminar no registra ni cambia ningún pago, solo el archivo.</p>
               <div className="mt-2 flex flex-wrap items-center gap-2">
-                <label className={`inline-flex cursor-pointer items-center gap-1.5 rounded-lg bg-[#1D7C9A] px-3 py-1.5 text-xs font-semibold text-white hover:opacity-90 ${pend || !puedeSubir ? "pointer-events-none opacity-40" : ""}`}>
+                <label className={`inline-flex cursor-pointer items-center gap-1.5 rounded-lg bg-[#1D7C9A] px-3 py-1.5 text-xs font-semibold text-white hover:opacity-90 ${pend || !puedeSubir || r.id in sinConfirmar ? "pointer-events-none opacity-40" : ""}`}>
                   <RefreshCw size={14} aria-hidden /> Corregir soporte
-                  <input type="file" accept="application/pdf,image/jpeg,image/png" className="sr-only" disabled={pend || !puedeSubir} onChange={(e) => alElegir(e, undefined, r.id)} />
+                  <input type="file" accept="application/pdf,image/jpeg,image/png" className="sr-only" disabled={pend || !puedeSubir || r.id in sinConfirmar} onChange={(e) => alElegir(e, undefined, r.id)} />
                 </label>
                 <button
-                  type="button" disabled={pend}
-                  onClick={() => { if (window.confirm("¿Eliminar este soporte rechazado? Se borrará el archivo. Podrás subir el comprobante correcto después.")) correr(() => eliminarSoporteRechazado(r.id, c.identidad), "Soporte eliminado. Ya puedes subir el comprobante correcto."); }}
+                  type="button" disabled={pend || r.id in sinConfirmar} onClick={() => eliminar(r)}
                   className="inline-flex items-center gap-1.5 rounded-lg border border-red-200 px-3 py-1.5 text-xs font-semibold text-[#C0392B] hover:bg-red-50 disabled:opacity-50"
                 >
                   <Trash2 size={14} aria-hidden /> Eliminar soporte
                 </button>
               </div>
+              {r.id in sinConfirmar
+                ? bloqueSinConfirmar(r)
+                : avisoDe[r.id] && <p role="alert" className="mt-2 text-xs font-medium text-[#C0392B]">{avisoDe[r.id]}</p>}
               {!puedeSubir && <p className="mt-1 text-[11px] text-gray-500">Ya tienes todos los soportes vigentes permitidos: reemplaza uno de ellos con el archivo correcto, o espera a que se registre un pago.</p>}
             </li>
           ))}
@@ -187,6 +268,9 @@ function TarjetaContrato({ c, maximo }: { c: ContratoSoportes; maximo: number })
         {!puedeSubir && <p className="text-xs text-gray-500">Ya usaste todos los soportes permitidos (uno por cada pago registrado y uno adicional). Para subir otro, reemplaza o retira uno, o espera a que se registre un pago.</p>}
       </div>
 
+      {Object.entries(avisoDe).filter(([id]) => !rechazados.some((r) => r.id === Number(id))).map(([id, t]) => <p key={id} role="alert" className="mt-2 text-xs text-[#C0392B]">{t}</p>)}
+      {/* resultado desconocido cuyo rechazo ya no figura en la lista (props nuevas, p. ej. corrección concurrente): sigue SIN confirmar hasta una verificación por id */}
+      {Object.values(sinConfirmar).filter((r) => !rechazados.some((x) => x.id === r.id)).map((r) => <div key={r.id}>{bloqueSinConfirmar(r)}</div>)}
       {msg && (
         <p role={msg.tipo === "error" ? "alert" : "status"} className={`mt-2 text-xs ${msg.tipo === "error" ? "text-[#C0392B]" : "text-green-700"}`}>{msg.texto}</p>
       )}

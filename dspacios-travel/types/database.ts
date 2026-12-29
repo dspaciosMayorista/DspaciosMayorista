@@ -1005,7 +1005,7 @@ export type Database = {
         Row: {
           id: number;
           usuario_id: string;
-          tipo: "soporte_pago_nuevo" | "soporte_pago_reemplazado" | "solicitud_contrato" | "programa_comision_sin_configurar";
+          tipo: "soporte_pago_nuevo" | "soporte_pago_reemplazado" | "solicitud_contrato" | "programa_comision_sin_configurar" | "soporte_pago_rechazado";
           numero_contrato: string;
           soporte_id: number | null;
           creado_en: string;
